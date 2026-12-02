@@ -1,0 +1,169 @@
+from dataclasses import asdict
+
+import numpy as np
+
+from sherpa.catalog import Catalog
+from sherpa.config import Config
+from sherpa.media import Probe
+from sherpa.moments import pool_scores, rank, window_rows, windows
+from sherpa.planner import plan_pool
+from sherpa.render import snap, to_fcpxml
+
+
+def probe(fps_num=30000, fps_den=1001, tc=None, path="/Volumes/Footage/My Clip.mov"):
+    return Probe(path, 100.0, 3840, 2160, fps_num, fps_den, True, 48000, None, tc)
+
+
+def test_rank_spreads_zero_to_one():
+    assert list(rank(np.array([5.0, 1.0, 3.0]))) == [1.0, 0.0, 0.5]
+
+
+def test_long_shots_are_windowed():
+    cfg = Config()
+    w = windows([(0.0, 3.0), (3.0, 20.0)], cfg)
+    assert w[0] == (0.0, 3.0, 0)
+    assert all(b - a == cfg.window_s for a, b, i in w[1:])
+    assert w[-1][1] == 20.0
+
+
+def test_drop_frame_timecode():
+    # 06:58:19;13 at 29.97 DF: 418 minutes, 2 frames dropped in each minute not divisible by 10
+    p = probe(tc="06:58:19;13")
+    nominal = ((6 * 60 + 58) * 60 + 19) * 30 + 13
+    assert p.timecode_frames() == nominal - 2 * (418 - 41)
+    assert probe(tc="01:00:00:00").timecode_frames() == 108000
+
+
+def _features(n=400):
+    t = [i / 4 for i in range(n)]
+    return ({"t": t, "motion": [1.0] * n, "sharp": [1.0] * n, "luma": [100.0] * n, "desc_t": []},
+            {"t": t, "rms_db": [-20.0] * n, "onset": [0.0] * n})
+
+
+def _clip(fp, day, dur=100.0, camera="A"):
+    return {"fp": fp, "day": day, "shot_at": None, "name": f"{fp}.mov", "duration": dur, "camera": camera}
+
+
+def _row(fp, start, **kw):
+    r = {"fp": fp, "start": float(start), "end": float(start) + 4, "shot": int(start), "motion": 1.0, "sharp": 1.0,
+         "loud": -20.0, "onset": 0.0, "luma": 100.0, "camera": "A", "day": "2026-07-01", "cull": None,
+         "cue": None, "cue_text": None, "desc": None}
+    r.update(kw)
+    return r
+
+
+def test_pool_scores_rank_within_camera():
+    cfg = Config()
+    rows = [_row("x", i * 5, motion=m, sharp=s, camera=cam)
+            for i, (m, s, cam) in enumerate([(1, 100, "gopro"), (2, 200, "gopro"), (10, 1000, "canon"), (20, 2000, "canon")])]
+    tops = {r["camera"]: r for r in pool_scores(rows, cfg) if r["sharp_r"] == 1.0}
+    # The sharpest clip of each camera ranks top within that camera, whatever its absolute value
+    assert tops["gopro"]["sharp"] == 200 and tops["canon"]["sharp"] == 2000
+
+
+def test_cues_do_not_stack_and_excitement_is_a_nudge():
+    cfg = Config()
+    vis, aud = _features(80)
+    vis["motion"] = [float(i % 7) for i in range(80)]
+    aud["rms_db"] = [-20.0 - i % 5 for i in range(80)]
+    cues = [{"start": 6.0 + k, "end": 6.5 + k, "text": "Let's go!", "cue": "excitement"} for k in range(5)]
+    rows = window_rows([(0.0, 20.0)], vis, aud, cues, np.zeros((0, 1)), cfg)
+    for r in rows:
+        r.update(fp="x", camera="A")
+    scored = pool_scores(rows, cfg)
+    assert max(m["score"] for m in scored) <= 1.0 + cfg.cue_boost["excitement"] + 1e-9
+    assert sum(m["cue"] is not None for m in scored) >= 1
+
+
+def test_pool_planner_balances_days_and_skips_used():
+    cfg = Config()
+    clips = {f"c{i}": _clip(f"c{i}", f"2026-07-0{1 + i % 3}") for i in range(6)}
+    rng = np.random.default_rng(0)
+    rows = [_row(fp, k * 5, motion=rng.random(), sharp=rng.random() + 1, loud=-20 + rng.random(), day=clips[fp]["day"])
+            for fp in clips for k in range(20)]
+    scored = pool_scores(rows, cfg)
+    f = _features()
+    picks, stats = plan_pool(scored, clips, 30, cfg, lambda fp: f)
+    total = sum(c["src_out"] - c["src_in"] for c in picks)
+    assert 28 <= total <= 31
+    assert len({c["day"] for c in picks}) == 3
+    assert [c["day"] for c in picks] == sorted(c["day"] for c in picks)
+    used = [(c["fp"], c["src_in"], c["src_out"]) for c in picks]
+    again, stats2 = plan_pool(scored, clips, 30, cfg, lambda fp: f, used)
+    assert stats2["excluded_as_recently_used"] > 0
+    assert not any(c["fp"] == u[0] and c["src_in"] < u[2] and c["src_out"] > u[1] for c in again for u in used)
+
+
+def test_near_duplicates_are_skipped():
+    cfg = Config()
+    clips = {"a": _clip("a", "2026-07-01"), "b": _clip("b", "2026-07-01")}
+    same = np.ones(16, dtype=np.float16) / 4
+    other = np.zeros(16, dtype=np.float16)
+    other[0] = 1
+    rows = [_row("a", 0, motion=9, sharp=9, loud=-10, desc=same),
+            _row("b", 0, motion=8, sharp=8, loud=-11, desc=same),
+            _row("b", 50, motion=1, sharp=7, loud=-30, desc=other)]
+    f = _features()
+    picks, stats = plan_pool(pool_scores(rows, cfg), clips, 6, cfg, lambda fp: f)
+    assert ("b", 0.0) not in [(c["fp"], c["src_in"]) for c in picks]
+    assert stats["skipped"].get("near-duplicate", 0) >= 1
+
+
+def test_window_rows_cull_dark():
+    cfg = Config()
+    vis, aud = _features(80)
+    vis["luma"] = [5.0] * 40 + [120.0] * 40
+    rows = window_rows([(0.0, 10.0), (10.0, 20.0)], vis, aud, [], np.zeros((0, 1)), cfg)
+    assert {r["cull"] for r in rows if r["end"] <= 10} == {"dark"}
+    assert all(r["cull"] is None for r in rows if r["start"] >= 10)
+
+
+def test_catalog_roundtrip_and_reuse():
+    cat = Catalog(":memory:")
+    p = probe()
+    clip = {"fp": "f1", "path": p.path, "name": "My Clip.mov", "day": "2026-07-01", "shot_at": None,
+            "camera": "A", "duration": 100.0, "probe": asdict(p), "crop": {"top": 0, "bottom": 0},
+            "analysis_version": "x"}
+    cat.put_clip(clip, [_row("f1", 0, desc=np.arange(4, dtype=np.float16))])
+    m = cat.moments(["f1"])[0]
+    assert m["camera"] == "A" and list(m["desc"]) == [0, 1, 2, 3]
+    cat.record_edit("e", 10, "/tmp", {}, [{"fp": "f1", "src_in": 1.0, "src_out": 3.0}])
+    assert cat.recent_uses(3) == [("f1", 1.0, 3.0)]
+
+
+def test_fcpxml_rational_times_and_timecode():
+    info = probe(tc="01:00:00:00")
+    edl = {"output": {"width": 3840, "height": 2160, "fps_num": 30000, "fps_den": 1001},
+           "sources": {"f1": {"probe": asdict(info), "crop": {"top": 0, "bottom": 0}}},
+           "clips": [{"fp": "f1", "src_in": 1.0, "src_out": 3.0}]}
+    xml = to_fcpxml(edl, "Test")
+    assert 'frameDuration="1001/30000s"' in xml
+    assert f'start="{(108000 + snap(1.0, info)) * 1001}/30000s"' in xml
+    assert "file:///Volumes/Footage/My%20Clip.mov" in xml
+
+
+def test_night_shots_with_lights_are_kept():
+    cfg = Config()
+    vis, aud = _features(80)
+    vis["luma"] = [6.0] * 80                      # very dark overall...
+    vis["luma_hi"] = [3.0] * 40 + [210.0] * 40    # ...first half nothing lit (pocket), second half a campfire
+    rows = window_rows([(0.0, 10.0), (10.0, 20.0)], vis, aud, [], np.zeros((0, 1)), cfg)
+    assert {r["cull"] for r in rows if r["end"] <= 10} == {"dark"}
+    assert all(r["cull"] is None for r in rows if r["start"] >= 10)
+
+
+def test_same_scene_depends_on_day_and_pass():
+    from sherpa.embed import DIM
+    from sherpa.planner import _same_scene
+    cfg = Config()
+
+    def pair(sim):
+        x, y = np.zeros(DIM, dtype=np.float16), np.zeros(DIM, dtype=np.float16)
+        x[0], y[0], y[1] = 1, sim, (1 - sim * sim) ** 0.5
+        return {"desc": x}, {"desc": y}
+
+    assert _same_scene(*pair(0.87), True, True, cfg)          # same day, strict: one scene
+    assert not _same_scene(*pair(0.87), True, False, cfg)     # relaxed lets it through
+    assert _same_scene(*pair(0.92), True, False, cfg)         # but never a near-copy
+    assert not _same_scene(*pair(0.92), False, True, cfg)     # same activity, other day is variety
+    assert not _same_scene({"desc": np.ones(4)}, pair(0.9)[1], True, True, cfg)  # mixed kinds never compared

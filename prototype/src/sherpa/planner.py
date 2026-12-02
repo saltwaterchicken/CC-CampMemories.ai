@@ -1,0 +1,188 @@
+"""Edit planners. Every planner returns the same EDL shape, so a local LLM or a cloud model can
+replace the heuristic planner later without touching the renderer.
+
+EDL (edl.json), version 2: many sources per edit.
+{
+  "version": 2, "planner": "pool-heuristic-v1", "target_length": 60, "length": 60.2,
+  "output": {"width": 3840, "height": 2160, "fps_num": 30000, "fps_den": 1001},
+  "sources": {"<fp>": {"path": ..., "name": ..., "day": ..., "camera": ..., "probe": {...}, "crop": {...}}},
+  "clips": [{"fp": "<fp>", "src_in": 12.5, "src_out": 15.5, "score": 0.81, "reason": "..."}]
+}
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter, defaultdict
+from typing import Callable
+
+import numpy as np
+
+from .config import Config
+from .embed import DIM
+from .moments import best_subclip
+
+EDL_VERSION = 2
+
+
+def _clip_length(score: float, cfg: Config) -> float:
+    # Stronger moments get more screen time
+    return cfg.clip_min_s + (cfg.clip_max_s - cfg.clip_min_s) * min(1.0, max(0.0, score))
+
+
+def _reason(m: dict) -> str:
+    parts = [f"motion {m['motion_r']:.2f}", f"audio {m['audio_r']:.2f}", f"sharp {m['sharp_r']:.2f}"]
+    if m.get("cue"):
+        parts.append(f'cue "{m["cue"]}": {m["cue_text"]}')
+    return ", ".join(parts)
+
+
+def _overlaps(a: float, b: float, ranges: list[tuple[float, float]], pad: float = 0.0) -> bool:
+    return any(a < rb + pad and b > ra - pad for ra, rb in ranges)
+
+
+def _same_scene(a: dict, b: dict, same_day: bool, strict: bool, cfg: Config) -> bool:
+    x, y = a.get("desc"), b.get("desc")
+    if x is None or y is None or len(x) != len(y):
+        return False
+    if len(x) != DIM:
+        limit = cfg.dup_sim
+    elif not same_day:
+        limit = cfg.scene_sim_other_day
+    else:
+        limit = cfg.scene_sim if strict else cfg.scene_sim_relaxed
+    return float(np.dot(x.astype(np.float32), y.astype(np.float32))) >= limit
+
+
+def plan_pool(
+    scored: list[dict],
+    clips: dict[str, dict],
+    target: float,
+    cfg: Config,
+    features: Callable[[str], tuple[dict, dict]],
+    used: list[tuple[str, float, float]] | None = None,
+    slots: list[float] | None = None,
+) -> tuple[list[dict], dict]:
+    """Pick moments from the whole pool. Returns (edl clips in capture order, stats for the report).
+    With `slots` (seconds per clip, from the music) it picks one moment per slot; the nth pick in
+    capture order fills the nth slot, so every pick must be able to fill the longest one."""
+    slot_max = max(slots) if slots else 0.0
+    if slots:
+        target = sum(slots)
+    pool_s = sum(c["duration"] for c in clips.values()) or 1.0
+    target = min(target, pool_s)
+    expected = max(1.0, target / ((cfg.clip_min_s + cfg.clip_max_s) / 2)) if not slots else len(slots)
+
+    used_by_fp: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for fp, a, b in used or []:
+        used_by_fp[fp].append((a, b))
+    fresh = [m for m in scored if not _overlaps(m["start"], m["end"], used_by_fp.get(m["fp"], []))]
+
+    day_s = Counter()
+    for c in clips.values():
+        day_s[c["day"]] += c["duration"]
+    day_cap = {d: math.ceil(expected * s / pool_s * 1.5) + 1 for d, s in day_s.items()}
+
+    picked: list[dict] = []
+    per_clip: Counter = Counter()
+    per_day: Counter = Counter()
+    per_shot: Counter = Counter()
+    total = 0.0
+    skipped = Counter()
+    ranked = sorted(fresh, key=lambda m: m["score"], reverse=True)
+
+    # Pass "each day": when the reel has room, every day's best moment goes in first.
+    # Pass "strict" enforces every diversity rule; "relaxed" loosens them if the reel isn't full yet.
+    passes = (["each day"] if expected >= len(day_s) > 1 else []) + ["strict", "relaxed"]
+    for pass_name in passes:
+        strict = pass_name != "relaxed"
+        for m in ranked:
+            if slots and len(picked) >= len(slots):
+                break
+            if not slots and (total >= target or target - total < cfg.clip_min_s * 0.75):
+                break
+            if any(p["_m"] is m for p in picked):
+                continue
+            fp, clip = m["fp"], clips[m["fp"]]
+            if pass_name == "each day" and per_day[clip["day"]] >= 1:
+                continue
+            clip_cap = max(cfg.max_per_clip, math.ceil(expected * clip["duration"] / pool_s * 2))
+            # Within one file, keep picks apart in time (matters for long takes and stringouts)
+            gap = max(cfg.min_gap_s, cfg.spread * pool_s / expected) if strict else cfg.min_gap_s
+            gap = min(gap, clip["duration"] / 2)
+            if per_shot[(fp, m["shot"])] >= cfg.max_per_shot:
+                continue
+            if strict and per_clip[fp] >= clip_cap:
+                skipped["clip cap"] += 1
+                continue
+            if strict and per_day[clip["day"]] >= day_cap[clip["day"]]:
+                skipped["day cap"] += 1
+                continue
+            # Near-duplicate takes stay out even when relaxing: a repeat is worse than a shorter reel
+            if any(_same_scene(m, p["_m"], clip["day"] == clips[p["fp"]]["day"], strict, cfg) for p in picked):
+                skipped["near-duplicate"] += 1
+                continue
+            length = min(_clip_length(m["score"], cfg), target - total + 0.5) if not slots else slot_max
+            visual, audio = features(fp)
+            a, b = best_subclip(m["start"], m["end"], visual, audio, length)
+            if b - a < (slot_max - 1e-3 if slots else cfg.clip_min_s):
+                continue  # flash cuts from very short shots read as glitches
+            if _overlaps(a, b, [(p["src_in"], p["src_out"]) for p in picked if p["fp"] == fp], gap):
+                continue
+            picked.append({"fp": fp, "src_in": a, "src_out": b, "_m": m})
+            per_clip[fp] += 1
+            per_day[clip["day"]] += 1
+            per_shot[(fp, m["shot"])] += 1
+            total += b - a
+
+    def order(p):
+        c = clips[p["fp"]]
+        return (c["day"] or "", c["shot_at"] or "", c["name"], p["src_in"])
+
+    picked.sort(key=order)
+    for p, length in zip(picked, slots or []):
+        visual, audio = features(p["fp"])
+        p["src_in"], p["src_out"] = best_subclip(p["src_in"], p["src_out"], visual, audio, length)
+    out = [{
+        "fp": p["fp"], "src_in": p["src_in"], "src_out": p["src_out"],
+        "score": round(p["_m"]["score"], 3), "reason": _reason(p["_m"]),
+        "day": clips[p["fp"]]["day"], "camera": clips[p["fp"]]["camera"], "name": clips[p["fp"]]["name"],
+    } for p in picked]
+    stats = {
+        "pool_clips": len(clips), "pool_hours": round(pool_s / 3600, 2), "days": len(day_s),
+        "candidates": len(scored), "fresh_candidates": len(fresh),
+        "excluded_as_recently_used": len(scored) - len(fresh), "skipped": dict(skipped),
+    }
+    return out, stats
+
+
+def output_format(sources: dict[str, dict], clips: list[dict]) -> dict:
+    """Most common frame rate among the picks; the largest picture size, as 16:9 (or the sources' shape)."""
+    rates = Counter((sources[c["fp"]]["probe"]["fps_num"], sources[c["fp"]]["probe"]["fps_den"]) for c in clips)
+    (num, den), _ = rates.most_common(1)[0]
+    shapes = Counter()
+    widest = 0
+    for c in clips:
+        s = sources[c["fp"]]
+        w, h = s["probe"]["width"], s["probe"]["height"] - s["crop"]["top"] - s["crop"]["bottom"]
+        g = math.gcd(w, h)
+        shapes[(w // g, h // g)] += 1
+        widest = max(widest, w)
+    (aw, ah), _ = shapes.most_common(1)[0]
+    w = min(widest, 3840) // 2 * 2
+    h = round(w * ah / aw / 2) * 2
+    return {"width": w, "height": h, "fps_num": num, "fps_den": den}
+
+
+def make_edl(sources: dict[str, dict], clips: list[dict], target: float, planner: str) -> dict:
+    used = {c["fp"] for c in clips}
+    srcs = {fp: s for fp, s in sources.items() if fp in used}
+    return {
+        "version": EDL_VERSION,
+        "planner": planner,
+        "target_length": target,
+        "length": round(sum(c["src_out"] - c["src_in"] for c in clips), 3),
+        "output": output_format(srcs, clips),
+        "sources": srcs,
+        "clips": clips,
+    }

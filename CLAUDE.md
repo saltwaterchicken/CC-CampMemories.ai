@@ -1,0 +1,49 @@
+# CC Video Sherpa: notes for Claude Code
+
+Sherpa is an overnight editing partner. It turns real footage from a NAS into rough cuts on an Apple Silicon Mac.
+The full design is in `CC Video Sherpa Product & Technical Plan.docx` and `CC Video Sherpa Project Brief.docx`.
+To read them, run: `textutil -convert txt -stdout "<file>.docx"`
+
+## Rules you must never break
+
+- **Real footage only.** Sherpa selects, trims, orders, crops, grades, captions and titles. It never generates frames, synthetic video or AI-made clips. Sample clips used for style learning are never placed in an output.
+- **Never modify or delete source footage.** Treat originals as read-only. Write outputs and caches somewhere else.
+- **Local by default.** Cloud AI calls are opt-in, capped, and send only proxies, keyframes or transcript snippets, never originals.
+- **The NAS never transcodes or runs AI.** It stores, indexes, queues and wakes the Mac. Do not add features that depend on the test NAS's Quick Sync.
+- **Test model memory is capped at 64 GB**, even though the dev Mac has 128 GB.
+- **No auto-posting** to social platforms.
+- **Index once.** Analysis results are keyed by a content fingerprint and reused. They are not recomputed.
+
+## Repo layout
+
+- `prototype/`: Milestone 1, a Python command-line tool that turns one clip into a highlight reel. It is managed with `uv` and uses Python 3.12.
+- Planned for later: `mac-app/` (Swift 6 + SwiftUI) and `nas-agent/` (Docker, Python/Go + PostgreSQL).
+
+## Prototype commands
+
+Run all of these from `prototype/`:
+
+- `uv sync`: installs the core dependencies.
+- `uv sync --all-extras`: adds librosa for `--music`, mlx-whisper for transcription, and SigLIP (torch) for image embeddings. First use downloads about 1.6 GB (Whisper) and 0.8 GB (SigLIP).
+- `uv run sherpa search "rock climbing" --season trial`: finds moments by description.
+- `uv run sherpa ingest <folder> --season trial`: indexes clips into a season catalog at `~/Library/Caches/CCVideoSherpa/seasons/<season>.sqlite`. Use the `trial` season for experiments.
+- `uv run sherpa season-reel --season trial --length 60`: cuts a reel from the whole pool and records which moments it used.
+- `uv run sherpa reel <video> --length 60`: builds a reel from a single file. Output goes in `./out/` by default.
+- Real test footage is listed in `CLAUDE.local.md` (not in git). It is read-only: never move or modify it.
+- `uv run pytest`: runs the tests. The integration test builds a synthetic clip with ffmpeg.
+- `scripts/make_test_clip.sh <out.mp4>`: makes a synthetic test clip. Use it only to test the pipeline's mechanics, never to judge edit quality.
+
+## Lessons from real footage
+
+- **Night shots are gold, not junk.** Campfires, candles and string lights have a very dark median brightness. "Dark" culling must only remove frames with *nothing* lit, which means checking the highlights (`luma_hi`), never the average.
+- Focus and motion are measured **relative to contrast**, so dark scenes aren't marked as blurry or still.
+- Repeated-scene checks are **same-day** (`scene_sim`). Different days of the same activity look almost as alike as repeats, so one global cutoff would drop real variety.
+- Scores are ranked **per camera across the pool**, never within one file.
+
+## Conventions
+
+- Every pipeline stage caches its result in `~/Library/Caches/CCVideoSherpa/<fingerprint>/`. A stage reruns only when its version number changes.
+- An edit plan (EDL) is plain JSON (`edl.json`). Any planner, whether heuristic, local LLM or cloud, must produce the same format, and the renderer only ever reads that format.
+- Encode with ffmpeg's VideoToolbox encoders (`hevc_videotoolbox`, `h264_videotoolbox`).
+- Keep thresholds and weights in `prototype/src/sherpa/config.py`. Do not hard-code them inside stages.
+- This Mac's disk is nearly full (about 130 GB free), so keep proxies small (540p).

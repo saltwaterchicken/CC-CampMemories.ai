@@ -1,0 +1,52 @@
+# CC Video Sherpa
+
+An overnight editing partner. Sherpa turns real footage on a NAS into rough cuts on an Apple Silicon Mac by morning, and it never generates footage.
+The design lives in the two `.docx` files here and in [docs/](docs/).
+
+## Status: prototype with a season pool
+
+`prototype/` is a command-line tool:
+- it indexes footage **once** into a season catalog
+- it cuts reels from **the whole season so far**
+
+```
+ingest:  each new clip ─► proxy (4 at a time) ─► burn-in bars ─► shots ─► motion / focus / brightness
+                       ─► loudness ─► speech + spoken cues ─► image embeddings ─► candidate moments ─► season catalog (SQLite)
+cut:     season catalog ─► score per camera across the pool ─► cull dark/blurry ─► pick:
+                             best of each day first · same-day repeats of a scene skipped · ≤2 per clip
+                             · fair share per day · nothing used in the last 3 edits
+                       ─► edl.json ─► render from the ORIGINALS (4K HEVC) + reel.fcpxml + report.md
+```
+
+### Quick start
+
+```bash
+cd prototype
+uv sync --all-extras                                     # speech, music and vision are optional extras
+uv run sherpa ingest /path/to/todays/cards --season 2026 # run after each day's card dump
+uv run sherpa season-reel --season 2026 --length 60      # cut from everything so far
+uv run sherpa status --season 2026                       # hours per day and camera
+```
+
+Other commands:
+- `sherpa search "rock climbing" --season 2026` lists the closest moments by picture. It always lists something, so weak matches mean it found nothing.
+- `sherpa reel <file>` cuts one file with no season.
+- `--days 2026-07-01,2026-07-02` limits a reel to certain days.
+- `--music song.mp3` cuts on the beat to a track you supply. `--camp-sound duck|low|mute` sets the camp audio under it.
+- `--allow-reuse` lets a reel repeat recently used moments.
+- `--no-crop-burnins` keeps timecode bars instead of cropping them.
+
+Each reel folder has `reel.mp4`, `reel.fcpxml` (for Final Cut or Resolve), `edl.json` and `report.md`. The report shows the pool, what was culled, picks per day, and why each clip was chosen. All tuning values are in `prototype/src/sherpa/config.py`.
+
+### What it reads from filenames
+- `2026-07-09-ES_0105.MP4`: date and shooter (ES)
+- `A_0052C615H260807_201130LX_CANON.MP4`: Canon camera A, date and time of day
+- DSC_, IMG_, GX…, DJI_: camera brand
+
+Metadata creation time (converted from UTC) fills in what the name doesn't have.
+
+### Not built yet
+- Search by person.
+- Faces (Apple Vision), voice detection before Whisper, audio-event classifiers.
+- An LLM planner and style profiles.
+- The NAS agent, the overnight queue and the Mac app.

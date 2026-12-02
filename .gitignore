@@ -1,0 +1,27 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# media and outputs never go in git
+out/
+samples/
+*.mov
+*.MOV
+*.mp4
+*.MP4
+*.mxf
+*.wav
+*.mp3
+*.m4a
+*.sqlite
+*.npy
+
+# notes that stay on this Mac
+CLAUDE.local.md
+
+# Xcode (later)
+DerivedData/
+xcuserdata/

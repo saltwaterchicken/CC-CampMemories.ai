@@ -1,0 +1,322 @@
+"""Command line.
+
+  sherpa ingest <folder|files...> [--season 2026]     analyze new footage once, add it to the season
+  sherpa season-reel [--season 2026] [--length 60]    cut a reel from everything in the season so far
+  sherpa search "rock climbing" [--season 2026]       find moments by description
+  sherpa status [--season 2026]                       what's in the season: hours per day and camera
+  sherpa reel <video>                                 one file in, one reel out (no season needed)
+  sherpa analyze <video>                              list a single file's best moments
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
+
+from . import analyze as A
+from .catalog import Catalog
+from .config import Config
+from .ingest import ingest
+from .media import ClipCache, default_cache_root
+from .moments import pool_scores
+from .music import analyze_track, choose_section, cut_slots, frame_lengths
+from .planner import make_edl, plan_pool
+from .render import render, to_fcpxml
+
+
+def season_path(cache_root: Path, season: str) -> Path:
+    return cache_root / "seasons" / f"{season}.sqlite"
+
+
+def feature_loader(cache_root: Path):
+    @lru_cache(maxsize=64)
+    def load(fp: str) -> tuple[dict, dict]:
+        cache = ClipCache(cache_root, fp)
+        visual = cache.load("visual", A.VISUAL_VERSION)
+        audio = cache.load("audio", A.AUDIO_VERSION)
+        if audio is None:  # clip without sound
+            n = len(visual["t"])
+            audio = {"t": visual["t"], "rms_db": [-90.0] * n, "onset": [0.0] * n}
+        return visual, audio
+    return load
+
+
+def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, cfg: Config, args,
+              label: str, record: bool) -> int:
+    """Plan, render and report a reel from the given clips (all clips in the catalog if fps is None)."""
+    cache_root = Path(args.cache)
+    clips = {c["fp"]: c for c in catalog.clips(days) if fps is None or c["fp"] in fps}
+    if not clips:
+        print("Nothing to cut: no clips match.", file=sys.stderr)
+        return 1
+    rows = catalog.moments(list(clips))
+    scored = pool_scores(rows, cfg)
+    used = [] if getattr(args, "allow_reuse", True) else catalog.recent_uses(cfg.reuse_cooldown_edits)
+    track = slots = None
+    if args.music:
+        track = analyze_track(str(Path(args.music).expanduser().resolve()))
+        slots = cut_slots(track, *choose_section(track, args.length), cfg)
+        print(f"Music: {track.tempo:.0f} BPM, {len(slots)} cuts from {slots[0][0]:.1f}s", flush=True)
+    edl_clips, stats = plan_pool(scored, clips, args.length, cfg, feature_loader(cache_root), used,
+                                 [b - a for a, b in slots] if slots else None)
+    if not edl_clips:
+        print("No usable moments found (everything was too dark, blurry or already used).", file=sys.stderr)
+        return 1
+    sources = {fp: {k: c[k] for k in ("path", "name", "day", "camera", "probe", "crop")} for fp, c in clips.items()}
+    crop_on = cfg.crop_burnins and not args.no_crop_burnins
+    if not crop_on:
+        for s in sources.values():
+            s["crop"] = {"top": 0, "bottom": 0}
+    edl = make_edl(sources, edl_clips, args.length, "pool-heuristic-v1")
+    if track:
+        add_music(edl, track, slots[:len(edl_clips)], cache_root, args.camp_sound, cfg)
+        if len(edl_clips) < len(slots):
+            print(f"Only {len(edl_clips)} of {len(slots)} music cuts could be filled; the reel is shorter.")
+
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    out_dir = Path(args.out).expanduser() / f"{label}_reel_{stamp}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "edl.json").write_text(json.dumps(edl, indent=2))
+    (out_dir / "reel.fcpxml").write_text(to_fcpxml(edl, f"{label} reel {stamp}"))
+    o = edl["output"]
+    print(f"Rendering {len(edl_clips)} clips from {len(edl['sources'])} file(s), {edl['length']:.1f}s "
+          f"at {o['width']}x{o['height']}", flush=True)
+    render(edl, out_dir / "reel.mp4", cfg)
+    (out_dir / "report.md").write_text(report(edl, stats, clips, rows, crop_on))
+    if record:
+        catalog.record_edit(f"{label} reel {stamp}", edl["length"], str(out_dir), {"length": args.length, "days": days},
+                            edl_clips)
+    print(f"\nDone -> {out_dir}")
+    for c in edl_clips:
+        print(f"  {c['day']} {c['camera']:<12} {c['name'][:38]:<38} {c['src_in']:8.2f}-{c['src_out']:<8.2f} "
+              f"score {c['score']:.2f}  {c['reason']}")
+    return 0
+
+
+def add_music(edl: dict, track, slots: list, cache_root: Path, camp_sound: str, cfg: Config) -> None:
+    fps = edl["output"]["fps_num"] / edl["output"]["fps_den"]
+    for c, frames in zip(edl["clips"], frame_lengths(slots, fps)):
+        c["out_frames"] = frames
+        # Pop-up only when the cue is actually heard inside this clip (a cue often follows the action)
+        speech = ClipCache(cache_root, c["fp"]).load("speech", A.SPEECH_VERSION) or []
+        heard = [s for s in A.find_cues(speech, cfg) if s["start"] < c["src_out"] and s["end"] > c["src_in"]]
+        c["popup"] = camp_sound == "duck" and bool(heard)
+        c["camp_gain"] = 0.0 if camp_sound == "mute" else cfg.camp_popup if c["popup"] else cfg.camp_duck
+    edl["length"] = round(sum(c["out_frames"] for c in edl["clips"]) / fps, 3)
+    edl["music"] = {"path": track.path, "start": slots[0][0], "length": edl["length"],
+                    "tempo": track.tempo, "track_duration": track.duration}
+
+
+def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool) -> str:
+    by_day = defaultdict(lambda: [0.0, 0, 0.0])
+    for c in clips.values():
+        by_day[c["day"]][0] += c["duration"]
+        by_day[c["day"]][1] += 1
+        by_day[c["day"]][2] += c.get("unusable_s") or 0.0
+    picks_day = defaultdict(int)
+    for c in edl["clips"]:
+        picks_day[c["day"]] += 1
+    lines = [
+        f"# Sherpa reel report", "",
+        f"- Pool: **{stats['pool_clips']} clips, {stats['pool_hours']} h** over {stats['days']} day(s)",
+        f"- Candidate moments: {stats['candidates']} usable of {len(rows)} "
+        f"(the rest dark, blown out or among the blurriest for their camera)",
+        f"- Excluded as used in recent edits: {stats['excluded_as_recently_used']}",
+        f"- Skipped for variety: " + (", ".join(f"{v} {k}" for k, v in stats["skipped"].items()) or "none"),
+        f"- Reel: {len(edl['clips'])} clips, {edl['length']:.1f}s, "
+        f"{edl['output']['width']}x{edl['output']['height']}", "",
+        "| Day | Clips | Footage | Unusable (dark/blown) | Picks |", "|---|---|---|---|---|",
+    ]
+    for d in sorted(by_day):
+        s, n, u = by_day[d]
+        lines.append(f"| {d} | {n} | {s / 60:.1f} min | {u / 60:.1f} min | {picks_day[d]} |")
+    crops = [(s["name"], s["crop"]) for s in edl["sources"].values() if s["crop"]["top"] or s["crop"]["bottom"]]
+    lines += ["", f"**Burn-in crop:** {'on' if crop_on else 'off'}"]
+    for name, cr in crops:
+        lines.append(f"- {name}: cropped {cr['top']} px top, {cr['bottom']} px bottom")
+    if edl.get("music"):
+        m = edl["music"]
+        lines.append(f"- Music: {Path(m['path']).name}, {m['tempo']:.0f} BPM, from {m['start']:.1f}s; "
+                     f"{sum(c['popup'] for c in edl['clips'])} camp-sound pop-up(s)")
+    lines += ["", "## Picks", "", "| # | Day | Camera | File | In | Out | Score | Why |", "|---|---|---|---|---|---|---|---|"]
+    for i, c in enumerate(edl["clips"], 1):
+        lines.append(f"| {i} | {c['day']} | {c['camera']} | {c['name']} | {c['src_in']:.2f} | {c['src_out']:.2f} "
+                     f"| {c['score']:.2f} | {c['reason']} |")
+    return "\n".join(lines) + "\n"
+
+
+# --- commands ---------------------------------------------------------------------
+
+def cmd_ingest(args) -> int:
+    cfg = Config()
+    t0 = time.time()
+    cat = Catalog(season_path(Path(args.cache), args.season))
+    ingest([Path(p) for p in args.paths], cat, Path(args.cache), cfg, transcribe=not args.no_transcribe)
+    print(f"\nIngest done in {time.time() - t0:.0f}s. Season '{args.season}' now holds:")
+    return cmd_status(args)
+
+
+def cmd_status(args) -> int:
+    p = season_path(Path(args.cache), args.season)
+    if not p.exists():
+        print(f"No season '{args.season}' yet. Run `sherpa ingest <folder> --season {args.season}`.")
+        return 1
+    cat = Catalog(p)
+    clips = cat.clips()
+    by = defaultdict(lambda: defaultdict(float))
+    for c in clips:
+        by[c["day"]][c["camera"]] += c["duration"]
+    total = sum(c["duration"] for c in clips)
+    print(f"  {len(clips)} clips, {total / 3600:.2f} h, {cat.edit_count()} edit(s) made")
+    for d in sorted(by):
+        cams = ", ".join(f"{cam} {s / 60:.1f} min" for cam, s in sorted(by[d].items()))
+        print(f"  {d}: {cams}")
+    return 0
+
+
+def cmd_search(args) -> int:
+    import numpy as np
+
+    from .embed import DIM, available, embed_text
+
+    p = season_path(Path(args.cache), args.season)
+    if not p.exists():
+        print(f"No season '{args.season}' yet.", file=sys.stderr)
+        return 1
+    if not available():
+        print("Search needs the vision extra: `uv sync --all-extras`", file=sys.stderr)
+        return 1
+    cat = Catalog(p)
+    clips = {c["fp"]: c for c in cat.clips()}
+    q = embed_text(args.query)
+    best: dict[str, tuple[float, dict]] = {}
+    for m in cat.moments(list(clips)):
+        if m["cull"] is None and m["desc"] is not None and len(m["desc"]) == DIM:
+            s = float(np.dot(q, m["desc"].astype(np.float32)))
+            if s > best.get(m["fp"], (-1.0, {}))[0]:
+                best[m["fp"]] = (s, m)
+    if not best:
+        print("No embeddings in this season yet; run `sherpa ingest` again.")
+        return 1
+    for s, m in sorted(best.values(), key=lambda x: -x[0])[: args.top]:
+        c = clips[m["fp"]]
+        print(f"  {s:.3f}  {c['day']} {c['camera']:<10} {c['name'][:40]:<40} {m['start']:7.2f}-{m['end']:.2f}")
+    return 0
+
+
+def cmd_season_reel(args) -> int:
+    cfg = Config()
+    cat = Catalog(season_path(Path(args.cache), args.season))
+    days = args.days.split(",") if args.days else None
+    return make_reel(cat, None, days, cfg, args, label=args.season, record=True)
+
+
+def cmd_reel(args) -> int:
+    cfg = Config()
+    cat = Catalog(":memory:")
+    fps = ingest([Path(args.video)], cat, Path(args.cache), cfg, transcribe=not args.no_transcribe)
+    args.allow_reuse = True
+    return make_reel(cat, fps, None, cfg, args, label=Path(args.video).stem, record=False)
+
+
+def cmd_analyze(args) -> int:
+    cfg = Config()
+    cat = Catalog(":memory:")
+    fps = ingest([Path(args.video)], cat, Path(args.cache), cfg, transcribe=not args.no_transcribe)
+    for m in sorted(pool_scores(cat.moments(fps), cfg), key=lambda m: -m["score"])[: args.top]:
+        cue = f'  [{m["cue"]}] "{m["cue_text"]}"' if m.get("cue") else ""
+        print(f"  {m['start']:8.2f}-{m['end']:<8.2f} score {m['score']:.2f}  motion {m['motion_r']:.2f} "
+              f"audio {m['audio_r']:.2f} sharp {m['sharp_r']:.2f}{cue}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="sherpa", description="CC Video Sherpa prototype")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def common(sp):
+        sp.add_argument("--cache", default=str(default_cache_root()), help="analysis cache and season catalogs")
+
+    def cutting(sp):
+        sp.add_argument("--length", type=float, default=60.0, help="target length in seconds")
+        sp.add_argument("--out", default="out", help="output folder")
+        sp.add_argument("--music", help="cut to this music file")
+        sp.add_argument("--camp-sound", choices=["duck", "low", "mute"], default="duck",
+                        help="camp sound under music: duck (low, spoken cues pop up), low, or mute")
+        sp.add_argument("--no-crop-burnins", action="store_true",
+                        help="keep burned-in timecode/filename bars instead of cropping them out")
+
+    s = sub.add_parser("ingest", help="analyze new footage once and add it to a season")
+    s.add_argument("paths", nargs="+", help="folders and/or video files (never modified)")
+    s.add_argument("--season", default=str(datetime.now().year))
+    s.add_argument("--no-transcribe", action="store_true", help="skip speech-to-text")
+    common(s)
+    s.set_defaults(func=cmd_ingest)
+
+    s = sub.add_parser("season-reel", help="cut a reel from the whole season pool")
+    s.add_argument("--season", default=str(datetime.now().year))
+    s.add_argument("--days", help="comma-separated days to draw from, e.g. 2026-07-01,2026-07-02")
+    s.add_argument("--allow-reuse", action="store_true", help="allow moments used in recent edits")
+    common(s)
+    cutting(s)
+    s.set_defaults(func=cmd_season_reel)
+
+    s = sub.add_parser("status", help="show what's in a season")
+    s.add_argument("--season", default=str(datetime.now().year))
+    common(s)
+    s.set_defaults(func=cmd_status)
+
+    s = sub.add_parser("search", help="find moments by description, e.g. 'rock climbing'")
+    s.add_argument("query")
+    s.add_argument("--season", default=str(datetime.now().year))
+    s.add_argument("--top", type=int, default=10)
+    common(s)
+    s.set_defaults(func=cmd_search)
+
+    r = sub.add_parser("reel", help="make a highlight reel from one clip")
+    r.add_argument("video", help="source video file (never modified)")
+    r.add_argument("--no-transcribe", action="store_true", help="skip speech-to-text")
+    common(r)
+    cutting(r)
+    r.set_defaults(func=cmd_reel)
+
+    a = sub.add_parser("analyze", help="analyze a clip and list its best moments")
+    a.add_argument("video")
+    a.add_argument("--no-transcribe", action="store_true")
+    a.add_argument("--top", type=int, default=20)
+    common(a)
+    a.set_defaults(func=cmd_analyze)
+
+    args = p.parse_args(argv)
+    for attr in ("video",):
+        v = getattr(args, attr, None)
+        if v is not None and not Path(v).expanduser().is_file():
+            print(f"sherpa: can't find the video file: {v}\n"
+                  "Tip: drag the clip from Finder into the terminal to paste its full path.", file=sys.stderr)
+            return 2
+    music = getattr(args, "music", None)
+    if music and not Path(music).expanduser().is_file():
+        print(f"sherpa: can't find the music file: {music}", file=sys.stderr)
+        return 2
+    for v in getattr(args, "paths", []) or []:
+        if not Path(v).expanduser().exists():
+            print(f"sherpa: can't find: {v}", file=sys.stderr)
+            return 2
+    try:
+        return args.func(args)
+    except subprocess.CalledProcessError as e:
+        tool = Path(str(e.cmd[0])).name
+        print(f"sherpa: {tool} failed (exit {e.returncode}). Is every input a video file ffmpeg can read?",
+              file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,89 @@
+"""All tunable thresholds and weights live here, not inside the stages."""
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Config:
+    # Analysis sampling
+    analysis_hz: float = 4.0          # feature samples per second (motion, audio, sharpness)
+    proxy_height: int = 540
+    proxy_bitrate: str = "3M"
+    proxy_decode: str = "auto"        # "auto" picks per format (see analyze.proxy_decoder), or "software"/"hardware"
+    proxy_workers: int = 4            # proxies made in parallel during ingest (VideoToolbox scales with this)
+
+    # Tier-0 cull: windows that are unusable no matter what
+    dark_luma: float = 30.0           # brightest 2% of the frame below this = nothing lit (lens cap, pocket)
+    blown_luma: float = 245.0         # median luma above this = blown out
+
+    # Near-duplicate takes (visual descriptor similarity 0..1)
+    dup_sim: float = 0.93             # simple fingerprint (no vision model installed)
+    # Image embeddings, calibrated by eye on the trial season: same-day pairs >= 0.85 are one scene,
+    # <= 0.84 are distinct shots. Other days score just as high for the same activity, so they get more room.
+    scene_sim: float = 0.85
+    scene_sim_relaxed: float = 0.90   # used only when the reel can't otherwise be filled
+    scene_sim_other_day: float = 0.95
+    max_per_clip: int = 2
+    reuse_cooldown_edits: int = 3     # don't reuse moments from the last N edits in this season
+
+    # Shot detection (PySceneDetect ContentDetector)
+    shot_threshold: float = 27.0
+    min_shot_s: float = 0.6
+    # Long takes are split into candidate windows so action footage still yields many moments
+    window_s: float = 4.0
+    window_hop_s: float = 2.0
+
+    # Moment scoring weights (features are percentile-ranked within the clip, 0..1)
+    w_motion: float = 0.40
+    w_audio: float = 0.35
+    w_sharp: float = 0.25
+    blur_floor: float = 0.15          # moments below this sharpness percentile are dropped
+    # Added to moments a spoken cue points back to. Cues never stack: a moment keeps its strongest cue.
+    # "excitement" is cheap ("let's go" is shouted constantly at camp), so it is a nudge, not a trump card.
+    cue_boost: dict[str, float] = field(default_factory=lambda: {
+        "bookmark": 1.0, "praise": 0.35, "first": 0.35, "excitement": 0.12,
+    })
+    cue_lookback_s: float = 20.0
+
+    # Spoken cue phrases (lowercase regex). Order matters only for labels.
+    cue_patterns: dict[str, str] = field(default_factory=lambda: {
+        "bookmark": r"\bsherpa,? mark (that|it)\b",
+        "praise": r"\b(use that( one)?|that was (amazing|awesome|incredible|sick)|nailed it|so good)\b",
+        "first": r"\bfirst time\b",
+        "excitement": r"\b(let'?s go+|wo+w+|yes+!|oh my (god|gosh)|whoa+)\b",
+    })
+
+    # Planner
+    clip_min_s: float = 1.5
+    clip_max_s: float = 4.0
+    max_per_shot: int = 2
+    min_gap_s: float = 1.0            # minimum source-time gap between two picked moments
+    # Spread: picks must also be this fraction of (source length / expected clip count) apart,
+    # so a 5-hour pool doesn't yield four clips from the same ten minutes.
+    spread: float = 0.25
+
+    # Burned-in timecode/filename bars. The Mac app's night-setup checkbox
+    # "Crop timecodes automatically if detected" maps to crop_burnins.
+    crop_burnins: bool = True
+    burnin_samples: int = 40
+    burnin_min_frac: float = 0.02     # ignore slivers thinner than 2% of the frame
+    burnin_max_frac: float = 0.20     # never crop more than 20% from one edge
+
+    # Render
+    video_codec: str = "hevc_videotoolbox"
+    video_bitrate_4k: str = "24M"
+    video_bitrate_hd: str = "10M"
+    audio_fade_s: float = 0.03
+    loudness_lufs: float = -16.0
+
+    # Music
+    music_clip_min_s: float = 0.9
+    music_clip_max_s: float = 3.8     # below window_s, so a pick can always fill its slot
+    camp_duck: float = 0.12           # camp sound under music (about -18 dB)
+    camp_popup: float = 0.9           # camp sound when a spoken cue is heard inside the clip
+    music_dip: float = 0.35           # music level during a pop-up
+    music_fade_s: float = 1.5
+
+    # Speech
+    whisper_model: str = "mlx-community/whisper-large-v3-turbo"
+    no_speech_max: float = 0.6        # drop segments Whisper thinks are not speech
