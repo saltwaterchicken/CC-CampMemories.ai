@@ -17,6 +17,7 @@ To read them, run: `textutil -convert txt -stdout "<file>.docx"`
 ## Repo layout
 
 - `prototype/`: Milestone 1, a Python command-line tool that turns one clip into a highlight reel. It is managed with `uv` and uses Python 3.12.
+- `.github/workflows/tests.yml`: runs the tests on a GitHub Mac runner at every push, without footage or AI models. It can't judge edit quality.
 - Planned for later: `mac-app/` (Swift 6 + SwiftUI) and `nas-agent/` (Docker, Python/Go + PostgreSQL).
 
 ## Prototype commands
