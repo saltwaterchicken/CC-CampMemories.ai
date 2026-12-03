@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Synthetic 42-second test clip: alternating "calm" shots (flat, quiet) and "action" shots
-# (moving pattern, loud noise). Tests the pipeline's mechanics only; it says nothing about edit quality.
+# (moving pattern, loud noise). Calm shots are mid-grey tones, so none counts as night footage. Tests the pipeline's mechanics only; it says nothing about edit quality.
 set -euo pipefail
 out="${1:-samples/synthetic.mp4}"
 mkdir -p "$(dirname "$out")"
@@ -8,7 +8,7 @@ S=1920x1080; R=30
 ffmpeg -y -v error \
   -f lavfi -i "color=c=gray:s=$S:r=$R:d=8" \
   -f lavfi -i "testsrc2=s=$S:r=$R:d=6" \
-  -f lavfi -i "color=c=navy:s=$S:r=$R:d=8" \
+  -f lavfi -i "color=c=olive:s=$S:r=$R:d=8" \
   -f lavfi -i "mandelbrot=s=$S:r=$R,trim=duration=6" \
   -f lavfi -i "smptebars=s=$S:r=$R:d=8" \
   -f lavfi -i "testsrc=s=$S:r=$R:d=6" \

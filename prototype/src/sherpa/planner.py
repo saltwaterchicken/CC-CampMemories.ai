@@ -93,7 +93,12 @@ def plan_pool(
 
     # Pass "each day": when the reel has room, every day's best moment goes in first.
     # Pass "strict" enforces every diversity rule; "relaxed" loosens them if the reel isn't full yet.
-    passes = (["each day"] if expected >= len(day_s) > 1 else []) + ["strict", "relaxed"]
+    # Pass "night": dark footage gets at least its share of the usable moments, so a reel never
+    # quietly drops the campfires and candles because daylight scores higher.
+    n_target = len(slots) if slots else expected
+    dark_share = sum(m.get("dark", False) for m in fresh) / max(1, len(fresh))
+    night_quota = math.floor(n_target * dark_share * cfg.night_share)
+    passes = (["each day"] if expected >= len(day_s) > 1 else []) + (["night"] if night_quota else []) + ["strict", "relaxed"]
     for pass_name in passes:
         strict = pass_name != "relaxed"
         for m in ranked:
@@ -105,6 +110,8 @@ def plan_pool(
                 continue
             fp, clip = m["fp"], clips[m["fp"]]
             if pass_name == "each day" and per_day[clip["day"]] >= 1:
+                continue
+            if pass_name == "night" and (not m.get("dark") or sum(p["_m"].get("dark", False) for p in picked) >= night_quota):
                 continue
             clip_cap = max(cfg.max_per_clip, math.ceil(expected * clip["duration"] / pool_s * 2))
             # Within one file, keep picks apart in time (matters for long takes and stringouts)
@@ -145,13 +152,15 @@ def plan_pool(
         p["src_in"], p["src_out"] = best_subclip(p["src_in"], p["src_out"], visual, audio, length)
     out = [{
         "fp": p["fp"], "src_in": p["src_in"], "src_out": p["src_out"],
-        "score": round(p["_m"]["score"], 3), "reason": _reason(p["_m"]),
+        "score": round(p["_m"]["score"], 3), "reason": _reason(p["_m"]), "dark": p["_m"].get("dark", False),
         "day": clips[p["fp"]]["day"], "camera": clips[p["fp"]]["camera"], "name": clips[p["fp"]]["name"],
     } for p in picked]
     stats = {
         "pool_clips": len(clips), "pool_hours": round(pool_s / 3600, 2), "days": len(day_s),
         "candidates": len(scored), "fresh_candidates": len(fresh),
         "excluded_as_recently_used": len(scored) - len(fresh), "skipped": dict(skipped),
+        "dark_candidates": sum(m.get("dark", False) for m in fresh), "dark_quota": night_quota,
+        "dark_picked": sum(p["_m"].get("dark", False) for p in picked),
     }
     return out, stats
 

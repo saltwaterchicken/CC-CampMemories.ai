@@ -4,6 +4,17 @@ Sherpa is an overnight editing partner. It turns real footage from a NAS into ro
 The full design is in `CC Video Sherpa Product & Technical Plan.docx` and `CC Video Sherpa Project Brief.docx`.
 To read them, run: `textutil -convert txt -stdout "<file>.docx"`
 
+## Session routine
+
+- **Start:** read `NOTES.md`, run `git fetch` and `git status -sb`, and say in a line or two where things stand and what's next.
+- **During:** stay on the branch `prototype-season-pool` unless told otherwise. Propose a change and wait for a yes before building it.
+- **Save** (the user says "save for the night" or is happy with a finished step):
+  1. Run the tests.
+  2. Update `NOTES.md`.
+  3. Offer to commit and push. Do it only on a yes, never to `main`.
+  4. After the push, read the CI result and report it. The repo is public, so this works without a login: `curl -s "https://api.github.com/repos/saltwaterchicken/CC-Video-Sherpa/actions/runs?branch=prototype-season-pool&per_page=1"`
+- Work only in this repo. Never change CC Media Sherpa or CC Frame Puller.
+
 ## Rules you must never break
 
 - **Real footage only.** Sherpa selects, trims, orders, crops, grades, captions and titles. It never generates frames, synthetic video or AI-made clips. Sample clips used for style learning are never placed in an output.
@@ -38,6 +49,8 @@ Run all of these from `prototype/`:
 
 - **Night shots are gold, not junk.** Campfires, candles and string lights have a very dark median brightness. "Dark" culling must only remove frames with *nothing* lit, which means checking the highlights (`luma_hi`), never the average.
 - Focus and motion are measured **relative to contrast**, so dark scenes aren't marked as blurry or still.
+- Dark moments (median brightness under `night_luma`) are **ranked against other dark moments** and never dropped for softness alone. A reel guarantees them their share of the usable moments, and the report says how many were used.
+- Timecode cropping is **off by default**: its detection mistakes dark sky or woods for a bar.
 - Repeated-scene checks are **same-day** (`scene_sim`). Different days of the same activity look almost as alike as repeats, so one global cutoff would drop real variety.
 - Scores are ranked **per camera across the pool**, never within one file.
 

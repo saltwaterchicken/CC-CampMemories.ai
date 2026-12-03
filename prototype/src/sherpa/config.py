@@ -13,7 +13,13 @@ class Config:
     proxy_workers: int = 4            # proxies made in parallel during ingest (VideoToolbox scales with this)
 
     # Tier-0 cull: windows that are unusable no matter what
-    dark_luma: float = 30.0           # brightest 2% of the frame below this = nothing lit (lens cap, pocket)
+    # Brightest 2% of the frame below this = nothing visible (lens cap, pocket). Set from the trial season:
+    # a dim group of kids by firelight sits around 20, so 30 culled it. Lens-cap black sits near 0.
+    dark_luma: float = 10.0
+    # Median brightness below this = night or dark footage (campfire, candles, string lights). Dark moments
+    # are judged against other dark moments, never dropped for softness alone, and get a fair share of a reel.
+    night_luma: float = 20.0
+    night_share: float = 1.0          # fraction of the dark footage's share of usable moments to guarantee
     blown_luma: float = 245.0         # median luma above this = blown out
 
     # Near-duplicate takes (visual descriptor similarity 0..1)
@@ -37,7 +43,7 @@ class Config:
     w_motion: float = 0.40
     w_audio: float = 0.35
     w_sharp: float = 0.25
-    blur_floor: float = 0.15          # moments below this sharpness percentile are dropped
+    blur_floor: float = 0.15          # moments below this sharpness percentile are dropped (never dark ones)
     # Added to moments a spoken cue points back to. Cues never stack: a moment keeps its strongest cue.
     # "excitement" is cheap ("let's go" is shouted constantly at camp), so it is a nudge, not a trump card.
     cue_boost: dict[str, float] = field(default_factory=lambda: {
@@ -63,8 +69,9 @@ class Config:
     spread: float = 0.25
 
     # Burned-in timecode/filename bars. The Mac app's night-setup checkbox
-    # "Crop timecodes automatically if detected" maps to crop_burnins.
-    crop_burnins: bool = True
+    # "Crop timecodes automatically if detected" maps to crop_burnins. Off by default: on the trial
+    # season it mistook dark sky and woods for a bar and cut the top off 2 of 59 clips.
+    crop_burnins: bool = False
     burnin_samples: int = 40
     burnin_min_frac: float = 0.02     # ignore slivers thinner than 2% of the frame
     burnin_max_frac: float = 0.20     # never crop more than 20% from one edge

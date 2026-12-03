@@ -109,7 +109,7 @@ def window_rows(
 
 def pool_scores(rows: list[dict], cfg: Config) -> list[dict]:
     """Score every row against the whole pool, ranking within each camera.
-    Adds motion_r, audio_r, sharp_r and score; drops culled and blurry rows."""
+    Adds dark, motion_r, audio_r, sharp_r and score; drops culled rows and blurry daylight rows."""
     live = [r for r in rows if r.get("cull") is None]
     if not live:
         return []
@@ -118,18 +118,22 @@ def pool_scores(rows: list[dict], cfg: Config) -> list[dict]:
     sh = np.array([r["sharp"] for r in live], dtype=float)
     lo = np.array([r["loud"] for r in live], dtype=float)
     on = np.array([r["onset"] for r in live], dtype=float)
+    # Dark footage is ranked against dark footage from the same camera: firelight and candles read as
+    # soft and still next to daylight, which would bury the night's best shots.
+    dark = np.array([r["luma"] < cfg.night_luma for r in live])
+    groups = np.array([f"{c}|{d}" for c, d in zip(cams, dark)])
     mo_r, sh_r, au_r = np.zeros(len(live)), np.zeros(len(live)), np.zeros(len(live))
-    for cam in np.unique(cams):
-        m = cams == cam
+    for g in np.unique(groups):
+        m = groups == g
         mo_r[m] = rank(mo[m])
         sh_r[m] = rank(sh[m])
         au_r[m] = rank(0.6 * rank(lo[m]) + 0.4 * rank(on[m]))
     out = []
-    for r, m_, a_, s_ in zip(live, mo_r, au_r, sh_r):
-        if s_ < cfg.blur_floor and r.get("cue") != "bookmark":
+    for r, m_, a_, s_, d in zip(live, mo_r, au_r, sh_r, dark):
+        if s_ < cfg.blur_floor and not d and r.get("cue") != "bookmark":
             continue
         score = cfg.w_motion * m_ + cfg.w_audio * a_ + cfg.w_sharp * s_ + cfg.cue_boost.get(r.get("cue") or "", 0.0)
-        out.append({**r, "motion_r": float(m_), "audio_r": float(a_), "sharp_r": float(s_), "score": float(score)})
+        out.append({**r, "dark": bool(d), "motion_r": float(m_), "audio_r": float(a_), "sharp_r": float(s_), "score": float(score)})
     return out
 
 

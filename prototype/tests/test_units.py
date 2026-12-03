@@ -167,3 +167,38 @@ def test_same_scene_depends_on_day_and_pass():
     assert _same_scene(*pair(0.92), True, False, cfg)         # but never a near-copy
     assert not _same_scene(*pair(0.92), False, True, cfg)     # same activity, other day is variety
     assert not _same_scene({"desc": np.ones(4)}, pair(0.9)[1], True, True, cfg)  # mixed kinds never compared
+
+
+def test_soft_dark_moments_are_kept_and_ranked_among_dark():
+    cfg = Config()
+    day = [_row("x", i * 5, sharp=100 + i, luma=120.0) for i in range(20)]
+    night = [_row("x", 200 + i * 5, sharp=1 + i * 0.1, luma=8.0) for i in range(5)]   # far softer than any day shot
+    scored = pool_scores(day + night, cfg)
+    dark = [m for m in scored if m["dark"]]
+    assert len(dark) == 5                                   # none dropped by the focus floor
+    assert max(m["sharp_r"] for m in dark) == 1.0           # the sharpest night shot tops the night group
+    assert len([m for m in scored if not m["dark"]]) < 20   # daylight still loses its blurriest
+
+
+def test_dim_people_are_not_culled_but_black_is():
+    cfg = Config()
+    vis, aud = _features(80)
+    vis["luma"] = [3.0] * 80
+    vis["luma_hi"] = [2.0] * 40 + [20.0] * 40    # lens cap, then a dim group by firelight
+    rows = window_rows([(0.0, 10.0), (10.0, 20.0)], vis, aud, [], np.zeros((0, 1)), cfg)
+    assert {r["cull"] for r in rows if r["end"] <= 10} == {"dark"}
+    assert all(r["cull"] is None for r in rows if r["start"] >= 10)
+
+
+def test_night_footage_gets_its_share():
+    cfg = Config()
+    clips = {f"c{i}": _clip(f"c{i}", "2026-07-01") for i in range(8)}
+    rows = []
+    for i, fp in enumerate(clips):
+        night = i >= 6                                       # 2 of 8 clips are night, and score low
+        rows += [_row(fp, k * 10, motion=0.1 if night else 5 + k, loud=-40 if night else -10, sharp=1,
+                      luma=8.0 if night else 120.0) for k in range(8)]
+    f = _features()
+    picks, stats = plan_pool(pool_scores(rows, cfg), clips, 30, cfg, lambda fp: f)
+    assert stats["dark_quota"] >= 2
+    assert sum(c["dark"] for c in picks) == stats["dark_picked"] >= stats["dark_quota"]

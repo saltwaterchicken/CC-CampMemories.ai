@@ -24,7 +24,7 @@ from .moments import window_rows
 from .naming import resolve
 
 VIDEO_EXT = {".mp4", ".mov", ".mxf", ".m4v", ".mts", ".avi", ".mkv"}
-MOMENTS_VERSION = 3
+MOMENTS_VERSION = 4
 
 
 def analysis_version() -> str:
@@ -91,7 +91,7 @@ def analyze_clip(f: Path, info: Probe, fp: str, cache_root: Path, cfg: Config, u
     proxy, wav = A.make_proxy(f, info, cache, cfg)
     crop = A.detect_burnin(proxy, info, cache, cfg)
     scale = cfg.proxy_height / info.height
-    crop_rows = (round(crop["top"] * scale), round(crop["bottom"] * scale))
+    crop_rows = (round(crop["top"] * scale), round(crop["bottom"] * scale)) if cfg.crop_burnins else (0, 0)
     shots = A.detect_shots(proxy, info, cache, cfg)
     visual = A.visual_features(proxy, cache, cfg, crop_rows)
     audio = A.audio_features(wav, info.duration, cache, cfg)

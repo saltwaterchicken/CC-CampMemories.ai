@@ -66,7 +66,8 @@ def embed_text(text: str) -> np.ndarray:
 def clip_embeddings(proxy: Path, times: list[float], cache: ClipCache, crop_rows=(0, 0), batch: int = 32) -> np.ndarray:
     """One embedding per entry in `times` (the visual stage's once-a-second samples). Cached."""
     out_path = cache.path("embed.npy")
-    if cache.load("embed", EMBED_VERSION) == [MODEL, REVISION] and out_path.exists():
+    key = [MODEL, REVISION, list(crop_rows)]
+    if cache.load("embed", EMBED_VERSION) == key and out_path.exists():
         return np.load(out_path)
     import cv2
 
@@ -93,5 +94,5 @@ def clip_embeddings(proxy: Path, times: list[float], cache: ClipCache, crop_rows
     if len(emb) != len(times):
         raise RuntimeError(f"embedded {len(emb)} of {len(times)} frames from {proxy}")
     np.save(out_path, emb)
-    cache.save("embed", EMBED_VERSION, [MODEL, REVISION])
+    cache.save("embed", EMBED_VERSION, key)
     return emb

@@ -70,7 +70,7 @@ def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, c
         print("No usable moments found (everything was too dark, blurry or already used).", file=sys.stderr)
         return 1
     sources = {fp: {k: c[k] for k in ("path", "name", "day", "camera", "probe", "crop")} for fp, c in clips.items()}
-    crop_on = cfg.crop_burnins and not args.no_crop_burnins
+    crop_on = (cfg.crop_burnins or args.crop_burnins) and not args.no_crop_burnins
     if not crop_on:
         for s in sources.values():
             s["crop"] = {"top": 0, "bottom": 0}
@@ -89,7 +89,7 @@ def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, c
     print(f"Rendering {len(edl_clips)} clips from {len(edl['sources'])} file(s), {edl['length']:.1f}s "
           f"at {o['width']}x{o['height']}", flush=True)
     render(edl, out_dir / "reel.mp4", cfg)
-    (out_dir / "report.md").write_text(report(edl, stats, clips, rows, crop_on))
+    (out_dir / "report.md").write_text(report(edl, stats, clips, rows, crop_on, cfg))
     if record:
         catalog.record_edit(f"{label} reel {stamp}", edl["length"], str(out_dir), {"length": args.length, "days": days},
                             edl_clips)
@@ -114,7 +114,7 @@ def add_music(edl: dict, track, slots: list, cache_root: Path, camp_sound: str, 
                     "tempo": track.tempo, "track_duration": track.duration}
 
 
-def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool) -> str:
+def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool, cfg: Config) -> str:
     by_day = defaultdict(lambda: [0.0, 0, 0.0])
     for c in clips.values():
         by_day[c["day"]][0] += c["duration"]
@@ -127,7 +127,10 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool)
         f"# Sherpa reel report", "",
         f"- Pool: **{stats['pool_clips']} clips, {stats['pool_hours']} h** over {stats['days']} day(s)",
         f"- Candidate moments: {stats['candidates']} usable of {len(rows)} "
-        f"(the rest dark, blown out or among the blurriest for their camera)",
+        f"(the rest had nothing visible, were blown out, or were among the blurriest daylight moments for their camera)",
+        f"- **Dark footage:** {sum(r['luma'] < cfg.night_luma for r in rows)} dark moments, "
+        f"{stats['dark_candidates']} usable; the reel uses {stats['dark_picked']} "
+        f"(at least {stats['dark_quota']} guaranteed)",
         f"- Excluded as used in recent edits: {stats['excluded_as_recently_used']}",
         f"- Skipped for variety: " + (", ".join(f"{v} {k}" for k, v in stats["skipped"].items()) or "none"),
         f"- Reel: {len(edl['clips'])} clips, {edl['length']:.1f}s, "
@@ -137,6 +140,10 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool)
     for d in sorted(by_day):
         s, n, u = by_day[d]
         lines.append(f"| {d} | {n} | {s / 60:.1f} min | {u / 60:.1f} min | {picks_day[d]} |")
+    gone = [r for r in rows if r["luma"] < cfg.night_luma and r["cull"]]
+    if gone:
+        lines += ["", "**Dark moments left out (nothing visible):**"]
+        lines += [f"- {clips[r['fp']]['name']} {r['start']:.1f}-{r['end']:.1f}s" for r in gone]
     crops = [(s["name"], s["crop"]) for s in edl["sources"].values() if s["crop"]["top"] or s["crop"]["bottom"]]
     lines += ["", f"**Burn-in crop:** {'on' if crop_on else 'off'}"]
     for name, cr in crops:
@@ -250,8 +257,9 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--music", help="cut to this music file")
         sp.add_argument("--camp-sound", choices=["duck", "low", "mute"], default="duck",
                         help="camp sound under music: duck (low, spoken cues pop up), low, or mute")
-        sp.add_argument("--no-crop-burnins", action="store_true",
-                        help="keep burned-in timecode/filename bars instead of cropping them out")
+        sp.add_argument("--crop-burnins", action="store_true",
+                        help="crop burned-in timecode/filename bars if detected (off by default)")
+        sp.add_argument("--no-crop-burnins", action="store_true", help=argparse.SUPPRESS)
 
     s = sub.add_parser("ingest", help="analyze new footage once and add it to a season")
     s.add_argument("paths", nargs="+", help="folders and/or video files (never modified)")

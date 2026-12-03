@@ -50,12 +50,17 @@ def test_burnin_bar_is_cropped(tmp_path):
         "-vf", "pad=1920:1200:0:0:black,drawbox=x=10:y=1130:w=600:h=30:color=white:t=fill,"
                "drawbox=x=1500:y=1125:w=380:h=40:color=white:t=fill",
         "-c:v", "h264_videotoolbox", "-b:v", "8M", "-c:a", "aac", "-shortest", str(src)], check=True)
-    assert main(["reel", str(src), "--length", "5", "--no-transcribe",
+    assert main(["reel", str(src), "--length", "5", "--no-transcribe", "--crop-burnins",
                  "--out", str(tmp_path / "out"), "--cache", str(tmp_path / "cache")]) == 0
     (run,) = (tmp_path / "out").iterdir()
     edl = json.loads((run / "edl.json").read_text())
     assert [v["crop"] for v in edl["sources"].values()] == [{"top": 0, "bottom": 120}]
     assert _dims(run / "reel.mp4") == "1920,1080"
+    # Off by default: the bar is detected but nothing is cropped
+    assert main(["reel", str(src), "--length", "5", "--no-transcribe",
+                 "--out", str(tmp_path / "off"), "--cache", str(tmp_path / "cache")]) == 0
+    (run,) = (tmp_path / "off").iterdir()
+    assert _dims(run / "reel.mp4") == "1920,1200"
 
 
 def test_no_crop_without_bar(synthetic, tmp_path):

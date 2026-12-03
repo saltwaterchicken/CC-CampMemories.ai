@@ -182,7 +182,7 @@ def visual_features(proxy: Path, cache: ClipCache, cfg: Config, crop_rows: tuple
     crop_rows excludes burned-in bars (proxy rows at top, bottom) so changing timecode digits
     don't count as motion."""
     cached = cache.load("visual", VISUAL_VERSION)
-    if cached is not None and cache.path("desc.npy").exists():
+    if cached is not None and cache.path("desc.npy").exists() and tuple(cached.get("crop_rows", (0, 0))) == tuple(crop_rows):
         log("visual: cached")
         return cached
     import cv2
@@ -229,7 +229,8 @@ def visual_features(proxy: Path, cache: ClipCache, cfg: Config, crop_rows: tuple
     if len(motion) > 1:
         motion[0] = motion[1]
     np.save(cache.path("desc.npy"), np.array(descs, dtype=np.float16).reshape(len(descs), -1))
-    result = {"t": times, "motion": motion, "sharp": sharp, "luma": luma, "luma_hi": luma_hi, "desc_t": desc_t}
+    result = {"t": times, "motion": motion, "sharp": sharp, "luma": luma, "luma_hi": luma_hi, "desc_t": desc_t,
+              "crop_rows": list(crop_rows)}
     cache.save("visual", VISUAL_VERSION, result)
     return result
 

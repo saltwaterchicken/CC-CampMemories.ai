@@ -12,8 +12,9 @@ The design lives in the two `.docx` files here and in [docs/](docs/).
 ```
 ingest:  each new clip ─► proxy (4 at a time) ─► burn-in bars ─► shots ─► motion / focus / brightness
                        ─► loudness ─► speech + spoken cues ─► image embeddings ─► candidate moments ─► season catalog (SQLite)
-cut:     season catalog ─► score per camera across the pool ─► cull dark/blurry ─► pick:
-                             best of each day first · same-day repeats of a scene skipped · ≤2 per clip
+cut:     season catalog ─► score per camera across the pool (night footage against night footage)
+                       ─► cull black frames and blurry daylight ─► pick:
+                             best of each day first · dark footage gets its share · same-day repeats of a scene skipped · ≤2 per clip
                              · fair share per day · nothing used in the last 3 edits
                        ─► edl.json ─► render from the ORIGINALS (4K HEVC) + reel.fcpxml + report.md
 ```
@@ -34,7 +35,7 @@ Other commands:
 - `--days 2026-07-01,2026-07-02` limits a reel to certain days.
 - `--music song.mp3` cuts on the beat to a track you supply. `--camp-sound duck|low|mute` sets the camp audio under it.
 - `--allow-reuse` lets a reel repeat recently used moments.
-- `--no-crop-burnins` keeps timecode bars instead of cropping them.
+- `--crop-burnins` crops burned-in timecode bars if it finds them. It's off by default, because it can mistake a dark sky or dark woods for a bar.
 
 Each reel folder has `reel.mp4`, `reel.fcpxml` (for Final Cut or Resolve), `edl.json` and `report.md`. The report shows the pool, what was culled, picks per day, and why each clip was chosen. All tuning values are in `prototype/src/sherpa/config.py`.
 
