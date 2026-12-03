@@ -1,0 +1,83 @@
+"""Settings come from environment variables, the one thing every NAS's Docker screen can set."""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+from dataclasses import dataclass, field
+from pathlib import Path
+
+VIDEO_EXT = {".mp4", ".mov", ".mxf", ".m4v", ".mts", ".avi", ".mkv"}
+
+# Folders NAS systems create for their own use. Never index inside them.
+SKIP_DIRS = {"@eaDir", "@Recycle", "#recycle", "#snapshot", "$RECYCLE.BIN", "lost+found", ".Trash", ".Trashes",
+             ".snapshots", ".@__thumb", "@Recently-Snapshot", ".DocumentRevisions-V100", ".Spotlight-V100"}
+
+
+@dataclass
+class Settings:
+    footage: list[Path] = field(default_factory=lambda: [Path("/footage")])
+    data: Path = Path("/data")
+    port: int = 8750
+    token: str = ""
+    scan_interval_s: float = 60.0
+    settle_s: float = 30.0            # a file must stay the same size this long before it's indexed (copies in progress)
+    lease_s: float = 1800.0           # a claimed job returns to the queue if the Mac stops checking in for this long
+    max_attempts: int = 2             # the plan: failed jobs retry once, then wait for review
+    mac_address: str = ""             # the Mac's Ethernet MAC address, for Wake-on-LAN
+    wake_at: str = ""                 # "23:00": wake the Mac daily at this local time if jobs are waiting
+    wake_broadcast: str = "255.255.255.255"
+
+    def roots(self) -> list[Path]:
+        """The footage folders to watch. An entry ending in /* means each folder inside it, so the Docker
+        image's default (/footage/*) watches every share mapped under /footage. Checked at each scan."""
+        out: list[Path] = []
+        for p in self.footage:
+            if p.name == "*":
+                out += sorted(q for q in p.parent.glob("*") if q.is_dir() and q.name not in SKIP_DIRS
+                              and not q.name.startswith("."))
+            else:
+                out.append(p)
+        return out
+
+    @property
+    def db_path(self) -> Path:
+        return self.data / "catalog.sqlite"
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
+        e = os.environ if env is None else env
+        s = cls()
+        if e.get("SHERPA_FOOTAGE"):
+            s.footage = [Path(p.strip()) for p in re.split(r"[,:]", e["SHERPA_FOOTAGE"]) if p.strip()]
+        s.data = Path(e.get("SHERPA_DATA", str(s.data)))
+        s.port = int(e.get("SHERPA_PORT", s.port))
+        s.token = e.get("SHERPA_TOKEN", "").strip()
+        s.scan_interval_s = float(e.get("SHERPA_SCAN_INTERVAL", s.scan_interval_s))
+        s.settle_s = float(e.get("SHERPA_SETTLE", s.settle_s))
+        s.lease_s = float(e.get("SHERPA_LEASE", s.lease_s))
+        s.mac_address = e.get("SHERPA_MAC_ADDRESS", "").strip()
+        s.wake_at = e.get("SHERPA_WAKE_AT", "").strip()
+        s.wake_broadcast = e.get("SHERPA_WAKE_BROADCAST", s.wake_broadcast).strip()
+        if s.wake_at and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", s.wake_at):
+            raise ValueError(f"SHERPA_WAKE_AT must look like 23:00, not {s.wake_at!r}")
+        return s
+
+    def ensure_token(self) -> str:
+        """Use SHERPA_TOKEN if set; otherwise make one on first start and keep it in the data folder,
+        so the user can copy it into the Mac app from the NAS's file browser."""
+        if self.token:
+            return self.token
+        f = self.data / "token.txt"
+        if f.exists() and f.read_text().strip():
+            self.token = f.read_text().strip()
+        else:
+            self.data.mkdir(parents=True, exist_ok=True)
+            self.token = secrets.token_urlsafe(24)
+            f.write_text(self.token + "\n")
+            try:
+                f.chmod(0o600)
+            except OSError:
+                pass
+        return self.token

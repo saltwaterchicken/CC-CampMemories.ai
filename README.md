@@ -46,8 +46,12 @@ Each reel folder has `reel.mp4`, `reel.fcpxml` (for Final Cut or Resolve), `edl.
 
 Metadata creation time (converted from UTC) fills in what the name doesn't have.
 
+### Server app (`nas-agent/`)
+
+A small Docker container for the NAS. It watches the footage shares, fingerprints new clips, keeps the season catalog and the overnight job queue, and wakes the Mac. It runs on Synology, UGREEN and Unraid. See [nas-agent/README.md](nas-agent/README.md). It hasn't been installed on a NAS yet, and the Mac doesn't use it yet.
+
 ### Not built yet
 - Search by person.
 - Faces (Apple Vision), voice detection before Whisper, audio-event classifiers.
 - An LLM planner and style profiles.
-- The NAS agent, the overnight queue and the Mac app.
+- The Mac side of the queue (taking jobs from the server and sending results back), and the Mac app.

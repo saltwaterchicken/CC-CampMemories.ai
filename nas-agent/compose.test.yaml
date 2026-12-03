@@ -1,0 +1,18 @@
+# The test NAS on a Mac: the same container as compose.yaml, run by scripts/test-nas.sh.
+# Differences from a real NAS: a published port instead of host networking (no Wake-on-LAN),
+# faster scans, and a choice of processor type.
+services:
+  sherpa-server:
+    build: .
+    platform: ${SHERPA_TEST_PLATFORM:-linux/amd64}
+    container_name: cc-video-sherpa-test
+    restart: unless-stopped
+    ports:
+      - "8750:8750"
+    environment:
+      TZ: ${SHERPA_TEST_TZ:-UTC}
+      SHERPA_SCAN_INTERVAL: "15"
+      SHERPA_SETTLE: "10"
+    volumes:
+      - "${SHERPA_TEST_FOOTAGE:?footage folder}:/footage/${SHERPA_TEST_SHARE:-Footage}:ro"
+      - "${SHERPA_TEST_DATA:?data folder}:/data"

@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sherpa Server</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1db;
+    --accent: #2f6f5e; --warn: #a3561c; --bad: #b3261e; --chip: #eef3f1;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #201f1d; --ink: #ecebe7; --muted: #a29f98; --line: #34322f;
+            --accent: #7cc4ae; --warn: #e0a06a; --bad: #f08a80; --chip: #26302d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 20px 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .big { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 2px 0; }
+  .row span:last-child { font-variant-numeric: tabular-nums; }
+  .ok { color: var(--accent); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  section { margin-top: 20px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  td.name { white-space: normal; word-break: break-all; min-width: 220px; }
+  .chip { display: inline-block; background: var(--chip); border-radius: 999px; padding: 1px 8px; font-size: 12px; }
+  .empty { color: var(--muted); padding: 10px 0; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  input { flex: 1 1 260px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line);
+          background: var(--bg); color: var(--ink); font: inherit; }
+  button { padding: 9px 14px; border-radius: 8px; border: 0; background: var(--accent); color: var(--card);
+           font: inherit; font-weight: 600; cursor: pointer; }
+  button.quiet { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
+  #login { max-width: 520px; margin: 60px auto; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="login" class="card" hidden>
+    <h1>Sherpa Server</h1>
+    <p class="sub">Enter the server's token. It's in <code>token.txt</code> in the server's data folder, unless you set
+      <code>SHERPA_TOKEN</code> yourself. This browser remembers it.</p>
+    <form id="login-form">
+      <input id="token" type="password" autocomplete="off" placeholder="Token" aria-label="Token">
+      <button type="submit">Open</button>
+    </form>
+    <p id="login-error" class="bad" hidden></p>
+  </div>
+
+  <div id="app" hidden>
+    <header>
+      <div>
+        <h1>Sherpa Server</h1>
+        <div class="sub" id="subtitle"></div>
+      </div>
+      <div style="display:flex; gap:8px">
+        <button class="quiet" id="scan-now">Scan now</button>
+        <button class="quiet" id="sign-out">Forget token</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card"><h2>Clips</h2><div class="big" id="clips">–</div><div class="sub" id="clips-sub"></div></div>
+      <div class="card"><h2>Queue</h2>
+        <div class="row"><span>Waiting</span><span id="q-queued">–</span></div>
+        <div class="row"><span>Working</span><span id="q-running">–</span></div>
+        <div class="row"><span>Done</span><span id="q-done">–</span></div>
+        <div class="row"><span>Needs review</span><span id="q-review">–</span></div>
+      </div>
+      <div class="card"><h2>Last scan</h2><div class="big" id="scan-when">–</div><div class="sub" id="scan-sub"></div></div>
+      <div class="card"><h2>Wake the Mac</h2><div id="wake"></div></div>
+    </div>
+
+    <section class="card">
+      <h2>Footage folders</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Folder</th><th>Video files</th><th>Waiting to settle</th><th>Can't read</th><th>Note</th></tr></thead>
+        <tbody id="folders"></tbody>
+      </table></div>
+    </section>
+
+    <section class="card">
+      <h2>Newest clips</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>File</th><th>Length</th><th>Picture</th><th>Codec</th><th>Found</th><th>Analysis</th></tr></thead>
+        <tbody id="recent"></tbody>
+      </table></div>
+    </section>
+
+    <section class="card" id="problems-card">
+      <h2>Files it couldn't read</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>File</th><th>Why</th><th>When</th></tr></thead>
+        <tbody id="problems"></tbody>
+      </table></div>
+    </section>
+
+    <section class="card">
+      <h2>This NAS</h2>
+      <div id="nas" class="sub"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var KEY = "sherpa-token";
+  var token = null;
+  try { token = localStorage.getItem(KEY); } catch (e) { token = null; }
+  var $ = function (id) { return document.getElementById(id); };
+
+  function api(path, method) {
+    return fetch(path, { method: method || "GET", headers: { Authorization: "Bearer " + token } })
+      .then(function (r) {
+        if (r.status === 401) { throw new Error("token"); }
+        if (!r.ok) { throw new Error("HTTP " + r.status); }
+        return r.json();
+      });
+  }
+
+  function cell(tr, text, cls) {
+    var td = document.createElement("td");
+    td.textContent = text;
+    if (cls) { td.className = cls; }
+    tr.appendChild(td);
+    return td;
+  }
+
+  function fill(tbody, rows, cols, emptyText) {
+    tbody.textContent = "";
+    if (!rows.length) {
+      var tr = document.createElement("tr");
+      var td = cell(tr, emptyText, "empty");
+      td.colSpan = cols;
+      tbody.appendChild(tr);
+      return;
+    }
+    rows.forEach(function (r) { tbody.appendChild(r); });
+  }
+
+  function fmtLen(s) {
+    s = Math.round(s || 0);
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(sec).padStart(2, "0");
+  }
+  function fmtBytes(b) {
+    var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
+    while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
+    return b.toFixed(i > 2 ? 1 : 0) + " " + u[i];
+  }
+  function fmtWhen(t) {
+    var d = typeof t === "number" ? new Date(t * 1000) : new Date(t);
+    var secs = (Date.now() - d.getTime()) / 1000;
+    if (secs < 90) { return "just now"; }
+    if (secs < 3600) { return Math.round(secs / 60) + " min ago"; }
+    if (secs < 86400) { return Math.round(secs / 3600) + " h ago"; }
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
+  function render(st, clips, problems) {
+    var c = st.catalog;
+    $("subtitle").textContent = "Version " + st.version + " · watching " + st.folders.length + " folder" +
+      (st.folders.length === 1 ? "" : "s");
+    $("clips").textContent = c.clips.toLocaleString();
+    $("clips-sub").textContent = c.hours + " h of footage · " + fmtBytes(c.bytes) +
+      (c.missing ? " · " + c.missing + " missing" : "");
+    ["queued", "running", "done", "review"].forEach(function (k) {
+      var el = $("q-" + k);
+      el.textContent = c.jobs[k];
+      el.className = k === "review" && c.jobs[k] ? "warn" : "";
+    });
+
+    var ls = st.last_scan || {};
+    $("scan-when").textContent = ls.at ? fmtWhen(ls.at) : "not yet";
+    $("scan-sub").textContent = ls.at ? "took " + ls.seconds + " s" : "the first scan starts right away";
+
+    var w = st.wake, wake = $("wake");
+    wake.textContent = "";
+    var lines = !w.mac_address_set ? [["Mac address", "not set"]] :
+      [["Daily at", w.daily_at || "off"], ["Next", w.next ? fmtNext(w.next) : "–"], ["Last sent", w.last_sent ? fmtWhen(w.last_sent) : "never"]];
+    lines.forEach(function (l) {
+      var row = document.createElement("div"); row.className = "row";
+      var a = document.createElement("span"); a.textContent = l[0];
+      var b = document.createElement("span"); b.textContent = l[1];
+      if (l[1] === "not set") { b.className = "warn"; }
+      row.appendChild(a); row.appendChild(b); wake.appendChild(row);
+    });
+
+    var fr = (ls.folders || []).map(function (f) {
+      var tr = document.createElement("tr");
+      cell(tr, f.root, "name");
+      cell(tr, f.files);
+      cell(tr, f.waiting);
+      cell(tr, f.problems, f.problems ? "warn" : "");
+      cell(tr, f.skipped_root || (f.errors && f.errors.length ? f.errors.join("; ") : "OK"),
+           f.skipped_root || (f.errors && f.errors.length) ? "warn" : "ok");
+      return tr;
+    });
+    fill($("folders"), fr, 5, "No folders found. Map a footage share under /footage.");
+
+    var cr = clips.map(function (k) {
+      var tr = document.createElement("tr");
+      var p = k.paths[0];
+      cell(tr, p ? p.root + " / " + p.rel : k.fp, "name");
+      cell(tr, fmtLen(k.probe.duration));
+      cell(tr, k.probe.width + "×" + k.probe.height);
+      cell(tr, (k.probe.codec || "").toUpperCase());
+      cell(tr, fmtWhen(k.first_seen));
+      var layers = Object.keys(k.results || {});
+      var td = cell(tr, "");
+      var chip = document.createElement("span");
+      chip.className = "chip";
+      chip.textContent = layers.length ? layers.join(", ") : "waiting";
+      td.appendChild(chip);
+      return tr;
+    });
+    fill($("recent"), cr, 6, "No clips yet.");
+
+    var pr = problems.map(function (p) {
+      var tr = document.createElement("tr");
+      cell(tr, p.root + " / " + p.rel, "name");
+      cell(tr, p.error, "name");
+      cell(tr, fmtWhen(p.at));
+      return tr;
+    });
+    fill($("problems"), pr, 3, "None.");
+
+    var n = st.nas;
+    $("nas").textContent = [n.cpu, n.cores + " cores", n.memory_gb ? n.memory_gb + " GB memory" : null, n.arch,
+      "never transcodes or runs AI"].filter(Boolean).join(" · ");
+  }
+
+  function fmtNext(iso) {
+    var d = new Date(iso);
+    return d.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  }
+
+  var timer = null;
+  function refresh() {
+    Promise.all([api("/api/status"), api("/api/clips?order=newest&limit=25"), api("/api/problems")])
+      .then(function (r) { render(r[0], r[1].clips, r[2].problems); })
+      .catch(function (e) {
+        if (e.message === "token") { showLogin("That token didn't work."); }
+        else { $("subtitle").textContent = "Can't reach the server (" + e.message + "). Retrying…"; }
+      });
+  }
+
+  function showApp() {
+    $("login").hidden = true; $("app").hidden = false;
+    refresh();
+    clearInterval(timer);
+    timer = setInterval(refresh, 10000);
+  }
+  function showLogin(msg) {
+    clearInterval(timer);
+    $("app").hidden = true; $("login").hidden = false;
+    $("login-error").hidden = !msg; $("login-error").textContent = msg || "";
+    $("token").focus();
+  }
+
+  $("login-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    token = $("token").value.trim();
+    if (!token) { return; }
+    try { localStorage.setItem(KEY, token); } catch (e) { /* this browser won't remember it */ }
+    $("token").value = "";
+    showApp();
+  });
+  $("sign-out").addEventListener("click", function () {
+    try { localStorage.removeItem(KEY); } catch (e) { /* nothing stored */ }
+    token = null; showLogin();
+  });
+  $("scan-now").addEventListener("click", function () {
+    api("/api/scan", "POST").then(function () { setTimeout(refresh, 3000); });
+  });
+
+  if (token) { showApp(); } else { showLogin(); }
+})();
+</script>
+</body>
+</html>

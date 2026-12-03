@@ -1,0 +1,109 @@
+"""Starts the server app: the folder scanner, the daily wake-up, and the HTTP API."""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import threading
+from datetime import datetime
+
+from . import __version__
+from .api import App, make_server
+from .hardware import capabilities
+from .scan import Scanner
+from .settings import Settings
+from .store import Store, now
+from .wake import next_wake, send_wake
+
+log = logging.getLogger("sherpa")
+
+
+class Service:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.settings.data.mkdir(parents=True, exist_ok=True)
+        self.token = settings.ensure_token()
+        self.store = Store(settings.db_path)
+        self.scanner = Scanner(self.store, settings)
+        self.stop = threading.Event()
+        self.scan_now = threading.Event()
+        self.last_scan: dict = {}
+        self.last_wake: str | None = None
+        self.caps = capabilities()
+        waker = self.wake if settings.mac_address else None
+        self.app = App(self.store, settings, self.scan_now.set, self.status_extra, waker)
+
+    def status_extra(self) -> dict:
+        s = self.settings
+        nxt = next_wake(s.wake_at, datetime.now()).isoformat(timespec="minutes") if s.wake_at and s.mac_address else None
+        return {"last_scan": self.last_scan, "wake": {"mac_address_set": bool(s.mac_address), "daily_at": s.wake_at or None,
+                                                       "next": nxt, "last_sent": self.last_wake},
+                "nas": self.caps}
+
+    def wake(self) -> None:
+        send_wake(self.settings.mac_address, self.settings.wake_broadcast)
+        self.last_wake = datetime.now().isoformat(timespec="seconds")
+        log.info("sent Wake-on-LAN to %s", self.settings.mac_address)
+
+    def scan_loop(self) -> None:
+        while not self.stop.is_set():
+            t = now()
+            try:
+                reports = self.scanner.scan_all(t)
+                self.last_scan = {"at": datetime.fromtimestamp(t).isoformat(timespec="seconds"),
+                                  "seconds": round(now() - t, 1), "folders": [r.__dict__ for r in reports]}
+                added = sum(r.new_clips for r in reports)
+                if added:
+                    log.info("scan: %d new clip(s)", added)
+            except Exception:  # noqa: BLE001 - keep scanning on the next tick
+                log.exception("scan failed")
+            self.scan_now.wait(self.settings.scan_interval_s)
+            self.scan_now.clear()
+
+    def wake_loop(self) -> None:
+        if not (self.settings.wake_at and self.settings.mac_address):
+            return
+        while not self.stop.is_set():
+            target = next_wake(self.settings.wake_at, datetime.now())
+            if self.stop.wait((target - datetime.now()).total_seconds()):
+                return
+            if self.store.waiting_jobs(now()):
+                try:
+                    self.wake()
+                except OSError:
+                    log.exception("Wake-on-LAN failed")
+            else:
+                log.info("wake time: no jobs waiting, letting the Mac sleep")
+
+    def run(self) -> None:
+        srv = make_server(self.app, self.token, port=self.settings.port)
+        threads = [threading.Thread(target=self.scan_loop, daemon=True, name="scan"),
+                   threading.Thread(target=self.wake_loop, daemon=True, name="wake"),
+                   threading.Thread(target=srv.serve_forever, daemon=True, name="http")]
+        for t in threads:
+            t.start()
+        log.info("CC Video Sherpa server %s on port %d, watching %s", __version__, self.settings.port,
+                 ", ".join(str(p) for p in self.settings.roots()) or "nothing yet")
+        if not os.environ.get("SHERPA_TOKEN"):
+            log.info("access token: in %s", self.settings.data / "token.txt")
+
+        def shutdown(*_):
+            self.stop.set()
+            self.scan_now.set()
+
+        signal.signal(signal.SIGTERM, shutdown)
+        signal.signal(signal.SIGINT, shutdown)
+        self.stop.wait()
+        srv.shutdown()
+        log.info("stopped")
+
+
+def main() -> None:
+    logging.basicConfig(level=os.environ.get("SHERPA_LOG", "INFO").upper(),
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    Service(Settings.from_env()).run()
+
+
+if __name__ == "__main__":
+    main()

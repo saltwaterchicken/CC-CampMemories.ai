@@ -28,8 +28,12 @@ To read them, run: `textutil -convert txt -stdout "<file>.docx"`
 ## Repo layout
 
 - `prototype/`: Milestone 1, a Python command-line tool that turns one clip into a highlight reel. It is managed with `uv` and uses Python 3.12.
-- `.github/workflows/tests.yml`: runs the tests on a GitHub Mac runner at every push, without footage or AI models. It can't judge edit quality.
-- Planned for later: `mac-app/` (Swift 6 + SwiftUI) and `nas-agent/` (Docker, Python/Go + PostgreSQL).
+- `.github/workflows/tests.yml`: at every push, runs the prototype tests on a GitHub Mac runner, and the server tests plus a Docker build (amd64 and arm64) and container run on Linux. No footage or AI models. It can't judge edit quality.
+- `nas-agent/`: the server app for the NAS. Python 3.12, standard library only, one Docker container with SQLite. Run its tests with `cd nas-agent && uv run pytest -q`.
+  - **It must stay portable:** plain Docker that runs on Synology Container Manager, UGREEN UGOS and Unraid, built for amd64 and arm64. Never use vendor APIs, paths or features. Footage is mounted read-only.
+  - Test NAS on this Mac: `nas-agent/scripts/test-nas.sh start <footage folder> [--arm]` (Colima, Intel by default), then http://localhost:8750. `stop` when done.
+  - Its `fingerprint()` must stay identical to `prototype/src/sherpa/media.py`; a test checks this.
+- Planned for later: `mac-app/` (Swift 6 + SwiftUI).
 
 ## Prototype commands
 
