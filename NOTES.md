@@ -35,10 +35,16 @@ The week of 2026-12-07, at the main office, the user starts installing the three
     - The Mac app's real browser.
     - Restoring a Mac's cache from the server's copy (the data is stored; nothing reads it back yet).
     - Clips 5–7 s long only; no long clips through the worker yet.
-- **Mac app look and feel: clickable mock-up made 2026-12-03** (`docs/mac-app-mockup.html`, open it in any browser). Made-up clips only; it talks to nothing.
-  - **Ingest:** a Finder-style browser of the server's shares (list or thumbnails), shift- and ⌘-select, Add to pool and Remove from pool, state chips per clip and folder, an inspector showing what's in `.sherpa`, a "Today's cards" shortcut and a read-only Archive share.
-  - **Edits:** pick a kind (highlight, day recap, social 9:16, moment search), length, the entire pool or some days, what to feature, and music. Tonight's queue shows indexing first, then edits. Finished cuts open a review window with a shot list (clip and day per shot), Approve, Redo with a note, and Export (Premiere XML, Resolve FCPXML, MP4).
-  - "Fast-forward the night" runs the queue quickly to show the order. Checked in the browser; not yet seen by the user.
+- **Mac app look and feel: clickable mock-up, 2026-12-03** (`docs/mac-app-mockup.html`, open it in any browser). Made-up clips with drawn thumbnails; it talks to nothing.
+  - First version (Ingest and Edits tabs): the user said the layout and flow weren't how they imagined it. They chose a dashboard, with the browser kept as its own tab.
+  - **Second version, two big tabs:**
+    - **Dashboard**, with four panels:
+      - Connection: Mac and server linked, link speed, read speed, indexing speed, clips per hour, when it'll be done.
+      - Working on now: big thumbnail, stages, and the up-next clips as thumbnails.
+      - Edits after indexing: thumbnails of the likely shots for each edit, plus finished cuts to review.
+      - New overnight edit: title, description, length, prompts, audio track, reference video (style only, never in the cut), and a plain-language "which footage to use" field that shows how many clips it matches.
+    - **Add footage:** the Finder-style browser with Add to pool.
+  - The review window (shot list, Approve, Redo with a note, Export) is unchanged. Checked in the browser; waiting on the user's verdict.
 - To publish a ready-made image (GHCR) so Unraid's own Docker page could install it without building: the user's call, not done.
 
 ## Dark clips (done 2026-12-02)
@@ -88,6 +94,6 @@ It cut the top off 2 of 59 trial clips that had no timecode: a daytime shot in f
 
 - The FCPXML passes Apple's format check but has never been opened in Resolve or Final Cut. Music dips may not carry over.
 - Premiere needs a different XML; there is no Premiere file yet. Wanted?
-- The Mac app mock-up (`docs/mac-app-mockup.html`): what to change before building it in SwiftUI?
+- The Mac app mock-up (`docs/mac-app-mockup.html`, dashboard version): what to change before building it in SwiftUI?
 - Keep the repo public or make it private? On CC Media Sherpa, a private repo on the free plan stopped CI from running.
 - See also "Open questions" in `docs/footage-volume-and-hardware.md`.

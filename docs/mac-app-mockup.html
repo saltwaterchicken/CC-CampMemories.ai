@@ -32,7 +32,7 @@ button{font:inherit;color:inherit}
 .tb{display:flex;align-items:center;gap:12px;padding:0 14px;background:var(--bar);border-bottom:1px solid var(--line)}
 .lights{display:flex;gap:8px;margin-right:6px}.lights i{width:12px;height:12px;border-radius:50%;display:block}
 .lights i:nth-child(1){background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
-.title{font-weight:600;font-size:13px;min-width:150px}
+.title{font-weight:600;font-size:13px}
 .seg{display:inline-flex;background:var(--chip);border-radius:7px;padding:2px;gap:2px}
 .seg button{border:0;background:transparent;padding:4px 14px;border-radius:5px;cursor:pointer;color:var(--dim)}
 .seg button.on{background:var(--win);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.15)}
@@ -178,6 +178,60 @@ select,input[type=text]{width:100%;padding:6px 8px;border:1px solid var(--line);
 .menu .pop div{padding:6px 10px;border-radius:5px;cursor:pointer}
 .menu .pop div:hover{background:var(--acc);color:#fff}
 .toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:#1d1c1a;color:#fff;padding:8px 14px;border-radius:8px;font-size:12px;z-index:20;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+.tabs{display:flex;gap:4px;margin-left:10px}
+.tabs button{border:0;background:transparent;padding:7px 16px;border-radius:8px;cursor:pointer;font-size:14px;font-weight:550;color:var(--dim);display:flex;align-items:center;gap:7px}
+.tabs button:hover{background:var(--chip)}
+.tabs button.on{background:var(--acc);color:#fff}
+@media (prefers-color-scheme: dark){.tabs button.on{color:#10211c}}
+.tb-badge{background:var(--warn);color:#fff;border-radius:999px;font-size:10px;padding:0 6px;font-weight:600}
+.tb-badge:empty{display:none}
+.body.dashview{grid-template-columns:1fr}
+.dash{overflow:auto;padding:14px;background:var(--bar);display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;align-content:start;flex:1;min-height:0}
+.panel{background:var(--win);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+.ph{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.ph h3{margin:0;font-size:14px;font-weight:650}
+.ph .meta{margin-left:auto;font-size:11px;color:var(--dim)}
+.p-conn{grid-column:1/5}.p-now{grid-column:5/13}.p-edits{grid-column:1/8}.p-new{grid-column:8/13}
+.linked{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:var(--acc2)}
+.linkline{flex:1;height:2px;background:repeating-linear-gradient(90deg,var(--acc) 0 6px,transparent 6px 10px);animation:flow .8s linear infinite}
+@keyframes flow{to{background-position:10px 0}}
+.linked.paused .linkline{animation:none;opacity:.4}
+.dev{text-align:center;font-size:11px;color:var(--dim);line-height:1.3}.dev b{display:block;font-size:22px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.tile{border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.tile span{font-size:11px;color:var(--dim);display:block}
+.tile b{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums}
+.tile small{color:var(--dim);font-size:11px}
+.spark{display:flex;align-items:flex-end;gap:2px;height:30px;margin-top:10px}
+.spark i{flex:1;background:var(--acc);opacity:.55;border-radius:2px 2px 0 0;min-height:1px}
+.nowgrid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px}
+.nowthumb{position:relative;width:100%;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000}
+.nowthumb .th{position:absolute;inset:0;border-radius:0}
+.nowthumb .prog{height:5px;z-index:1}
+.stages{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:10px}
+.stage{font-size:11px;padding:4px 6px;border-radius:6px;background:var(--chip);color:var(--dim)}
+.stage.done{color:var(--ok)}.stage.cur{background:var(--run);color:#fff}
+.sectlabel{font-size:11px;font-weight:600;color:var(--dim);margin:14px 0 6px}
+.upnext{display:flex;gap:10px;overflow-x:auto;padding-bottom:4px}
+.un{flex:none;width:118px}.un .th{width:118px;height:66px}
+.un div{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.ej{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
+.ej:first-of-type{border-top:0;padding-top:0}
+.ej .strip{width:210px;height:58px;border-radius:6px;overflow:hidden;flex:none}
+.ej .info{flex:1;min-width:0}
+.ej .info b{display:block}
+.ej .info .sub{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.x{border:0;background:none;cursor:pointer;color:var(--dim);font-size:13px}
+.p-new .fl:first-of-type{margin-top:0}
+textarea{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--win);color:var(--ink);font:inherit;resize:vertical}
+.drop{display:flex;align-items:center;gap:10px;border:1.5px dashed var(--line);border-radius:8px;padding:8px 10px;cursor:pointer}
+.drop:hover,.drop.over{border-color:var(--acc);background:var(--acc2)}
+.drop.set{border-style:solid;border-color:var(--acc)}
+.drop .ic{font-size:20px;width:24px;text-align:center}
+.drop b{display:block;font-weight:500}
+.match{font-size:12px;margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--chip)}
+.quick{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+@media (max-width:1000px){.p-conn,.p-now,.p-edits,.p-new{grid-column:1/-1}.nowgrid{grid-template-columns:1fr}}
 @media (max-width:1000px){.body{grid-template-columns:180px 1fr}.insp{display:none}.ed{grid-template-columns:1fr}.form{border-right:0;border-bottom:1px solid var(--line)}.mb{grid-template-columns:1fr}}
 </style>
 </head>
@@ -186,16 +240,16 @@ select,input[type=text]{width:100%;padding:6px 8px;border:1px solid var(--line);
   <div class="tb">
     <div class="lights"><i></i><i></i><i></i></div>
     <div class="title">CC Video Sherpa</div>
-    <div class="seg" role="tablist">
-      <button id="tab-ingest" class="on" role="tab" onclick="setView('ingest')">Ingest</button>
-      <button id="tab-edits" role="tab" onclick="setView('edits')">Edits</button>
+    <div class="tabs" role="tablist">
+      <button id="tab-dash" class="on" role="tab" onclick="setView('dash')">▦ Dashboard</button>
+      <button id="tab-ingest" role="tab" onclick="setView('ingest')">＋ Add footage <span class="tb-badge" id="newBadge"></span></button>
     </div>
     <div class="spacer"></div>
     <button class="tbtn" id="pauseBtn" onclick="togglePause()" title="Hold tonight's work; nothing is lost">Pause</button>
     <button class="tbtn" id="fastBtn" onclick="toggleFast()" title="Mock-up only: run the night faster">Fast-forward the night</button>
     <span class="pill"><span class="dot"></span>Sherpa server · DS420+</span>
   </div>
-  <div class="body" id="body">
+  <div class="body dashview" id="body">
     <nav class="side" id="side"></nav>
     <section class="main" id="main"></section>
     <aside class="insp" id="insp"></aside>
@@ -281,24 +335,79 @@ const allClips = Object.values(byId);
 // ---------- the night's work ----------
 let indexQ = allClips.filter(c => c.state === 'queued' || c.state === 'indexing').sort((a, b) => (b.state === 'indexing') - (a.state === 'indexing')).map(c => c.id);
 let editQ = [], cuts = [], nextEdit = 1, paused = false, fast = false;
-const KINDS = {
-  highlight: { label: 'Highlight reel', desc: 'Best moments, music-led', len: 60 },
-  recap: { label: 'Day recap', desc: 'One day, in order', len: 180 },
-  social: { label: 'Social 9:16', desc: 'Vertical, captions on', len: 30 },
-  search: { label: 'Moment search', desc: 'Every shot that matches', len: 120 },
-};
 
 // ---------- helpers ----------
 const $ = id => document.getElementById(id);
 const setHTML = (el, html) => { if (el._html !== html) { el.innerHTML = html; el._html = html; } };
 const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const mmss = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
-const hm = s => `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} m`;
+const hm = s => s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} m`;
 const gb = g => g >= 1 ? `${g.toFixed(1)} GB` : `${Math.round(g * 1000)} MB`;
+// Illustrated stand-ins for real frames. The real app shows frames from each clip's 540p proxy.
+const thumbCache = {};
+function sceneURI(c) {
+  if (thumbCache[c.id]) return thumbCache[c.id];
+  let z = (c.id * 7919) % 2147483647 || 1;
+  const r = () => (z = (z * 16807) % 2147483647) / 2147483647;
+  const SH = ['#e4572e', '#f3a712', '#29335c', '#669bbc', '#ffffff', '#a8c686', '#d7263d', '#7b2cbf', '#2a9d8f'];
+  const sh = () => SH[Math.floor(r() * SH.length)];
+  const P = (x, y, k, shirt, skin = '#e8b58f') =>
+    `<circle cx='${x}' cy='${y - 10 * k}' r='${3.2 * k}' fill='${skin}'/><rect x='${x - 3.6 * k}' y='${y - 6.6 * k}' width='${7.2 * k}' height='${8.6 * k}' rx='${2.4 * k}' fill='${shirt}'/><rect x='${x - 3 * k}' y='${y + 1.6 * k}' width='${2.4 * k}' height='${4 * k}' fill='#3b3b4f'/><rect x='${x + 0.6 * k}' y='${y + 1.6 * k}' width='${2.4 * k}' height='${4 * k}' fill='#3b3b4f'/>`;
+  const G = (id, ...stops) => `<linearGradient id='${id}' x1='0' y1='0' x2='0' y2='1'>${stops.map((c, i) => `<stop offset='${i / (stops.length - 1)}' stop-color='${c}'/>`).join('')}</linearGradient>`;
+  let g = '';
+  const people = (n, y0, y1, k0, k1) => Array.from({ length: n }, () => [10 + r() * 140, y0 + r() * (y1 - y0)]).sort((a, b) => a[1] - b[1])
+    .map(([x, y]) => P(x, y, k0 + (y - y0) / Math.max(1, y1 - y0) * (k1 - k0), sh())).join('');
+  if (c.scene === 'fire') {
+    const fx = 55 + r() * 50;
+    g = `<defs>${G('a', '#05060f', '#1c1009')}<radialGradient id='gl'><stop offset='0' stop-color='#ffb347' stop-opacity='.8'/><stop offset='1' stop-color='#ff7b00' stop-opacity='0'/></radialGradient></defs><rect width='160' height='90' fill='url(#a)'/>`;
+    for (let i = 0; i < 16; i++) g += `<circle cx='${r() * 160}' cy='${r() * 36}' r='${r() * 0.8 + 0.2}' fill='#fff' opacity='${0.3 + r() * 0.6}'/>`;
+    g += `<rect y='70' width='160' height='20' fill='#140b05'/><circle cx='${fx}' cy='68' r='50' fill='url(#gl)'/>`;
+    g += `<rect x='${fx - 12}' y='73' width='24' height='4' rx='2' fill='#5a3418' transform='rotate(12 ${fx} 75)'/><rect x='${fx - 12}' y='73' width='24' height='4' rx='2' fill='#4a2a12' transform='rotate(-12 ${fx} 75)'/>`;
+    g += `<path d='M${fx - 10} 74 Q${fx - 7} 54 ${fx} 44 Q${fx + 6} 57 ${fx + 10} 74 Z' fill='#ff7b00'/><path d='M${fx - 5} 74 Q${fx - 2} 61 ${fx + 1} 54 Q${fx + 4} 63 ${fx + 5} 74 Z' fill='#ffd166'/>`;
+    for (let i = 0; i < 5; i++) { const x = fx + (i % 2 ? 1 : -1) * (24 + r() * 45); if (x > 6 && x < 154) g += P(x, 78 + r() * 4, 1.5 + r() * 0.5, '#120c08', '#1a110b'); }
+  } else if (c.scene === 'lake') {
+    let d = 'M0 44'; for (let x = 0; x <= 160; x += 8) d += ` L${x} ${30 + r() * 8} L${x + 4} ${39 + r() * 3}`;
+    g = `<defs>${G('s', '#8ecdf5', '#dff1fb')}${G('w', '#3b8fc6', '#174f78')}</defs><rect width='160' height='44' fill='url(#s)'/><path d='${d} L160 44 Z' fill='#2f5a3a'/><rect y='43' width='160' height='47' fill='url(#w)'/>`;
+    for (let i = 0; i < 7; i++) g += `<rect x='${r() * 140}' y='${48 + r() * 40}' width='${8 + r() * 20}' height='1' fill='#fff' opacity='.35'/>`;
+    const dx = r() < 0.5 ? -4 : 104;
+    g += `<rect x='${dx}' y='58' width='60' height='5' fill='#9a6a48'/><rect x='${dx + 8}' y='63' width='3' height='14' fill='#5d3b26'/><rect x='${dx + 46}' y='63' width='3' height='14' fill='#5d3b26'/>`;
+    g += P(dx + 20 + r() * 20, 50, 1.5, sh()) + P(dx + 36 + r() * 10, 50, 1.4, sh());
+    for (let i = 0; i < 3; i++) { const x = 60 + (dx < 50 ? 1 : -1) * 0 + r() * 40 - (dx < 50 ? -10 : 30), y = 66 + r() * 16; g += `<ellipse cx='${x}' cy='${y + 2}' rx='7' ry='2' fill='#fff' opacity='.6'/><circle cx='${x}' cy='${y}' r='3' fill='#e8b58f'/>`; }
+    g += `<g transform='rotate(${-20 + r() * 40} 80 30)'>${P(70 + r() * 20, 34, 1.4, sh())}</g>`;
+  } else if (c.scene === 'day') {
+    g = `<defs>${G('s', '#9fd4ff', '#e6f5ff')}${G('f', '#74bb5f', '#4f9a43')}</defs><rect width='160' height='90' fill='url(#s)'/><circle cx='${20 + r() * 120}' cy='14' r='7' fill='#fff3b0'/>`;
+    for (let i = 0; i < 7; i++) { const x = r() * 160; g += `<rect x='${x - 1.5}' y='40' width='3' height='10' fill='#5d3b26'/><circle cx='${x}' cy='${36 - r() * 4}' r='${7 + r() * 5}' fill='#3f7d3a'/>`; }
+    g += `<rect y='48' width='160' height='42' fill='url(#f)'/><circle cx='${30 + r() * 100}' cy='${70 + r() * 10}' r='2.5' fill='#fff'/>` + people(5 + Math.floor(r() * 3), 60, 84, 1.3, 2.1);
+  } else if (c.scene === 'woods') {
+    g = `<defs>${G('a', '#2d4a2a', '#4d7340')}</defs><rect width='160' height='90' fill='url(#a)'/><polygon points='40,0 70,0 110,90 70,90' fill='#fff' opacity='.08'/>`;
+    for (let i = 0; i < 9; i++) { const x = r() * 160, w = 3 + r() * 5; g += `<rect x='${x}' y='0' width='${w}' height='90' fill='#3a2a1c' opacity='${0.6 + r() * 0.4}'/>`; }
+    for (let i = 0; i < 8; i++) g += `<ellipse cx='${r() * 160}' cy='${r() * 18}' rx='${18 + r() * 14}' ry='${9 + r() * 6}' fill='#284a24' opacity='.9'/>`;
+    g += `<polygon points='60,90 104,90 86,50 80,50' fill='#b59a6a' opacity='.85'/>` + P(84 + r() * 4, 60, 1.1, sh()) + P(80 + r() * 10, 80, 1.9, sh());
+  } else if (c.scene === 'climb') {
+    g = `<rect width='160' height='90' fill='#cfe6f7'/><rect x='34' y='0' width='92' height='90' fill='#98a2ad'/><rect x='34' y='0' width='92' height='90' fill='none' stroke='#7d8792' stroke-width='.6'/>`;
+    for (let i = 1; i < 4; i++) g += `<line x1='${34 + i * 23}' y1='0' x2='${34 + i * 23}' y2='90' stroke='#848e99' stroke-width='.6'/>`;
+    for (let i = 0; i < 30; i++) g += `<circle cx='${38 + r() * 84}' cy='${r() * 78}' r='${1.2 + r() * 1.4}' fill='${['#e4572e', '#f3a712', '#2a9d8f', '#7b2cbf', '#d7263d'][i % 5]}'/>`;
+    const cx = 55 + r() * 50, cy = 30 + r() * 25;
+    g += `<line x1='${cx}' y1='0' x2='${cx}' y2='${cy - 14}' stroke='#f3a712' stroke-width='.8'/>` + P(cx, cy, 1.6, sh()) + `<circle cx='${cx}' cy='${cy - 17}' r='3.6' fill='#d7263d' opacity='.9'/>`;
+    g += `<rect y='82' width='160' height='8' fill='#7aa35a'/>` + P(20 + r() * 10, 84, 1.8, sh()) + P(140 - r() * 10, 84, 1.8, sh());
+  } else if (c.scene === 'stage') {
+    g = `<rect width='160' height='90' fill='#0e0818'/><polygon points='0,66 160,66 160,90 0,90' fill='#3a2416'/>`;
+    g += `<polygon points='${74 + r() * 12},0 50,70 112,70' fill='#fff7d6' opacity='.2'/><ellipse cx='81' cy='70' rx='32' ry='5' fill='#fff7d6' opacity='.25'/>`;
+    for (let i = 0; i < 4; i++) g += `<rect x='${i * 7}' y='0' width='7' height='70' fill='${i % 2 ? '#6e1422' : '#8e1b2b'}'/><rect x='${132 + i * 7}' y='0' width='7' height='70' fill='${i % 2 ? '#8e1b2b' : '#6e1422'}'/>`;
+    for (let i = 0; i < 3; i++) g += P(58 + i * 22 + r() * 6, 68, 2.1, ['#f3a712', '#2a9d8f', '#e4572e', '#7b2cbf', '#ffffff'][Math.floor(r() * 5)]);
+    for (let x = 6; x < 160; x += 11) g += `<circle cx='${x + r() * 4}' cy='${86 + r() * 3}' r='4.5' fill='#06030a'/>`;
+  } else {
+    const sx = 30 + r() * 100;
+    g = `<defs>${G('s', '#fbb26a', '#f47c5d', '#6a4c93')}</defs><rect width='160' height='52' fill='url(#s)'/><circle cx='${sx}' cy='50' r='11' fill='#ffe29a'/><rect y='50' width='160' height='40' fill='#3b2c55'/>`;
+    for (let i = 0; i < 8; i++) g += `<rect x='${sx - 14 + r() * 28 - 6}' y='${53 + i * 4}' width='${10 + r() * 10}' height='1.2' fill='#ffc07a' opacity='.6'/>`;
+    g += `<rect x='0' y='60' width='70' height='4' fill='#1b1325'/><rect x='8' y='64' width='3' height='18' fill='#1b1325'/><rect x='58' y='64' width='3' height='18' fill='#1b1325'/>`;
+    g += P(30 + r() * 15, 58, 1.5, '#1b1325', '#1b1325') + P(46 + r() * 15, 58, 1.5, '#1b1325', '#1b1325');
+  }
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90' preserveAspectRatio='xMidYMid slice'>${g}</svg>`;
+  return (thumbCache[c.id] = `url('data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, '%27')}')`);
+}
 function thumb(c, cls = '', extra = '') {
-  const [a, b] = SCENES[c.scene];
-  const glow = c.scene === 'fire' ? 'rgba(255,190,90,.75)' : 'rgba(255,255,255,.35)';
-  return `<div class="th ${cls}" style="background:radial-gradient(circle at ${c.light[0]}% ${c.light[1]}%, ${glow}, transparent 38%),linear-gradient(165deg, ${a}, ${b})">${extra}</div>`;
+  return `<div class="th ${cls}" style="background:${sceneURI(c)} center/cover">${extra}</div>`;
 }
 function chip(c) {
   if (c.state === 'indexed') return c.pooled ? '<span class="chip indexed"><i></i>Indexed</span>' : '<span class="chip"><i></i>Indexed · out of pool</span>';
@@ -334,13 +443,19 @@ function toast(t) {
 const pool = () => allClips.filter(c => c.pooled);
 const poolIndexed = () => allClips.filter(c => c.pooled && c.state === 'indexed');
 const leftToIndex = () => indexQ.length;
-function etaMin() { return Math.max(1, Math.round(indexQ.reduce((t, id) => t + (8 + byId[id].dur / 30) * (1 - byId[id].progress), 0) * 1.4 / 60 * 6)); }
+const clipSec = c => (8 + c.dur / 30) / 0.4 * 3;  // mock seconds of work for one clip
+const editSec = e => (1 - e.progress) * 14 / 0.4 * 3;
+const indexSec = () => indexQ.reduce((t, id) => t + clipSec(byId[id]) * (1 - byId[id].progress), 0);
+const remainingSec = () => indexSec() + editQ.reduce((t, e) => t + editSec(e), 0);
+function etaMin() { return Math.max(1, Math.round(indexSec() / 60)); }
+let clock = 22 * 3600 + 5 * 60, rates = Array(30).fill(0);
+const fmtClock = t => { t = Math.floor(t) % 86400; const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60); return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 const dayFolders = () => { const out = []; shares.forEach(s => walk(s.root, s, [], (n) => { if (n.clips.length && /^\d{4}-/.test(n.name)) out.push(n.name); })); return out; };
 
 // ---------- state ----------
-let view = 'ingest', share = shares[0], path = ['2026 Summer', 'Week 6'], hist = [], future = [];
+let view = 'dash', share = shares[0], path = ['2026 Summer', 'Week 6'], hist = [], future = [];
 let sel = new Set(), anchor = null, layout = 'list', onlyNew = false, message = null;
-const draft = { kind: 'highlight', len: 60, from: 'pool', days: new Set(), about: '', music: 'Camp library: upbeat' };
+const draft = { title: '', desc: '', len: 60, prompts: '', audio: null, ref: null, source: '' };
 
 function node() { let n = share.root; for (const p of path) n = n.kids.find(k => k.name === p); return n; }
 function items() {
@@ -360,8 +475,9 @@ function go(newShare, newPath, remember = true) {
 function render() { renderSide(); renderMain(); renderInsp(); renderStatus(); }
 function setView(v) {
   view = v;
-  $('tab-ingest').classList.toggle('on', v === 'ingest'); $('tab-edits').classList.toggle('on', v === 'edits');
-  $('body').classList.toggle('edits', v === 'edits'); $('insp').style.display = v === 'edits' ? 'none' : '';
+  $('tab-dash').classList.toggle('on', v === 'dash'); $('tab-ingest').classList.toggle('on', v === 'ingest');
+  $('body').classList.toggle('dashview', v === 'dash');
+  $('side').style.display = $('insp').style.display = v === 'dash' ? 'none' : '';
   render();
 }
 function renderSide() {
@@ -374,10 +490,8 @@ function renderSide() {
     <h4>Shortcuts</h4>
     <div class="si ${view === 'ingest' && node() === today ? 'on' : ''}" onclick="go(shares[0], ['2026 Summer','Week 6','2026-08-07 Evening'])"><span class="ic">☀︎</span>Today's cards<span class="badge ${todayS.none ? 'hot' : ''}">${todayS.none ? todayS.none + ' new' : '✓'}</span></div>
     <div class="si" onclick="onlyNew=true; go(shares[0], [])"><span class="ic">◌</span>Not in pool yet</div>
-    <h4>Tonight, in this order</h4>
-    <div class="si ${view === 'edits' ? '' : ''}" onclick="setView('edits')"><span class="ic">1</span>Index new clips<span class="badge">${leftToIndex() || '✓'}</span></div>
-    <div class="si" onclick="setView('edits')"><span class="ic">2</span>Make edits<span class="badge">${editQ.length || '–'}</span></div>
-    <div class="si ${view === 'edits' ? 'on' : ''}" onclick="setView('edits')"><span class="ic">▶︎</span>Finished cuts<span class="badge ${cuts.some(c => c.fresh) ? 'hot' : ''}">${cuts.length}</span></div>
+    <h4>Tonight</h4>
+    <div class="si" onclick="setView('dash')"><span class="ic">▦</span>Back to the dashboard<span class="badge">${leftToIndex() ? leftToIndex() + ' to index' : '✓'}</span></div>
     <h4>The pool</h4>
     <div class="poolbox"><b style="color:var(--ink)">${idx}</b> of ${all.length} clips indexed
       <div class="bar"><b class="b-ok" style="width:${idx / Math.max(1, all.length) * 100}%"></b><b class="b-q" style="width:${leftToIndex() / Math.max(1, all.length) * 100}%"></b></div>
@@ -385,7 +499,7 @@ function renderSide() {
     </div>`);
 }
 function renderMain() {
-  if (view === 'edits') return renderEdits();
+  if (view === 'dash') return renderDash();
   const n = node(), crumbs = [share.name, ...path];
   const ro = !share.writable;
   $('main').innerHTML = `
@@ -491,6 +605,8 @@ function renderInsp() {
 function renderStatus() {
   const cur = indexQ.length ? byId[indexQ[0]] : null, ed = editQ[0];
   const doing = paused ? '<b>Paused</b>' : cur ? `Indexing <b>${esc(cur.name)}</b> ${Math.round(cur.progress * 100)}%` : ed ? `Cutting <b>${esc(ed.title)}</b> ${Math.round(ed.progress * 100)}%` : 'Idle: nothing waiting';
+  const today = shares[0].root.kids[0].kids[2].kids[1];
+  setHTML($('newBadge'), String(summary(today).none || ''));
   setHTML($('status'), `<span><span class="dot"></span> This Mac (M4 Max) · ${doing}</span>
     <span>Tonight: <b>${leftToIndex()}</b> to index${leftToIndex() ? ` (about ${etaMin()} min)` : ''}, then <b>${editQ.length}</b> edit${editQ.length === 1 ? '' : 's'}</span>
     <span class="spacer"></span><span>Footage: writable · Archive: read-only</span>`);
@@ -552,7 +668,7 @@ function removeFromPool() {
 function retry(id) { const c = byId[id]; queue(c); toast(`${c.name} will be tried again tonight`); render(); }
 document.addEventListener('keydown', e => {
   if ($('ov')) { if (e.key === 'Escape') closeCut(); return; }
-  if (view !== 'ingest' || document.activeElement.tagName === 'INPUT') return;
+  if (view !== 'ingest' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
   const its = items();
   if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); its.forEach(i => sel.add(i.key)); renderList(); renderActions(); renderInsp(); }
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -563,94 +679,178 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'Backspace' && (e.metaKey) ) { e.preventDefault(); back(); }
 });
 
-// ---------- edits ----------
-function renderEdits() {
-  const days = dayFolders();
-  $('main').innerHTML = `<div class="ed">
-    <div class="form">
-      <h2>New edit</h2><p class="lead">Cut from the whole pool, every indexed day, not just today. Edits wait until indexing is done.</p>
-      <span class="fl">What kind?</span>
-      <div class="kinds">${Object.entries(KINDS).map(([k, v]) => `<div class="kind ${draft.kind === k ? 'on' : ''}" onclick="setKind('${k}')"><b>${v.label}</b><span>${v.desc}</span></div>`).join('')}</div>
-      <span class="fl">Length</span>
-      <select onchange="draft.len=+this.value">${[30, 60, 90, 180, 300].map(s => `<option value="${s}" ${draft.len === s ? 'selected' : ''}>${mmss(s)}</option>`).join('')}</select>
-      <span class="fl">Draw from</span>
-      <label class="radio"><input type="radio" name="from" ${draft.from === 'pool' ? 'checked' : ''} onchange="draft.from='pool'; renderEdits()"><span><b>The entire pool</b><br><span class="sub">${poolIndexed().length} indexed clips from ${days.length} days</span></span></label>
-      <label class="radio"><input type="radio" name="from" ${draft.from === 'days' ? 'checked' : ''} onchange="draft.from='days'; renderEdits()"><span><b>Only some days</b></span></label>
-      ${draft.from === 'days' ? `<div class="days">${days.map(d => { const n = folderByName(d), s = summary(n), ok = s.indexed > 0;
-        return `<span class="dchip ${draft.days.has(d) ? 'on' : ''} ${ok ? '' : 'off'}" ${ok ? `onclick="toggleDay('${d}')"` : ''} title="${ok ? `${s.indexed} indexed clips` : 'nothing indexed yet'}">${d.slice(5, 10)} ${esc(d.slice(11))}</span>`; }).join('')}</div>` : ''}
-      <span class="fl">What should it feature? <span style="font-weight:400">(optional)</span></span>
-      <input type="text" id="about" placeholder="campfire songs, dock jumps, big smiles" value="${esc(draft.about)}" oninput="draft.about=this.value">
-      <span class="fl">Music</span>
-      <select onchange="draft.music=this.value">${['Camp library: upbeat', 'Camp library: warm acoustic', 'No music (natural sound)', 'Choose a track…'].map(m => `<option ${draft.music === m ? 'selected' : ''}>${m}</option>`).join('')}</select>
-      <div style="margin-top:16px;display:flex;gap:8px;align-items:center"><button class="btn pri" onclick="queueEdit()">Queue edit</button></div>
-      <div class="hint" id="hint"></div>
+// ---------- the dashboard ----------
+const STOP = new Set('only the a an and of from use using all any footage clips clip shot day with in on at to for me some our just please s'.split(' '));
+const SYN = { fire: 'campfire fire night song smore', lake: 'lake swim swimming water dock canoe jump', dusk: 'sunset dusk evening golden night',
+  stage: 'stage skit perform costume', climb: 'climbing climb wall', woods: 'woods hike hiking trail forest', day: 'field game sport' };
+const norm = t => t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(w => w.replace(/(.{3,}?)(e?s)$/, (m, a, b) => (b === 'es' && !/[sxz]$|ch$|sh$/.test(a) ? a + 'e' : a)));
+const todayName = '2026-08-07 Evening';
+function hayOf(c) {
+  return c._hay || (c._hay = new Set(norm([c.share.name, ...c.path, c.name, c.cam, c.scene, SYN[c.scene], ...c.tags,
+    c.cam.includes('DJI') ? 'drone aerial' : '', c.share.writable ? 'this summer' : 'archive last year',
+    c.folder === todayName ? 'today tonight' : ''].join(' '))));
+}
+function matchSource(text) {
+  const base = [...poolIndexed(), ...indexQ.map(id => byId[id])];  // queued clips are indexed before any edit runs
+  if (!text.trim()) return { clips: base, all: true };
+  const NEG = /^(no|not|without|except|skip|leave out|exclude)\b/;
+  const inc = [], exc = [];
+  text.toLowerCase().split(/[,;.\n]|\band\b|\bbut\b/).map(x => x.trim()).filter(Boolean).forEach(part => {
+    const neg = NEG.test(part), toks = norm(part.replace(NEG, '')).filter(w => !STOP.has(w));
+    if (toks.length) (neg ? exc : inc).push(toks);
+  });
+  const clips = base.filter(c => { const h = hayOf(c); return (!inc.length || inc.some(t => t.every(w => h.has(w)))) && !exc.some(t => t.every(w => h.has(w))); });
+  return { clips, all: false };
+}
+function promptWords(e) { return norm(`${e.prompts} ${e.desc}`).filter(w => !STOP.has(w) && w.length > 2); }
+function previewPicks(e, n) {
+  if (!e._picks) {
+    const words = promptWords(e);
+    e._picks = matchSource(e.source).clips.map(c => [words.filter(w => hayOf(c).has(w)).length + ((c.id * 37) % 10) / 20, c])
+      .sort((a, b) => b[0] - a[0]).map(p => p[1]).slice(0, 8);
+  }
+  return e._picks.slice(0, n);
+}
+function makeCut(e) {
+  const src = matchSource(e.source).clips.filter(c => c.state === 'indexed'), words = promptWords(e);
+  const ranked = src.map(c => [words.filter(w => hayOf(c).has(w)).length + rnd() * 0.9, c]).sort((a, b) => b[0] - a[0]).map(p => p[1]);
+  const n = Math.max(4, Math.min(18, Math.round(e.len / 3.5)));
+  const shots = ranked.slice(0, n).map(c => { const len = e.len / n; return { id: c.id, start: rnd() * Math.max(1, c.dur - len), len }; });
+  return { title: e.title, desc: e.desc, len: e.len, audio: e.audio, ref: e.ref, source: e.source, prompts: e.prompts, shots, fresh: true, approved: false };
+}
+
+function renderDash() {
+  $('main').innerHTML = `<div class="dash">
+    <section class="panel p-conn" id="pConn"></section>
+    <section class="panel p-now" id="pNow"></section>
+    <section class="panel p-edits" id="pEdits"></section>
+    <section class="panel p-new" id="pNew"></section></div>`;
+  fillForm(); renderDashLive();
+}
+function renderDashLive() { renderConn(); renderNow(); renderEditsPanel(); renderHint(); }
+function renderConn() {
+  const el = $('pConn'); if (!el) return;
+  const cur = indexQ.length ? byId[indexQ[0]] : null, working = !paused && (indexQ.length || editQ.length);
+  const mbs = working && cur ? rates[rates.length - 1] : 0;
+  const pace = cur ? cur.dur / clipSec(cur) : 0;
+  const perHour = cur ? Math.round(3600 / (indexSec() / indexQ.length || 1)) : 0;
+  setHTML(el, `<div class="ph"><h3>Connection</h3><span class="meta">${fmtClock(clock)}</span></div>
+    <div class="linked ${working ? '' : 'paused'}"><div class="dev"><b>🖥</b>Studio Mac<br>M4 Max</div><div class="linkline"></div><div class="dev"><b>🗄</b>Sherpa server<br>DS420+</div></div>
+    <div style="margin-top:8px;font-size:12px"><span class="dot"></span> <b>Linked</b> · 1 Gb Ethernet · 2 ms · ${paused ? 'paused' : working ? 'working' : 'idle'}</div>
+    <div class="tiles">
+      <div class="tile"><span>Reading footage</span><b>${mbs ? mbs.toFixed(0) : '–'}</b> <small>MB/s</small></div>
+      <div class="tile"><span>Indexing speed</span><b>${pace ? pace.toFixed(1) + '×' : '–'}</b> <small>real time</small></div>
+      <div class="tile"><span>Clips per hour</span><b>${perHour || '–'}</b></div>
+      <div class="tile"><span>All done by</span><b>${working ? fmtClock(clock + remainingSec()) : 'Done ✓'}</b></div>
     </div>
-    <div class="right">
-      <h2>Tonight's queue</h2><p class="lead" style="color:var(--dim);font-size:12px;margin:0">Indexing always goes first, so every edit can use the newest footage.</p>
-      <div id="queue"></div>
-      <h2>Finished cuts</h2>
-      <div class="cuts" id="cuts"></div>
-    </div></div>`;
-  renderQueue(); renderCuts(); renderHint();
+    <div class="spark" title="Read speed over the last few minutes">${rates.map(v => `<i style="height:${v / 120 * 100}%"></i>`).join('')}</div>
+    <div class="sub" style="margin-top:8px">The Mac stays awake until the queue is empty. The server wakes it at 10:00 PM.</div>`);
+}
+const STAGES = ['Proxy', 'Shots', 'Look', 'Sound', 'Speech', 'Moments'];
+const CUT_STAGES = ['Pick moments', 'Order', 'Fit to music', 'Titles', 'Render', 'Check'];
+function stageChips(names, p) { const st = Math.min(names.length - 1, Math.floor(p * names.length)); return `<div class="stages">${names.map((s, i) => `<div class="stage ${i < st ? 'done' : i === st ? 'cur' : ''}">${i < st ? '✓ ' : ''}${s}</div>`).join('')}</div>`; }
+function unCard(c) { return `<div class="un">${thumb(c, '', `<span class="dur">${mmss(c.dur)}</span>`)}<div>${esc(c.name)}</div><div class="sub">${esc(c.folder)}</div></div>`; }
+function renderNow() {
+  const el = $('pNow'); if (!el) return;
+  const cur = indexQ.length ? byId[indexQ[0]] : null, ed = !cur && editQ[0];
+  let body;
+  if (cur) {
+    body = `<div class="nowgrid"><div class="nowthumb">${thumb(cur)}<span class="prog" style="width:${cur.progress * 100}%"></span></div>
+      <div><span class="chip indexing"><i></i>Indexing ${Math.round(cur.progress * 100)}%</span>
+        <h3 style="margin:6px 0 2px;font-size:17px">${esc(cur.name)}</h3><div class="sub">${esc([cur.share.name, ...cur.path].join(' › '))}</div>
+        <dl class="kv"><dt>Camera</dt><dd>${esc(cur.cam)}</dd><dt>Length</dt><dd>${mmss(cur.dur)}</dd><dt>Size</dt><dd>${gb(cur.size)}</dd><dt>Time left</dt><dd>about ${mmss(clipSec(cur) * (1 - cur.progress))}</dd></dl>
+        ${stageChips(STAGES, cur.progress)}</div></div>
+      <div class="sectlabel">Up next to index · ${indexQ.length - 1} clip${indexQ.length === 2 ? '' : 's'}${indexQ.length > 13 ? ' (first 12 shown)' : ''}</div>
+      <div class="upnext">${indexQ.slice(1, 13).map(id => unCard(byId[id])).join('') || '<span class="sub">That\'s the last clip. Edits start next.</span>'}</div>`;
+  } else if (ed) {
+    const picks = previewPicks(ed, 8);
+    body = `<div class="nowgrid"><div class="nowthumb">${picks.length ? thumb(picks[Math.floor(ed.progress * 12) % picks.length]) : ''}<span class="prog" style="width:${ed.progress * 100}%"></span></div>
+      <div><span class="chip indexing"><i></i>Cutting ${Math.round(ed.progress * 100)}%</span>
+        <h3 style="margin:6px 0 2px;font-size:17px">${esc(ed.title)}</h3><div class="sub">${mmss(ed.len)} · ${esc(ed.source || 'the whole pool')}</div>
+        ${ed.desc ? `<div class="tip" style="margin-top:6px">${esc(ed.desc)}</div>` : ''}
+        ${stageChips(CUT_STAGES, ed.progress)}</div></div>
+      <div class="sectlabel">Shots it's choosing from</div><div class="upnext">${picks.map(unCard).join('')}</div>`;
+  } else {
+    const fresh = cuts.filter(c => c.fresh).length;
+    body = `<div class="tip" style="padding:34px;text-align:center"><div style="font-size:32px">🌙</div><b style="color:var(--ink)">All done for tonight.</b><br>${fresh ? `${fresh} new cut${fresh > 1 ? 's' : ''} ready to review.` : 'Nothing waiting.'}</div>`;
+  }
+  setHTML(el, `<div class="ph"><h3>Working on now</h3><span class="meta">${paused ? '<b>Paused</b>' : indexQ.length ? 'Indexing comes first' : editQ.length ? 'Making edits' : ''}</span></div>${body}`);
+}
+function renderEditsPanel() {
+  const el = $('pEdits'); if (!el) return;
+  const left = leftToIndex();
+  const rows = editQ.map((e, i) => `<div class="ej"><div class="strip">${previewPicks(e, 4).map(c => thumb(c)).join('')}</div>
+      <div class="info"><b>${i + 1}. ${esc(e.title)}</b><span class="sub">${mmss(e.len)} · ${e.audio ? '♫ ' + esc(e.audio) : 'natural sound'}${e.ref ? ' · styled on ' + esc(e.ref) : ''}</span>
+        <span class="sub">Footage: ${esc(e.source || 'the whole pool')}</span></div>
+      ${e.progress > 0 ? `<div class="bar" style="width:100px"><b class="b-run" style="width:${e.progress * 100}%"></b></div>` : `<span class="chip">${left ? `after ${left} clip${left > 1 ? 's' : ''}` : i ? 'waiting' : 'next'}</span>`}
+      <button class="x" title="Cancel this edit" onmousedown="cancelEdit(${e.id})">✕</button></div>`).join('');
+  const done = cuts.map((c, i) => `<div class="cut ${c.fresh ? 'newc' : ''}" onmousedown="openCut(${i})">
+      <div class="strip">${c.shots.slice(0, 5).map(x => thumb(byId[x.id])).join('')}</div>
+      <div class="ci"><b>${esc(c.title)}</b><span class="sub">${mmss(c.len)} · ${c.shots.length} shots from ${new Set(c.shots.map(x => byId[x.id].folder)).size} days</span>
+      <div style="margin-top:6px">${c.approved ? '<span class="chip indexed"><i></i>Approved</span>' : c.fresh ? '<span class="chip queued"><i></i>New, ready to review</span>' : '<span class="chip queued"><i></i>Ready to review</span>'}</div></div></div>`).join('');
+  setHTML(el, `<div class="ph"><h3>Edits, after indexing</h3><span class="meta">${editQ.length} waiting</span></div>
+    ${rows || '<div class="sub">No edits queued. Make one in the panel on the right.</div>'}
+    <div class="sectlabel">Ready to review · ${cuts.length}</div><div class="cuts">${done || '<span class="sub">None yet.</span>'}</div>`);
+}
+function dropZone(kind, icon, empty, help) {
+  const name = draft[kind];
+  return `<div class="drop ${name ? 'set' : ''}" id="d-${kind}" onclick="$('f-${kind}').click()"><span class="ic">${icon}</span>
+    <div style="flex:1;min-width:0"><b>${name ? esc(name) : empty}</b><span class="sub">${help}</span></div>
+    ${name ? `<button class="x" title="Remove" onclick="event.stopPropagation(); draft['${kind}']=null; fillForm()">✕</button>` : ''}</div>
+    <input type="file" id="f-${kind}" accept="${kind === 'audio' ? 'audio/*' : 'video/*'}" hidden onchange="if(this.files[0]){draft['${kind}']=this.files[0].name; fillForm()}">`;
+}
+function fillForm() {
+  const el = $('pNew'); if (!el) return;
+  el.innerHTML = `<div class="ph"><h3>New overnight edit</h3><span class="meta">runs after indexing</span></div>
+    <label class="fl">Title</label><input type="text" placeholder="Week 6 highlight" value="${esc(draft.title)}" oninput="draft.title=this.value">
+    <label class="fl">Description</label><textarea rows="2" placeholder="Who it's for and how it should feel: parents' Friday email, upbeat, end on the campfire" oninput="draft.desc=this.value">${esc(draft.desc)}</textarea>
+    <label class="fl">Length</label><select onchange="draft.len=+this.value">${[30, 60, 90, 120, 180, 300].map(x => `<option value="${x}" ${draft.len === x ? 'selected' : ''}>${mmss(x)}</option>`).join('')}</select>
+    <label class="fl">Prompts <span style="font-weight:400">(one per line)</span></label><textarea rows="3" placeholder="big laughs at the talent show&#10;slow-motion dock jumps&#10;end on the sunset" oninput="draft.prompts=this.value">${esc(draft.prompts)}</textarea>
+    <label class="fl">Audio track</label>${dropZone('audio', '♫', 'Choose or drop a song', 'The cut follows its beat. Leave empty for natural sound.')}
+    <label class="fl">Reference video</label>${dropZone('ref', '🎞', 'Choose or drop a reference video', 'Sherpa copies its pacing and style. It never goes in the cut.')}
+    <label class="fl">Which footage to use</label><textarea rows="2" placeholder="e.g. only the Week 6 lake days, no drone shots. Leave empty for the whole pool." oninput="draft.source=this.value; updateMatch()">${esc(draft.source)}</textarea>
+    <div class="quick">${['today only', 'week 6', 'campfire and night', 'last year\'s archive', 'no drone shots'].map(q => `<span class="dchip" onclick="addSource('${q.replace(/'/g, "\\'")}')">${esc(q)}</span>`).join('')}</div>
+    <div class="match" id="match"></div>
+    <div style="margin-top:14px;display:flex;gap:8px;align-items:center"><button class="btn pri" onclick="queueEdit()">Queue for tonight</button><span class="hint" id="hint" style="margin:0"></span></div>`;
+  ['audio', 'ref'].forEach(kind => {
+    const d = $('d-' + kind);
+    d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
+    d.ondragleave = () => d.classList.remove('over');
+    d.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { draft[kind] = f.name; fillForm(); } };
+  });
+  updateMatch(); renderHint();
+}
+function addSource(q) { draft.source = draft.source.trim() ? `${draft.source.trim().replace(/[,.]$/, '')}, ${q}` : q; fillForm(); }
+function updateMatch() {
+  const el = $('match'); if (!el) return;
+  const m = matchSource(draft.source), days = [...new Set(m.clips.map(c => c.folder))];
+  el.innerHTML = m.clips.length
+    ? `${m.all ? 'The whole pool: ' : 'Matches '}<b>${m.clips.length}</b> clips (${hm(m.clips.reduce((t, c) => t + c.dur, 0))}) from ${days.length} folder${days.length > 1 ? 's' : ''}<div class="sub">${days.slice(0, 4).map(esc).join(' · ')}${days.length > 4 ? ` · and ${days.length - 4} more` : ''}</div>`
+    : '<span style="color:var(--warn)">Nothing in the pool matches that yet.</span>';
 }
 function renderHint() {
   const el = $('hint'), left = leftToIndex(); if (!el) return;
-  setHTML(el, left ? `Starts after tonight's indexing: ${left} clip${left > 1 ? 's' : ''} left, about ${etaMin()} min.` : 'Nothing left to index, so it starts right away.');
-}
-function folderByName(name) { let hit; shares.forEach(s => walk(s.root, s, [], n => { if (n.name === name) hit = n; })); return hit; }
-function setKind(k) { draft.kind = k; draft.len = KINDS[k].len; renderEdits(); }
-function toggleDay(d) { draft.days.has(d) ? draft.days.delete(d) : draft.days.add(d); renderEdits(); }
-function renderQueue() {
-  const el = $('queue'); if (!el) return;
-  const iq = indexQ.slice(0, 6).map((id, i) => { const c = byId[id];
-    return `<div class="qi"><span class="n">${i + 1}</span>${thumb(c, 's')}<span class="t">${esc(c.name)} <span class="sub">${esc(c.folder)}</span></span>
-      ${c.state === 'indexing' ? `<div class="bar pb"><b class="b-run" style="width:${c.progress * 100}%"></b></div>` : `<span class="sub">${mmss(c.dur)}</span>`}</div>`; }).join('');
-  const more = indexQ.length > 6 ? `<div class="qi"><span class="n"></span><span class="t sub">and ${indexQ.length - 6} more</span></div>` : '';
-  const eq = editQ.map((e, i) => `<div class="qi"><span class="n">${i + 1}</span><span class="t"><b>${esc(e.title)}</b> <span class="sub">${KINDS[e.kind].label} · ${mmss(e.len)} · ${e.fromLabel}</span></span>
-      ${e.progress > 0 ? `<div class="bar pb"><b class="b-run" style="width:${e.progress * 100}%"></b></div>` : `<span class="sub">${indexQ.length ? 'waits for indexing' : 'next'}</span>`}
-      <button class="x" title="Cancel" onmousedown="cancelEdit(${e.id})">✕</button></div>`).join('');
-  setHTML(el, `<div class="qlist"><div class="qh">1 · Index new clips <span>${indexQ.length ? `${indexQ.length} left · about ${etaMin()} min` : 'all done ✓'}</span></div>${iq}${more}</div>
-    <div class="qlist"><div class="qh">2 · Make edits <span>${editQ.length ? `${editQ.length} waiting` : 'none queued'}</span></div>${eq || '<div class="qi"><span class="t sub">Queue an edit on the left.</span></div>'}</div>`);
-}
-function renderCuts() {
-  const el = $('cuts'); if (!el) return;
-  setHTML(el, cuts.length ? cuts.map((c, i) => `<div class="cut ${c.fresh ? 'newc' : ''}" onclick="openCut(${i})">
-      <div class="strip">${c.shots.slice(0, 5).map(s => thumb(byId[s.id])).join('')}</div>
-      <div class="ci"><b>${esc(c.title)}</b><span class="sub">${KINDS[c.kind].label} · ${mmss(c.len)} · ${c.shots.length} shots from ${new Set(c.shots.map(s => byId[s.id].folder)).size} days</span>
-      <div style="margin-top:6px">${c.approved ? '<span class="chip indexed"><i></i>Approved</span>' : '<span class="chip queued"><i></i>Ready to review</span>'}</div></div></div>`).join('')
-    : '<div class="tip">None yet.</div>');
+  setHTML(el, left ? `Starts after indexing, about ${fmtClock(clock + remainingSec())}` : editQ.length ? 'Starts after the edits ahead of it' : 'Starts right away');
 }
 function queueEdit() {
-  const fromLabel = draft.from === 'pool' ? 'entire pool' : draft.days.size ? `${draft.days.size} day${draft.days.size > 1 ? 's' : ''}` : null;
-  if (!fromLabel) return toast('Pick at least one day, or draw from the entire pool');
-  const about = draft.about.trim();
-  const title = about ? about.split(',')[0].replace(/^\w/, ch => ch.toUpperCase()) : `${KINDS[draft.kind].label} ${nextEdit}`;
-  editQ.push({ id: nextEdit++, kind: draft.kind, len: draft.len, from: draft.from, days: new Set(draft.days), about, music: draft.music, title, fromLabel, progress: 0 });
-  draft.about = '';
-  toast(indexQ.length ? `"${title}" queued: it starts once indexing is done` : `"${title}" queued: starting now`);
-  renderEdits(); renderSide(); renderStatus();
+  const m = matchSource(draft.source);
+  if (!m.clips.length) return toast('No clips in the pool match that footage description yet');
+  const title = draft.title.trim() || (draft.prompts.trim().split('\n')[0] || 'Untitled edit').slice(0, 40);
+  editQ.push({ id: nextEdit++, title, desc: draft.desc.trim(), len: draft.len, prompts: draft.prompts.trim(), audio: draft.audio, ref: draft.ref, source: draft.source.trim(), progress: 0 });
+  Object.assign(draft, { title: '', desc: '', prompts: '', audio: null, ref: null, source: '' });
+  fillForm(); renderDashLive(); renderSide(); renderStatus();
+  toast(leftToIndex() ? `"${title}" queued. It starts once indexing is done.` : `"${title}" queued.`);
 }
-function cancelEdit(id) { editQ = editQ.filter(e => e.id !== id); renderQueue(); renderSide(); renderStatus(); }
-function makeCut(e) {
-  let src = poolIndexed();
-  if (e.from === 'days') src = src.filter(c => e.days.has(c.folder));
-  const words = e.about.toLowerCase().split(/[\s,]+/).filter(w => w.length > 2);
-  const score = c => (words.some(w => c.tags.some(t => t.includes(w)) || c.scene.includes(w)) ? 2 : 0) + rnd();
-  src = src.map(c => [score(c), c]).sort((a, b) => b[0] - a[0]).map(p => p[1]);
-  const n = Math.max(4, Math.min(18, Math.round(e.len / (e.kind === 'social' ? 2 : 3.5))));
-  let shots = src.slice(0, n).map(c => { const len = e.len / n, start = rnd() * Math.max(1, c.dur - len); return { id: c.id, start, len }; });
-  if (e.kind === 'recap') shots.sort((a, b) => byId[a.id].folder.localeCompare(byId[b.id].folder) || a.start - b.start);
-  return { title: e.title, kind: e.kind, len: e.len, music: e.music, shots, fresh: true, approved: false };
-}
+function cancelEdit(id) { editQ = editQ.filter(e => e.id !== id); renderDashLive(); renderSide(); renderStatus(); }
 
 // ---------- review ----------
 let playing = null, shotAt = 0;
 function openCut(i) {
   const c = cuts[i]; c.fresh = false; shotAt = 0;
   const d = document.createElement('div'); d.className = 'ov'; d.id = 'ov'; d.onclick = e => { if (e.target === d) closeCut(); };
-  d.innerHTML = `<div class="modal"><div class="mh"><b>${esc(c.title)}</b><span class="sub">${KINDS[c.kind].label} · ${mmss(c.len)} · ${esc(c.music)}</span><span class="spacer"></span><button class="btn" onclick="closeCut()">Close</button></div>
+  d.innerHTML = `<div class="modal"><div class="mh"><b>${esc(c.title)}</b><span class="sub">${mmss(c.len)} · ${c.audio ? '♫ ' + esc(c.audio) : 'natural sound'}${c.ref ? ' · styled on ' + esc(c.ref) : ''}${c.desc ? ' · ' + esc(c.desc) : ''}</span><span class="spacer"></span><button class="btn" onclick="closeCut()">Close</button></div>
     <div class="mb"><div class="player"><div class="screen" id="screen"></div>
-      <div class="tl" id="tl">${c.shots.map((s, k) => `<div onclick="showShot(${i}, ${k})" style="background:linear-gradient(165deg, ${SCENES[byId[s.id].scene][0]}, ${SCENES[byId[s.id].scene][1]})"></div>`).join('')}</div>
+      <div class="tl" id="tl">${c.shots.map((s, k) => `<div onclick="showShot(${i}, ${k})" style="background:${sceneURI(byId[s.id])} center/cover"></div>`).join('')}</div>
       <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="playBtn" onclick="togglePlay(${i})">▶︎ Play</button>
         <span class="sub">The real app plays the 540p proxies from the .sherpa folders, so review works on any Mac.</span></div></div>
       <div class="shots" id="shots">${c.shots.map((s, k) => { const x = byId[s.id];
@@ -660,7 +860,7 @@ function openCut(i) {
       <div class="menu"><button class="btn" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">Export ▾</button>
         <div class="pop" hidden><div onclick="exp('${esc(c.title)}', 'Premiere Pro XML')">Premiere Pro XML</div><div onclick="exp('${esc(c.title)}', 'DaVinci Resolve FCPXML')">DaVinci Resolve FCPXML</div><div onclick="exp('${esc(c.title)}', 'MP4 (1080p)')">MP4, 1080p</div></div></div>
       <button class="btn pri" onclick="approve(${i})">${c.approved ? 'Approved ✓' : 'Approve'}</button></div></div>`;
-  document.body.appendChild(d); showShot(i, 0); renderCuts(); renderSide();
+  document.body.appendChild(d); showShot(i, 0); renderEditsPanel(); renderNow(); renderSide();
 }
 function showShot(i, k) {
   const c = cuts[i], s = c.shots[k], x = byId[s.id]; shotAt = k;
@@ -676,12 +876,12 @@ function togglePlay(i) {
   playing = setInterval(() => { if (!$('ov')) return; showShot(i, (shotAt + 1) % cuts[i].shots.length); }, 900);
 }
 function closeCut() { clearInterval(playing); playing = null; $('ov')?.remove(); }
-function approve(i) { cuts[i].approved = true; closeCut(); toast(`"${cuts[i].title}" approved`); renderCuts(); }
+function approve(i) { cuts[i].approved = true; closeCut(); toast(`"${cuts[i].title}" approved`); renderEditsPanel(); }
 function redo(i) {
   const note = prompt('What should change? (e.g. "more dock jumps, fewer wide shots")');
   if (!note) return;
   const c = cuts[i];
-  editQ.push({ id: nextEdit++, kind: c.kind, len: c.len, from: 'pool', days: new Set(), about: note, music: c.music, title: `${c.title} (redo)`, fromLabel: 'entire pool', progress: 0 });
+  editQ.push({ id: nextEdit++, title: `${c.title} (redo)`, desc: c.desc, len: c.len, prompts: `${c.prompts}\n${note}`.trim(), audio: c.audio, ref: c.ref, source: c.source, progress: 0 });
   closeCut(); toast('Redo queued'); render();
 }
 function exp(title, fmt) { document.querySelector('.pop').hidden = true; toast(`Mock-up: would write "${title}" as ${fmt} to Outputs`); }
@@ -701,15 +901,18 @@ function tick() {
     const e = editQ[0];
     e.progress = Math.min(1, e.progress + step / 14);
     if (e.progress >= 1) { editQ.shift(); cuts.unshift(makeCut(e)); toast(`New cut ready: "${e.title}"`); }
-  } else return;
+  } else { rates.push(0); rates.shift(); if (view === 'dash') renderConn(); return; }
+  clock += 3 * (fast ? 10 : 1);
+  rates.push(indexQ.length ? 92 + rnd() * 22 : 0); rates.shift();
   renderSide(); renderStatus();
-  if (view === 'ingest') { renderList(); renderActions(); renderInsp(); } else { renderQueue(); renderCuts(); renderHint(); }
+  if (view === 'ingest') { renderList(); renderActions(); renderInsp(); } else renderDashLive();
 }
 // one cut already made last night, and one edit waiting
-cuts.push(makeCut({ title: 'Talent Show highlight', kind: 'highlight', len: 60, from: 'days', days: new Set(['2026-08-06 Talent Show']), about: 'skit laughing', music: 'Camp library: upbeat' }));
+cuts.push(makeCut({ title: 'Talent Show highlight', desc: "For the parents' Friday email", len: 60, prompts: 'skits\nbig laughs', audio: 'Upbeat Summer.mp3', ref: null, source: 'talent show' }));
 cuts[0].fresh = false;
-editQ.push({ id: nextEdit++, kind: 'recap', len: 180, from: 'pool', days: new Set(), about: '', music: 'Camp library: warm acoustic', title: 'Week 6 recap', fromLabel: 'entire pool', progress: 0 });
-render();
+editQ.push({ id: nextEdit++, title: 'Week 6 recap', desc: 'Sunday slideshow for the whole camp', len: 180, prompts: 'best moments of the week\nend on the sunset', audio: 'Warm Acoustic.m4a', ref: '2025 recap (final).mp4', source: 'week 6', progress: 0 });
+for (let i = 0; i < 8; i++) rates[22 + i] = 92 + rnd() * 22;
+setView('dash');
 setInterval(tick, 400);
 </script>
 </body>
