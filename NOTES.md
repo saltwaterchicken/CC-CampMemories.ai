@@ -45,6 +45,7 @@ The week of 2026-12-07, at the main office, the user starts installing the three
       - New overnight edit: title, description, length, prompts, audio track, reference video (style only, never in the cut), and a plain-language "which footage to use" field that shows how many clips it matches.
     - **Add footage:** the Finder-style browser with Add to pool.
   - The review window (shot list, Approve, Redo with a note, Export) is unchanged. Checked in the browser; waiting on the user's verdict.
+  - **As a Mac app, 2026-12-04:** `mac-app/mockup-viewer/build.sh` builds "CC Video Sherpa (mock-up).app" in `~/Applications`, a plain window (WebKit) with its own icon, so the user can keep it in the Dock. It carries its own copy of the mock-up, because macOS blocks a new app from reading the Documents folder (the first try showed a blank window). Rebuild after each mock-up change.
 - To publish a ready-made image (GHCR) so Unraid's own Docker page could install it without building: the user's call, not done.
 
 ## Dark clips (done 2026-12-02)

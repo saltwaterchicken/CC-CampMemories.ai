@@ -231,6 +231,11 @@ textarea{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6
 .drop b{display:block;font-weight:500}
 .match{font-size:12px;margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--chip)}
 .quick{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+/* inside the mock-up's Mac app window (mac-app/mockup-viewer): no pretend window frame */
+.in-app body{padding:0;display:block;background:var(--win)}
+.in-app .win{width:100%;height:100vh;min-height:0;border-radius:0;box-shadow:none}
+.in-app .lights,.in-app .title,.in-app .note{display:none}
+.in-app .tabs{margin-left:0}
 @media (max-width:1000px){.p-conn,.p-now,.p-edits,.p-new{grid-column:1/-1}.nowgrid{grid-template-columns:1fr}}
 @media (max-width:1000px){.body{grid-template-columns:180px 1fr}.insp{display:none}.ed{grid-template-columns:1fr}.form{border-right:0;border-bottom:1px solid var(--line)}.mb{grid-template-columns:1fr}}
 </style>

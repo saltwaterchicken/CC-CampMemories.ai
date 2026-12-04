@@ -36,7 +36,8 @@ To read them, run: `textutil -convert txt -stdout "<file>.docx"`
   - Test NAS on this Mac: `nas-agent/scripts/test-nas.sh start <folder of COPIES> [--arm] [--read-only]` (Colima, Intel by default), then http://localhost:8750. `stop` when done. It writes `.sherpa` folders, so never point it at real footage. The copies live in `~/Library/Application Support/CCVideoSherpa/test-footage/Footage`.
   - Mac worker: `cd prototype && uv run sherpa worker --server http://localhost:8750 --token-file "<test-nas data>/token.txt" --share Footage=<folder>`.
   - Its `fingerprint()` must stay identical to `prototype/src/sherpa/media.py`; a test checks this.
-- Planned for later: `mac-app/` (Swift 6 + SwiftUI).
+- `docs/mac-app-mockup.html`: the clickable Mac app mock-up (made-up data). `mac-app/mockup-viewer/build.sh` wraps it in a small Mac app, "CC Video Sherpa (mock-up)", in `~/Applications`. The app carries its own copy, so rerun the build after changing the mock-up.
+- Planned for later: the real Mac app in `mac-app/` (Swift 6 + SwiftUI).
 
 ## Prototype commands
 
