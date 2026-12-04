@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC Video Sherpa: Mac app mock-up</title>
+<!--
+  A clickable mock-up of the Mac app's look and feel, with made-up clips. Nothing here talks to the server.
+  Two panels: Ingest (browse the server, add to the pool; indexing runs first) and Edits (cuts drawn from the
+  whole pool, run after indexing). The real app will be SwiftUI against the Sherpa server's API.
+-->
+<style>
+:root{
+  --desk:#d9dcd6; --win:#ffffff; --bar:#f4f3f0; --side:#ecebe7; --line:#e1ded8; --ink:#1d1c1a; --dim:#6b6862;
+  --acc:#2f6f5e; --acc2:#e3efea; --sel:#2f6f5e; --selink:#fff; --chip:#efeee9;
+  --ok:#2f7d4f; --run:#6b4bc4; --q:#2c64b0; --warn:#a3561c; --bad:#b3261e;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --desk:#0f1110; --win:#1f1e1c; --bar:#262522; --side:#24231f; --line:#36342f; --ink:#ecebe7; --dim:#a29f98;
+    --acc:#7cc4ae; --acc2:#22332d; --sel:#3d7f6c; --chip:#2d2c28; --ok:#6fd08f; --run:#b39cff; --q:#7fb0ff; --warn:#e0a06a; --bad:#f08a80; }
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--desk);color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;gap:10px;-webkit-font-smoothing:antialiased}
+.note{color:var(--dim);font-size:12px}
+.win{width:min(1320px,100%);height:min(820px,calc(100vh - 60px));min-height:560px;background:var(--win);border-radius:12px;
+  box-shadow:0 0 0 .5px rgba(0,0,0,.25),0 22px 60px rgba(0,0,0,.28);display:grid;grid-template-rows:52px 1fr 26px;overflow:hidden}
+button{font:inherit;color:inherit}
+/* toolbar */
+.tb{display:flex;align-items:center;gap:12px;padding:0 14px;background:var(--bar);border-bottom:1px solid var(--line)}
+.lights{display:flex;gap:8px;margin-right:6px}.lights i{width:12px;height:12px;border-radius:50%;display:block}
+.lights i:nth-child(1){background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.title{font-weight:600;font-size:13px;min-width:150px}
+.seg{display:inline-flex;background:var(--chip);border-radius:7px;padding:2px;gap:2px}
+.seg button{border:0;background:transparent;padding:4px 14px;border-radius:5px;cursor:pointer;color:var(--dim)}
+.seg button.on{background:var(--win);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.15)}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--chip);font-size:12px;color:var(--dim);white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+.tbtn{border:1px solid var(--line);background:var(--win);border-radius:6px;padding:3px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
+.tbtn.on{background:var(--acc2);border-color:var(--acc);color:var(--acc)}
+/* body */
+.body{display:grid;grid-template-columns:220px 1fr 290px;min-height:0}
+.body.edits{grid-template-columns:220px 1fr}
+.side{background:var(--side);border-right:1px solid var(--line);overflow:auto;padding:10px 8px}
+.side h4{margin:12px 8px 4px;font-size:11px;color:var(--dim);font-weight:600;letter-spacing:.02em}
+.side h4:first-child{margin-top:2px}
+.si{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.si:hover{background:rgba(127,127,127,.12)}
+.si.on{background:rgba(47,111,94,.18)}
+.si .ic{width:16px;text-align:center;color:var(--acc)}
+.si .badge{margin-left:auto;font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
+.si .badge.hot{background:var(--acc);color:#fff;border-radius:999px;padding:0 6px}
+.poolbox{margin:6px 8px;font-size:12px;color:var(--dim)}
+.bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden;display:flex;margin-top:4px}
+.bar b{display:block;height:100%}
+.b-ok{background:var(--ok)}.b-run{background:var(--run)}.b-q{background:var(--q)}.b-warn{background:var(--warn)}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.pathbar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.crumbs{display:flex;align-items:center;gap:2px;flex-wrap:wrap;flex:1;min-width:0}
+.crumbs span{padding:2px 6px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.crumbs span:hover{background:var(--chip)}
+.crumbs span.last{font-weight:600;cursor:default;background:none}
+.crumbs em{color:var(--dim);font-style:normal}
+.navb{border:0;background:none;cursor:pointer;font-size:16px;padding:0 4px;color:var(--dim)}
+.navb:disabled{opacity:.3;cursor:default}
+.msg{margin:8px 12px 0;padding:7px 10px;border-radius:7px;background:var(--acc2);color:var(--ink);font-size:12px;display:flex;gap:8px;align-items:flex-start}
+.msg.ro{background:rgba(163,86,28,.12)}
+.msg button{margin-left:auto;border:0;background:none;cursor:pointer;color:var(--dim)}
+.list{flex:1;overflow:auto;min-height:0;user-select:none;outline:none}
+table{width:100%;border-collapse:collapse}
+th{position:sticky;top:0;background:var(--win);text-align:left;font-weight:500;color:var(--dim);font-size:11px;padding:6px 10px;border-bottom:1px solid var(--line);z-index:1}
+td{padding:4px 10px;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr.r:nth-child(even) td{background:rgba(127,127,127,.045)}
+tr.r{cursor:default}
+tr.r.sel td{background:var(--sel)!important;color:var(--selink)}
+tr.r.sel .chip{background:rgba(255,255,255,.22);color:#fff}
+tr.r.sel .sub{color:rgba(255,255,255,.8)}
+.nm{display:flex;align-items:center;gap:8px}
+.fic{font-size:16px}
+.sub{color:var(--dim);font-size:11px}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;font-size:11px;background:var(--chip);color:var(--dim);white-space:nowrap}
+.chip.indexed{color:var(--ok)}.chip.indexing{color:var(--run)}.chip.queued{color:var(--q)}.chip.review{color:var(--warn)}
+.chip i{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+.chip.indexing i{animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.mini{width:90px}
+.th{position:relative;border-radius:4px;overflow:hidden;flex:none}
+.th.s{width:42px;height:24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:12px}
+.card{border-radius:8px;padding:6px;cursor:default}
+.card.sel{background:var(--sel);color:var(--selink)}
+.card.sel .chip{background:rgba(255,255,255,.22);color:#fff}
+.card .th{width:100%;aspect-ratio:16/9}
+.card .fold{width:100%;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;font-size:42px;background:var(--chip);border-radius:4px}
+.card .cn{margin-top:5px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dur{position:absolute;right:4px;bottom:3px;font-size:10px;color:#fff;background:rgba(0,0,0,.55);padding:0 4px;border-radius:3px}
+.prog{position:absolute;left:0;bottom:0;height:3px;background:var(--run)}
+.actions{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--line);background:var(--bar)}
+.btn{border:1px solid var(--line);background:var(--win);border-radius:6px;padding:5px 14px;cursor:pointer}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+@media (prefers-color-scheme: dark){.btn.pri{color:#10211c}}
+.btn:disabled{opacity:.4;cursor:default}
+/* inspector */
+.insp{border-left:1px solid var(--line);overflow:auto;padding:14px;background:var(--win)}
+.insp h3{margin:10px 0 2px;font-size:14px;word-break:break-all}
+.insp .big{width:100%;aspect-ratio:16/9;border-radius:6px}
+.kv{display:grid;grid-template-columns:92px 1fr;gap:3px 8px;margin-top:10px;font-size:12px}
+.kv dt{color:var(--dim)}.kv dd{margin:0}
+.sect{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}
+.sect h5{margin:0 0 6px;font-size:11px;color:var(--dim);font-weight:600}
+.tags{display:flex;flex-wrap:wrap;gap:4px}
+.quote{font-style:italic;color:var(--dim);font-size:12px}
+.tip{color:var(--dim);font-size:12px;line-height:1.5}
+.kbd{border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:11px}
+/* status bar */
+.status{display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--bar);border-top:1px solid var(--line);font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden}
+.status b{color:var(--ink);font-weight:500}
+/* edits */
+.ed{display:grid;grid-template-columns:340px 1fr;min-height:0;height:100%}
+.form{border-right:1px solid var(--line);overflow:auto;padding:16px}
+.form h2,.right h2{font-size:15px;margin:0 0 2px}
+.form .lead{color:var(--dim);font-size:12px;margin:0 0 12px}
+.fl{font-size:11px;font-weight:600;color:var(--dim);margin:14px 0 6px;display:block}
+.kinds{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kind{border:1px solid var(--line);border-radius:8px;padding:8px;cursor:pointer;background:var(--win)}
+.kind b{display:block;font-size:12px}.kind span{font-size:11px;color:var(--dim)}
+.kind.on{border-color:var(--acc);background:var(--acc2)}
+select,input[type=text]{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--win)}
+.radio{display:flex;gap:8px;align-items:flex-start;padding:6px 0;cursor:pointer}
+.radio input{margin-top:2px}
+.days{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 0 22px}
+.dchip{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11px;cursor:pointer;background:var(--win)}
+.dchip.on{border-color:var(--acc);background:var(--acc2);color:var(--acc)}
+.dchip.off{opacity:.4;cursor:default}
+.hint{font-size:12px;color:var(--dim);margin-top:8px}
+.right{overflow:auto;padding:16px;min-width:0}
+.qlist{border:1px solid var(--line);border-radius:8px;margin:8px 0 18px;overflow:hidden}
+.qh{padding:6px 10px;font-size:11px;font-weight:600;color:var(--dim);background:var(--bar);display:flex;gap:8px}
+.qh span{margin-left:auto;font-weight:400}
+.qi{display:flex;align-items:center;gap:10px;padding:6px 10px;border-top:1px solid var(--line)}
+.qi .n{width:18px;color:var(--dim);font-variant-numeric:tabular-nums;text-align:right}
+.qi .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.qi .pb{width:120px}
+.qi .x{border:0;background:none;cursor:pointer;color:var(--dim)}
+.cuts{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-top:8px}
+.cut{border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;background:var(--win)}
+.cut:hover{border-color:var(--acc)}
+.strip{display:flex;height:64px}.strip .th{flex:1;border-radius:0}
+.cut .ci{padding:8px 10px}
+.cut .ci b{display:block}
+.newc{animation:glow 2s 1}
+@keyframes glow{0%{box-shadow:0 0 0 3px var(--acc)}100%{box-shadow:0 0 0 0 transparent}}
+/* modal */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:9}
+.modal{width:min(980px,94vw);max-height:88vh;background:var(--win);border-radius:12px;box-shadow:0 20px 70px rgba(0,0,0,.4);display:grid;grid-template-rows:auto 1fr auto;overflow:hidden}
+.mh{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.mh b{font-size:15px}
+.mb{display:grid;grid-template-columns:1fr 330px;min-height:0}
+.player{padding:16px;display:flex;flex-direction:column;gap:8px}
+.screen{position:relative;width:100%;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000}
+.screen .th{position:absolute;inset:0;border-radius:0}
+.cap{position:absolute;left:10px;bottom:10px;color:#fff;font-size:12px;background:rgba(0,0,0,.5);padding:2px 8px;border-radius:4px}
+.tc{position:absolute;right:10px;top:10px;color:#fff;font-size:12px;font-variant-numeric:tabular-nums;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:4px}
+.tl{display:flex;height:22px;border-radius:4px;overflow:hidden;gap:1px;cursor:pointer}
+.tl div{flex:1;opacity:.55}.tl div.on{opacity:1;outline:2px solid var(--acc);outline-offset:-2px}
+.shots{border-left:1px solid var(--line);overflow:auto}
+.shot{display:flex;gap:8px;padding:6px 12px;align-items:center;border-bottom:1px solid var(--line);cursor:pointer}
+.shot.on{background:var(--acc2)}
+.shot .th{width:56px;height:32px}
+.shot div:last-child{min-width:0}
+.shot b{font-weight:500;display:block;overflow:hidden;text-overflow:ellipsis}
+.mf{display:flex;gap:8px;align-items:center;padding:10px 16px;border-top:1px solid var(--line);background:var(--bar)}
+.menu{position:relative}
+.menu .pop{position:absolute;bottom:34px;right:0;background:var(--win);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);padding:4px;min-width:220px}
+.menu .pop div{padding:6px 10px;border-radius:5px;cursor:pointer}
+.menu .pop div:hover{background:var(--acc);color:#fff}
+.toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:#1d1c1a;color:#fff;padding:8px 14px;border-radius:8px;font-size:12px;z-index:20;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+@media (max-width:1000px){.body{grid-template-columns:180px 1fr}.insp{display:none}.ed{grid-template-columns:1fr}.form{border-right:0;border-bottom:1px solid var(--line)}.mb{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="win" id="win">
+  <div class="tb">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="title">CC Video Sherpa</div>
+    <div class="seg" role="tablist">
+      <button id="tab-ingest" class="on" role="tab" onclick="setView('ingest')">Ingest</button>
+      <button id="tab-edits" role="tab" onclick="setView('edits')">Edits</button>
+    </div>
+    <div class="spacer"></div>
+    <button class="tbtn" id="pauseBtn" onclick="togglePause()" title="Hold tonight's work; nothing is lost">Pause</button>
+    <button class="tbtn" id="fastBtn" onclick="toggleFast()" title="Mock-up only: run the night faster">Fast-forward the night</button>
+    <span class="pill"><span class="dot"></span>Sherpa server · DS420+</span>
+  </div>
+  <div class="body" id="body">
+    <nav class="side" id="side"></nav>
+    <section class="main" id="main"></section>
+    <aside class="insp" id="insp"></aside>
+  </div>
+  <div class="status" id="status"></div>
+</div>
+<div class="note">Mock-up with made-up clips. Nothing here talks to the server or touches footage.</div>
+
+<script>
+// ---------- made-up data ----------
+let seed = 11;
+const rnd = () => (seed = (seed * 16807) % 2147483647, (seed - 1) / 2147483646);
+const pick = a => a[Math.floor(rnd() * a.length)];
+const shuffle = a => a.map(x => [rnd(), x]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
+
+const SCENES = {
+  day:   ['#9cc9f0', '#6fae5b'], lake:  ['#5fb0e3', '#1d5a86'], fire:  ['#140a04', '#e0711c'],
+  woods: ['#2c4528', '#7f9c5d'], climb: ['#a4adb6', '#57606b'], stage: ['#24143a', '#c04bd6'],
+  dusk:  ['#f3a35e', '#463767'],
+};
+const TAGS = {
+  day: ['field games', 'cabin group', 'sunny', 'cheering'], lake: ['swim', 'canoe', 'dock jump', 'splash'],
+  fire: ['campfire', 'songs', 'night', "s'mores"], woods: ['hike', 'trail', 'salamander', 'talking'],
+  climb: ['climbing wall', 'belay', 'cheering', 'high five'], stage: ['skit', 'stage', 'costumes', 'laughing'],
+  dusk: ['sunset', 'dock', 'quiet', 'golden hour'],
+};
+const HEARD = {
+  fire: '"...one more verse, everybody..."', stage: '"...and that\'s why we never trust the counselors..."',
+  woods: '"...look, a salamander!"', lake: '"...three, two, one, jump!"', climb: '"...you got this, keep going!"',
+  day: '"...red team, over here!"', dusk: '"...best summer ever."',
+};
+let nextId = 1;
+const byId = {};
+function mkClips(n, cam, prefix, scenes, mode) {
+  const rate = cam.startsWith('Canon') ? 0.075 : 0.045; // GB per second, roughly
+  return Array.from({ length: n }, (_, i) => {
+    const scene = pick(scenes), dur = Math.round(15 + rnd() * 380);
+    const c = { id: nextId++, name: `${prefix}_C${String(i + 1).padStart(3, '0')}.MP4`, cam, scene, dur,
+      size: dur * rate, moments: Math.max(2, Math.round(dur / 22)), tags: shuffle(TAGS[scene]).slice(0, 3),
+      state: 'none', pooled: false, progress: 0, light: [Math.round(rnd() * 80 + 10), Math.round(rnd() * 60 + 10)] };
+    if (mode === 'indexed') { c.state = 'indexed'; c.pooled = true; }
+    if (mode === 'mixed') {
+      c.pooled = true;
+      c.state = i < 3 ? 'indexed' : i === 3 ? 'indexing' : i === n - 1 ? 'review' : 'queued';
+      if (i === 3) c.progress = 0.35;
+      if (c.state === 'review') c.problem = 'Failed twice: the file ends early (card pulled mid-copy?)';
+    }
+    byId[c.id] = c;
+    return c;
+  });
+}
+const F = (name, kids = [], clips = [], extra = {}) => ({ name, kids, clips, pooled: false, ...extra });
+const shares = [
+  { name: 'Footage', writable: true, root: F('Footage', [
+    F('2026 Summer', [
+      F('Week 1', [
+        F('2026-06-29 Opening Day', [], mkClips(14, 'Canon R5 C', 'A001', ['day', 'dusk', 'fire'], 'indexed'), { pooled: true }),
+        F('2026-07-01 Lake Day', [], mkClips(11, 'Canon R5 C', 'A002', ['lake', 'day'], 'indexed'), { pooled: true }),
+      ], [], { pooled: true }),
+      F('Week 2', [
+        F('2026-07-09 Woods Vid', [], mkClips(9, 'Sony ES', 'ES089', ['woods', 'day'], 'mixed'), { pooled: true }),
+        F('2026-07-10 Climbing Wall', [], mkClips(7, 'Canon R5 C', 'A004', ['climb', 'day'], 'none')),
+      ]),
+      F('Week 6', [
+        F('2026-08-06 Talent Show', [], mkClips(10, 'Canon R5 C', 'A011', ['stage'], 'indexed'), { pooled: true }),
+        F('2026-08-07 Evening', [], mkClips(13, 'Canon R5 C', 'A012', ['dusk', 'fire', 'lake'], 'none'), { today: true }),
+      ]),
+    ]),
+    F('B-roll library', [], mkClips(6, 'DJI Mini 4', 'DJI', ['lake', 'day', 'dusk'], 'indexed'), { pooled: true }),
+  ]) },
+  { name: 'Archive', writable: false, root: F('Archive', [
+    F('2025 Summer', [
+      F('2025-07-04 Fireworks', [], mkClips(8, 'Canon C70', 'B001', ['fire', 'dusk'], 'indexed'), { pooled: true }),
+      F('2025-08-02 Last Night', [], mkClips(9, 'Canon C70', 'B002', ['fire', 'stage'], 'indexed'), { pooled: true }),
+    ]),
+  ]) },
+];
+// every clip knows its share and day folder
+function walk(node, share, path, fn) { fn(node, share, path); node.kids.forEach(k => walk(k, share, [...path, k.name], fn)); }
+shares.forEach(s => walk(s.root, s, [], (n, sh, p) => n.clips.forEach(c => { c.share = sh; c.folder = n.name; c.path = p; })));
+const allClips = Object.values(byId);
+
+// ---------- the night's work ----------
+let indexQ = allClips.filter(c => c.state === 'queued' || c.state === 'indexing').sort((a, b) => (b.state === 'indexing') - (a.state === 'indexing')).map(c => c.id);
+let editQ = [], cuts = [], nextEdit = 1, paused = false, fast = false;
+const KINDS = {
+  highlight: { label: 'Highlight reel', desc: 'Best moments, music-led', len: 60 },
+  recap: { label: 'Day recap', desc: 'One day, in order', len: 180 },
+  social: { label: 'Social 9:16', desc: 'Vertical, captions on', len: 30 },
+  search: { label: 'Moment search', desc: 'Every shot that matches', len: 120 },
+};
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const setHTML = (el, html) => { if (el._html !== html) { el.innerHTML = html; el._html = html; } };
+const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+const mmss = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
+const hm = s => `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} m`;
+const gb = g => g >= 1 ? `${g.toFixed(1)} GB` : `${Math.round(g * 1000)} MB`;
+function thumb(c, cls = '', extra = '') {
+  const [a, b] = SCENES[c.scene];
+  const glow = c.scene === 'fire' ? 'rgba(255,190,90,.75)' : 'rgba(255,255,255,.35)';
+  return `<div class="th ${cls}" style="background:radial-gradient(circle at ${c.light[0]}% ${c.light[1]}%, ${glow}, transparent 38%),linear-gradient(165deg, ${a}, ${b})">${extra}</div>`;
+}
+function chip(c) {
+  if (c.state === 'indexed') return c.pooled ? '<span class="chip indexed"><i></i>Indexed</span>' : '<span class="chip"><i></i>Indexed · out of pool</span>';
+  if (c.state === 'indexing') return `<span class="chip indexing"><i></i>Indexing ${Math.round(c.progress * 100)}%</span>`;
+  if (c.state === 'queued') return `<span class="chip queued"><i></i>Queued · #${indexQ.indexOf(c.id) + 1}</span>`;
+  if (c.state === 'review') return '<span class="chip review"><i></i>Needs a look</span>';
+  return '<span class="chip">Not in pool</span>';
+}
+function summary(node) {
+  const s = { clips: 0, indexed: 0, indexing: 0, queued: 0, review: 0, none: 0, size: 0, dur: 0 };
+  walk(node, null, [], n => n.clips.forEach(c => {
+    s.clips++; s.size += c.size; s.dur += c.dur;
+    if (c.state === 'indexed' && !c.pooled) s.none++; else s[c.state]++;
+  }));
+  return s;
+}
+function folderChip(s) {
+  if (!s.clips) return '<span class="sub">empty</span>';
+  if (s.indexing || s.queued) return `<span class="chip indexing"><i></i>Indexing · ${s.indexed} of ${s.clips - s.none}</span>`;
+  if (s.review && !s.none) return `<span class="chip review"><i></i>${s.review} need${s.review > 1 ? '' : 's'} a look</span>`;
+  if (s.none === s.clips) return '<span class="chip">Not in pool</span>';
+  if (s.none) return `<span class="chip">${s.clips - s.none} of ${s.clips} in pool</span>`;
+  return '<span class="chip indexed"><i></i>All indexed</span>';
+}
+function miniBar(s) {
+  const w = k => (s.clips ? (s[k] / s.clips) * 100 : 0);
+  return `<div class="bar mini"><b class="b-ok" style="width:${w('indexed')}%"></b><b class="b-run" style="width:${w('indexing')}%"></b><b class="b-q" style="width:${w('queued')}%"></b><b class="b-warn" style="width:${w('review')}%"></b></div>`;
+}
+function toast(t) {
+  const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d);
+  setTimeout(() => d.remove(), 3200);
+}
+const pool = () => allClips.filter(c => c.pooled);
+const poolIndexed = () => allClips.filter(c => c.pooled && c.state === 'indexed');
+const leftToIndex = () => indexQ.length;
+function etaMin() { return Math.max(1, Math.round(indexQ.reduce((t, id) => t + (8 + byId[id].dur / 30) * (1 - byId[id].progress), 0) * 1.4 / 60 * 6)); }
+const dayFolders = () => { const out = []; shares.forEach(s => walk(s.root, s, [], (n) => { if (n.clips.length && /^\d{4}-/.test(n.name)) out.push(n.name); })); return out; };
+
+// ---------- state ----------
+let view = 'ingest', share = shares[0], path = ['2026 Summer', 'Week 6'], hist = [], future = [];
+let sel = new Set(), anchor = null, layout = 'list', onlyNew = false, message = null;
+const draft = { kind: 'highlight', len: 60, from: 'pool', days: new Set(), about: '', music: 'Camp library: upbeat' };
+
+function node() { let n = share.root; for (const p of path) n = n.kids.find(k => k.name === p); return n; }
+function items() {
+  const n = node();
+  let f = n.kids.map(k => ({ key: 'd:' + k.name, kind: 'dir', node: k, s: summary(k) }));
+  let c = n.clips.map(x => ({ key: 'c:' + x.id, kind: 'clip', clip: x }));
+  if (onlyNew) { f = f.filter(i => i.s.none); c = c.filter(i => !i.clip.pooled); }
+  return [...f, ...c];
+}
+function go(newShare, newPath, remember = true) {
+  if (remember) { hist.push([share, path]); future = []; }
+  share = newShare; path = newPath; sel.clear(); anchor = null; message = null;
+  if (view !== 'ingest') setView('ingest'); else render();
+}
+
+// ---------- render ----------
+function render() { renderSide(); renderMain(); renderInsp(); renderStatus(); }
+function setView(v) {
+  view = v;
+  $('tab-ingest').classList.toggle('on', v === 'ingest'); $('tab-edits').classList.toggle('on', v === 'edits');
+  $('body').classList.toggle('edits', v === 'edits'); $('insp').style.display = v === 'edits' ? 'none' : '';
+  render();
+}
+function renderSide() {
+  const all = pool(), idx = poolIndexed().length, today = shares[0].root.kids[0].kids[2].kids[1];
+  const todayS = summary(today);
+  const loc = shares.map((s, i) => `<div class="si ${view === 'ingest' && share === s && !path.length ? 'on' : ''}" onclick="go(shares[${i}], [])">
+      <span class="ic">${s.writable ? '🗄' : '🔒'}</span>${esc(s.name)}<span class="badge">${s.writable ? '' : 'read-only'}</span></div>`).join('');
+  setHTML($('side'), `
+    <h4>Server</h4>${loc}
+    <h4>Shortcuts</h4>
+    <div class="si ${view === 'ingest' && node() === today ? 'on' : ''}" onclick="go(shares[0], ['2026 Summer','Week 6','2026-08-07 Evening'])"><span class="ic">☀︎</span>Today's cards<span class="badge ${todayS.none ? 'hot' : ''}">${todayS.none ? todayS.none + ' new' : '✓'}</span></div>
+    <div class="si" onclick="onlyNew=true; go(shares[0], [])"><span class="ic">◌</span>Not in pool yet</div>
+    <h4>Tonight, in this order</h4>
+    <div class="si ${view === 'edits' ? '' : ''}" onclick="setView('edits')"><span class="ic">1</span>Index new clips<span class="badge">${leftToIndex() || '✓'}</span></div>
+    <div class="si" onclick="setView('edits')"><span class="ic">2</span>Make edits<span class="badge">${editQ.length || '–'}</span></div>
+    <div class="si ${view === 'edits' ? 'on' : ''}" onclick="setView('edits')"><span class="ic">▶︎</span>Finished cuts<span class="badge ${cuts.some(c => c.fresh) ? 'hot' : ''}">${cuts.length}</span></div>
+    <h4>The pool</h4>
+    <div class="poolbox"><b style="color:var(--ink)">${idx}</b> of ${all.length} clips indexed
+      <div class="bar"><b class="b-ok" style="width:${idx / Math.max(1, all.length) * 100}%"></b><b class="b-q" style="width:${leftToIndex() / Math.max(1, all.length) * 100}%"></b></div>
+      <div style="margin-top:6px">${dayFolders().length} shoot days · ${hm(all.reduce((t, c) => t + c.dur, 0))} of footage</div>
+    </div>`);
+}
+function renderMain() {
+  if (view === 'edits') return renderEdits();
+  const n = node(), crumbs = [share.name, ...path];
+  const ro = !share.writable;
+  $('main').innerHTML = `
+    <div class="pathbar">
+      <button class="navb" ${hist.length ? '' : 'disabled'} onclick="back()" title="Back">‹</button>
+      <button class="navb" ${future.length ? '' : 'disabled'} onclick="fwd()" title="Forward">›</button>
+      <div class="crumbs">${crumbs.map((c, i) => i === crumbs.length - 1 ? `<span class="last">${esc(c)}</span>` : `<span onclick="go(share, path.slice(0, ${i}))">${esc(c)}</span><em>›</em>`).join('')}</div>
+      <div class="seg"><button class="${onlyNew ? '' : 'on'}" onclick="onlyNew=false; render()">All</button><button class="${onlyNew ? 'on' : ''}" onclick="onlyNew=true; sel.clear(); render()">Not in pool</button></div>
+      <div class="seg"><button class="${layout === 'list' ? 'on' : ''}" onclick="layout='list'; renderMain()" title="List">☰</button><button class="${layout === 'grid' ? 'on' : ''}" onclick="layout='grid'; renderMain()" title="Thumbnails">▦</button></div>
+    </div>
+    ${ro && !message ? `<div class="msg ro">🔒 <span><b>Archive is read-only.</b> Sherpa can still index it, but can't write .sherpa folders here, so results stay in the server's catalog.</span></div>` : ''}
+    ${message ? `<div class="msg">✓ <span>${message}</span><button onclick="message=null; renderMain()">✕</button></div>` : ''}
+    <div class="list" id="list" tabindex="0"></div>
+    <div class="actions" id="actions"></div>`;
+  renderList(); renderActions();
+}
+function renderList() {
+  const el = $('list'); if (!el) return;
+  const top = el.scrollTop, its = items();
+  if (!its.length) { el.innerHTML = `<div class="tip" style="padding:30px;text-align:center">${onlyNew ? 'Everything here is in the pool.' : 'Empty folder.'}</div>`; return; }
+  if (layout === 'list') {
+    el.innerHTML = `<table><thead><tr><th style="width:46%">Name</th><th>Status</th><th>Clips</th><th>Length</th><th>Size</th></tr></thead><tbody>${its.map((it, i) => {
+      if (it.kind === 'dir') {
+        const s = it.s;
+        return `<tr class="r ${sel.has(it.key) ? 'sel' : ''}" data-i="${i}"><td><div class="nm"><span class="fic">📁</span><div>${esc(it.node.name)}${it.node.today ? ' <span class="chip queued">today</span>' : ''}${it.node.pooled ? '<div class="sub">whole folder in pool · new clips join on their own</div>' : ''}</div></div></td>
+          <td><div style="display:flex;gap:8px;align-items:center">${folderChip(s)}${miniBar(s)}</div></td><td>${s.clips}</td><td>${mmss(s.dur)}</td><td>${gb(s.size)}</td></tr>`;
+      }
+      const c = it.clip;
+      return `<tr class="r ${sel.has(it.key) ? 'sel' : ''}" data-i="${i}"><td><div class="nm">${thumb(c, 's')}<div>${esc(c.name)}<div class="sub">${esc(c.cam)}</div></div></div></td>
+        <td>${chip(c)}</td><td></td><td>${mmss(c.dur)}</td><td>${gb(c.size)}</td></tr>`;
+    }).join('')}</tbody></table>`;
+  } else {
+    el.innerHTML = `<div class="grid">${its.map((it, i) => it.kind === 'dir'
+      ? `<div class="card r ${sel.has(it.key) ? 'sel' : ''}" data-i="${i}"><div class="fold">📁</div><div class="cn">${esc(it.node.name)}</div>${folderChip(it.s)}</div>`
+      : `<div class="card r ${sel.has(it.key) ? 'sel' : ''}" data-i="${i}">${thumb(it.clip, '', `<span class="dur">${mmss(it.clip.dur)}</span>${it.clip.state === 'indexing' ? `<span class="prog" style="width:${it.clip.progress * 100}%"></span>` : ''}`)}<div class="cn">${esc(it.clip.name)}</div>${chip(it.clip)}</div>`).join('')}</div>`;
+  }
+  el.scrollTop = top;
+  el.querySelectorAll('.r').forEach(r => {
+    r.onmousedown = e => clickItem(+r.dataset.i, e);
+  });
+}
+function selected() { return items().filter(i => sel.has(i.key)); }
+function selStats() {
+  let clips = [], dirs = 0;
+  selected().forEach(i => { if (i.kind === 'dir') { dirs++; walk(i.node, null, [], n => clips.push(...n.clips)); } else clips.push(i.clip); });
+  return { dirs, clips, files: selected().length - dirs };
+}
+function renderActions() {
+  const el = $('actions'); if (!el) return;
+  const st = selStats(), n = sel.size;
+  const add = st.clips.filter(c => !c.pooled || c.state === 'review').length;
+  const pooledSel = st.clips.some(c => c.pooled) || selected().some(i => i.kind === 'dir' && i.node.pooled);
+  setHTML(el, n
+    ? `<span>${n} selected · <b>${st.clips.length}</b> clip${st.clips.length === 1 ? '' : 's'} · ${gb(st.clips.reduce((t, c) => t + c.size, 0))} · ${mmss(st.clips.reduce((t, c) => t + c.dur, 0))}</span>
+       <span class="spacer"></span>
+       <button class="btn" ${pooledSel ? '' : 'disabled'} onclick="removeFromPool()">Remove from pool</button>
+       <button class="btn pri" ${add || selected().some(i => i.kind === 'dir' && !i.node.pooled) ? '' : 'disabled'} onclick="addToPool()">Add to pool${add ? ` (${add})` : ''}</button>`
+    : `<span class="tip">Select clips or folders. <span class="kbd">⇧</span>-click for a range, <span class="kbd">⌘</span>-click to add one, <span class="kbd">⌘A</span> for all, double-click to open.</span>
+       <span class="spacer"></span><button class="btn pri" disabled>Add to pool</button>`);
+}
+function renderInsp() {
+  if (view !== 'ingest') return;
+  const its = selected(), el = $('insp');
+  const where = share.writable
+    ? '<dd>✓ writable: proxies and results go in a hidden <code>.sherpa</code> folder beside the clips</dd>'
+    : '<dd>🔒 read-only: results stay in the server catalog</dd>';
+  if (its.length === 0 || its.length > 1) {
+    const s = its.length ? null : summary(node());
+    const st = its.length ? selStats() : null;
+    const clips = st ? st.clips : null;
+    const count = k => clips.filter(c => (k === 'none' ? !c.pooled : c.pooled && c.state === k)).length;
+    setHTML(el, its.length
+      ? `<div class="fold" style="font-size:44px">🗂</div><h3>${its.length} items</h3>
+         <dl class="kv"><dt>Clips</dt><dd>${clips.length}</dd><dt>Indexed</dt><dd>${count('indexed')}</dd><dt>Queued</dt><dd>${count('queued') + count('indexing')}</dd><dt>Not in pool</dt><dd>${count('none')}</dd>
+         <dt>Size</dt><dd>${gb(clips.reduce((t, c) => t + c.size, 0))}</dd></dl>
+         <div class="sect tip">Adding them queues only the clips not indexed yet. Clips already indexed somewhere else on the server (copies) are recognised by fingerprint and aren't indexed twice.</div>`
+      : `<div style="font-size:44px">📁</div><h3>${esc(node().name)}</h3>
+         <dl class="kv"><dt>Clips</dt><dd>${s.clips} (${mmss(s.dur)})</dd><dt>Indexed</dt><dd>${s.indexed}</dd><dt>In the queue</dt><dd>${s.queued + s.indexing}</dd><dt>Not in pool</dt><dd>${s.none}</dd>
+         <dt>Size</dt><dd>${gb(s.size)}</dd><dt>.sherpa</dt>${where}</dl>
+         <div class="sect"><h5>How this works</h5><div class="tip">Pick clips or whole folders and press <b>Add to pool</b>. Tonight the Mac indexes them first (proxy, shots, faces, sound, speech), before it makes any edits. The video files themselves are never changed.</div></div>`);
+    return;
+  }
+  const it = its[0];
+  if (it.kind === 'dir') {
+    const s = it.s;
+    setHTML(el, `<div style="font-size:44px">📁</div><h3>${esc(it.node.name)}</h3>${folderChip(s)}
+      <dl class="kv"><dt>Clips</dt><dd>${s.clips} (${mmss(s.dur)})</dd><dt>Indexed</dt><dd>${s.indexed}</dd><dt>In the queue</dt><dd>${s.queued + s.indexing}</dd><dt>Not in pool</dt><dd>${s.none}</dd><dt>Size</dt><dd>${gb(s.size)}</dd><dt>.sherpa</dt>${where}</dl>
+      <div class="sect tip">${it.node.pooled ? 'The whole folder is in the pool. Clips copied into it later are indexed on their own.' : 'Adding a folder also takes any clips copied into it later.'}</div>`);
+    return;
+  }
+  const c = it.clip, done = c.state === 'indexed';
+  setHTML(el, `${thumb(c, 'big', `<span class="dur">${mmss(c.dur)}</span>${c.state === 'indexing' ? `<span class="prog" style="width:${c.progress * 100}%"></span>` : ''}`)}
+    <h3>${esc(c.name)}</h3>${chip(c)}
+    ${c.problem ? `<div class="msg ro" style="margin:8px 0 0">⚠︎ <span>${esc(c.problem)}<br><a href="#" onclick="retry(${c.id});return false">Try again tonight</a></span></div>` : ''}
+    <dl class="kv"><dt>Camera</dt><dd>${esc(c.cam)}</dd><dt>Length</dt><dd>${mmss(c.dur)}</dd><dt>Size</dt><dd>${gb(c.size)}</dd><dt>Folder</dt><dd>${esc(c.folder)}</dd>
+      <dt>Proxy</dt><dd>${done ? (c.share.writable ? '✓ in .sherpa (540p)' : '✓ on the Mac that indexed it') : '–'}</dd>
+      <dt>Results</dt><dd>${done ? (c.share.writable ? '✓ in .sherpa and the catalog' : '✓ in the catalog') : '–'}</dd></dl>
+    ${done ? `<div class="sect"><h5>Found ${c.moments} moments</h5><div class="tags">${c.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>
+      <div class="sect"><h5>Heard</h5><div class="quote">${esc(HEARD[c.scene])}</div></div>`
+      : c.state === 'queued' ? `<div class="sect tip">#${indexQ.indexOf(c.id) + 1} in tonight's queue.</div>`
+      : c.state === 'none' ? `<div class="sect tip">Not in the pool, so edits won't use it. Add it to index it tonight.</div>` : ''}`);
+}
+function renderStatus() {
+  const cur = indexQ.length ? byId[indexQ[0]] : null, ed = editQ[0];
+  const doing = paused ? '<b>Paused</b>' : cur ? `Indexing <b>${esc(cur.name)}</b> ${Math.round(cur.progress * 100)}%` : ed ? `Cutting <b>${esc(ed.title)}</b> ${Math.round(ed.progress * 100)}%` : 'Idle: nothing waiting';
+  setHTML($('status'), `<span><span class="dot"></span> This Mac (M4 Max) · ${doing}</span>
+    <span>Tonight: <b>${leftToIndex()}</b> to index${leftToIndex() ? ` (about ${etaMin()} min)` : ''}, then <b>${editQ.length}</b> edit${editQ.length === 1 ? '' : 's'}</span>
+    <span class="spacer"></span><span>Footage: writable · Archive: read-only</span>`);
+}
+
+// ---------- ingest actions ----------
+let lastDown = { i: -1, t: 0 };
+function clickItem(i, e) {
+  const its = items(), key = its[i].key, now = Date.now();
+  const dbl = e.type === 'mousedown' && lastDown.i === i && now - lastDown.t < 450 && !e.shiftKey && !e.metaKey;
+  lastDown = { i, t: now };
+  if (dbl) { e.preventDefault(); return openItem(i); }
+  if (e.shiftKey && anchor !== null) {
+    sel.clear(); const [a, b] = [Math.min(anchor, i), Math.max(anchor, i)];
+    for (let k = a; k <= b; k++) sel.add(its[k].key);
+  } else if (e.metaKey || e.ctrlKey) { sel.has(key) ? sel.delete(key) : sel.add(key); anchor = i; }
+  else { sel.clear(); sel.add(key); anchor = i; }
+  e.preventDefault(); $('list').focus();
+  renderList(); renderActions(); renderInsp();
+}
+function openItem(i) { const it = items()[i]; if (it.kind === 'dir') go(share, [...path, it.node.name]); }
+function back() { if (!hist.length) return; future.push([share, path]); [share, path] = hist.pop(); sel.clear(); message = null; render(); }
+function fwd() { if (!future.length) return; hist.push([share, path]); [share, path] = future.pop(); sel.clear(); message = null; render(); }
+function queue(c) { if (!indexQ.includes(c.id)) indexQ.push(c.id); c.state = 'queued'; c.problem = null; c.progress = 0; }
+function addToPool() {
+  let queued = 0, already = 0, dirs = 0;
+  selected().forEach(it => {
+    const list = [];
+    if (it.kind === 'dir') { dirs++; walk(it.node, null, [], n => { n.pooled = true; list.push(...n.clips); }); } else list.push(it.clip);
+    list.forEach(c => {
+      if (c.state === 'indexed') { if (!c.pooled) already++; c.pooled = true; return; }
+      if (c.pooled && c.state !== 'review' && c.state !== 'none') return;
+      c.pooled = true; queue(c); queued++;
+    });
+  });
+  const files = sel.size - dirs;
+  message = `Added ${[dirs && `${dirs} folder${dirs > 1 ? 's' : ''}`, files && `${files} clip${files > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} to the pool. ` +
+    `<b>${queued}</b> queued for indexing tonight${already ? `; ${already} were already indexed and rejoin as they are` : ''}.` +
+    (dirs ? ' Clips copied into these folders later join on their own.' : '') +
+    (share.writable ? '' : ' (Read-only share: results will stay in the server catalog.)');
+  sel.clear(); render();
+}
+function removeFromPool() {
+  let dropped = 0, kept = 0;
+  selected().forEach(it => {
+    const list = [];
+    if (it.kind === 'dir') walk(it.node, null, [], n => { n.pooled = false; list.push(...n.clips); }); else list.push(it.clip);
+    list.forEach(c => {
+      if (!c.pooled) return;
+      c.pooled = false;
+      if (c.state === 'indexed') kept++;
+      else { indexQ = indexQ.filter(x => x !== c.id); c.state = 'none'; c.progress = 0; dropped++; }
+    });
+  });
+  message = `Removed from the pool: ${dropped} clip${dropped === 1 ? '' : 's'} taken out of tonight's queue` +
+    (kept ? `, ${kept} indexed clip${kept === 1 ? '' : 's'} kept their results but won't be used in new edits` : '') + '.';
+  sel.clear(); render();
+}
+function retry(id) { const c = byId[id]; queue(c); toast(`${c.name} will be tried again tonight`); render(); }
+document.addEventListener('keydown', e => {
+  if ($('ov')) { if (e.key === 'Escape') closeCut(); return; }
+  if (view !== 'ingest' || document.activeElement.tagName === 'INPUT') return;
+  const its = items();
+  if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); its.forEach(i => sel.add(i.key)); renderList(); renderActions(); renderInsp(); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); const cur = anchor ?? -1;
+    const i = Math.max(0, Math.min(its.length - 1, cur + (e.key === 'ArrowDown' ? 1 : -1)));
+    clickItem(i, { shiftKey: false, metaKey: false, preventDefault() {} });
+  } else if (e.key === 'Enter' && sel.size === 1) openItem(its.findIndex(i => sel.has(i.key)));
+  else if (e.key === 'Backspace' && (e.metaKey) ) { e.preventDefault(); back(); }
+});
+
+// ---------- edits ----------
+function renderEdits() {
+  const days = dayFolders();
+  $('main').innerHTML = `<div class="ed">
+    <div class="form">
+      <h2>New edit</h2><p class="lead">Cut from the whole pool, every indexed day, not just today. Edits wait until indexing is done.</p>
+      <span class="fl">What kind?</span>
+      <div class="kinds">${Object.entries(KINDS).map(([k, v]) => `<div class="kind ${draft.kind === k ? 'on' : ''}" onclick="setKind('${k}')"><b>${v.label}</b><span>${v.desc}</span></div>`).join('')}</div>
+      <span class="fl">Length</span>
+      <select onchange="draft.len=+this.value">${[30, 60, 90, 180, 300].map(s => `<option value="${s}" ${draft.len === s ? 'selected' : ''}>${mmss(s)}</option>`).join('')}</select>
+      <span class="fl">Draw from</span>
+      <label class="radio"><input type="radio" name="from" ${draft.from === 'pool' ? 'checked' : ''} onchange="draft.from='pool'; renderEdits()"><span><b>The entire pool</b><br><span class="sub">${poolIndexed().length} indexed clips from ${days.length} days</span></span></label>
+      <label class="radio"><input type="radio" name="from" ${draft.from === 'days' ? 'checked' : ''} onchange="draft.from='days'; renderEdits()"><span><b>Only some days</b></span></label>
+      ${draft.from === 'days' ? `<div class="days">${days.map(d => { const n = folderByName(d), s = summary(n), ok = s.indexed > 0;
+        return `<span class="dchip ${draft.days.has(d) ? 'on' : ''} ${ok ? '' : 'off'}" ${ok ? `onclick="toggleDay('${d}')"` : ''} title="${ok ? `${s.indexed} indexed clips` : 'nothing indexed yet'}">${d.slice(5, 10)} ${esc(d.slice(11))}</span>`; }).join('')}</div>` : ''}
+      <span class="fl">What should it feature? <span style="font-weight:400">(optional)</span></span>
+      <input type="text" id="about" placeholder="campfire songs, dock jumps, big smiles" value="${esc(draft.about)}" oninput="draft.about=this.value">
+      <span class="fl">Music</span>
+      <select onchange="draft.music=this.value">${['Camp library: upbeat', 'Camp library: warm acoustic', 'No music (natural sound)', 'Choose a track…'].map(m => `<option ${draft.music === m ? 'selected' : ''}>${m}</option>`).join('')}</select>
+      <div style="margin-top:16px;display:flex;gap:8px;align-items:center"><button class="btn pri" onclick="queueEdit()">Queue edit</button></div>
+      <div class="hint" id="hint"></div>
+    </div>
+    <div class="right">
+      <h2>Tonight's queue</h2><p class="lead" style="color:var(--dim);font-size:12px;margin:0">Indexing always goes first, so every edit can use the newest footage.</p>
+      <div id="queue"></div>
+      <h2>Finished cuts</h2>
+      <div class="cuts" id="cuts"></div>
+    </div></div>`;
+  renderQueue(); renderCuts(); renderHint();
+}
+function renderHint() {
+  const el = $('hint'), left = leftToIndex(); if (!el) return;
+  setHTML(el, left ? `Starts after tonight's indexing: ${left} clip${left > 1 ? 's' : ''} left, about ${etaMin()} min.` : 'Nothing left to index, so it starts right away.');
+}
+function folderByName(name) { let hit; shares.forEach(s => walk(s.root, s, [], n => { if (n.name === name) hit = n; })); return hit; }
+function setKind(k) { draft.kind = k; draft.len = KINDS[k].len; renderEdits(); }
+function toggleDay(d) { draft.days.has(d) ? draft.days.delete(d) : draft.days.add(d); renderEdits(); }
+function renderQueue() {
+  const el = $('queue'); if (!el) return;
+  const iq = indexQ.slice(0, 6).map((id, i) => { const c = byId[id];
+    return `<div class="qi"><span class="n">${i + 1}</span>${thumb(c, 's')}<span class="t">${esc(c.name)} <span class="sub">${esc(c.folder)}</span></span>
+      ${c.state === 'indexing' ? `<div class="bar pb"><b class="b-run" style="width:${c.progress * 100}%"></b></div>` : `<span class="sub">${mmss(c.dur)}</span>`}</div>`; }).join('');
+  const more = indexQ.length > 6 ? `<div class="qi"><span class="n"></span><span class="t sub">and ${indexQ.length - 6} more</span></div>` : '';
+  const eq = editQ.map((e, i) => `<div class="qi"><span class="n">${i + 1}</span><span class="t"><b>${esc(e.title)}</b> <span class="sub">${KINDS[e.kind].label} · ${mmss(e.len)} · ${e.fromLabel}</span></span>
+      ${e.progress > 0 ? `<div class="bar pb"><b class="b-run" style="width:${e.progress * 100}%"></b></div>` : `<span class="sub">${indexQ.length ? 'waits for indexing' : 'next'}</span>`}
+      <button class="x" title="Cancel" onmousedown="cancelEdit(${e.id})">✕</button></div>`).join('');
+  setHTML(el, `<div class="qlist"><div class="qh">1 · Index new clips <span>${indexQ.length ? `${indexQ.length} left · about ${etaMin()} min` : 'all done ✓'}</span></div>${iq}${more}</div>
+    <div class="qlist"><div class="qh">2 · Make edits <span>${editQ.length ? `${editQ.length} waiting` : 'none queued'}</span></div>${eq || '<div class="qi"><span class="t sub">Queue an edit on the left.</span></div>'}</div>`);
+}
+function renderCuts() {
+  const el = $('cuts'); if (!el) return;
+  setHTML(el, cuts.length ? cuts.map((c, i) => `<div class="cut ${c.fresh ? 'newc' : ''}" onclick="openCut(${i})">
+      <div class="strip">${c.shots.slice(0, 5).map(s => thumb(byId[s.id])).join('')}</div>
+      <div class="ci"><b>${esc(c.title)}</b><span class="sub">${KINDS[c.kind].label} · ${mmss(c.len)} · ${c.shots.length} shots from ${new Set(c.shots.map(s => byId[s.id].folder)).size} days</span>
+      <div style="margin-top:6px">${c.approved ? '<span class="chip indexed"><i></i>Approved</span>' : '<span class="chip queued"><i></i>Ready to review</span>'}</div></div></div>`).join('')
+    : '<div class="tip">None yet.</div>');
+}
+function queueEdit() {
+  const fromLabel = draft.from === 'pool' ? 'entire pool' : draft.days.size ? `${draft.days.size} day${draft.days.size > 1 ? 's' : ''}` : null;
+  if (!fromLabel) return toast('Pick at least one day, or draw from the entire pool');
+  const about = draft.about.trim();
+  const title = about ? about.split(',')[0].replace(/^\w/, ch => ch.toUpperCase()) : `${KINDS[draft.kind].label} ${nextEdit}`;
+  editQ.push({ id: nextEdit++, kind: draft.kind, len: draft.len, from: draft.from, days: new Set(draft.days), about, music: draft.music, title, fromLabel, progress: 0 });
+  draft.about = '';
+  toast(indexQ.length ? `"${title}" queued: it starts once indexing is done` : `"${title}" queued: starting now`);
+  renderEdits(); renderSide(); renderStatus();
+}
+function cancelEdit(id) { editQ = editQ.filter(e => e.id !== id); renderQueue(); renderSide(); renderStatus(); }
+function makeCut(e) {
+  let src = poolIndexed();
+  if (e.from === 'days') src = src.filter(c => e.days.has(c.folder));
+  const words = e.about.toLowerCase().split(/[\s,]+/).filter(w => w.length > 2);
+  const score = c => (words.some(w => c.tags.some(t => t.includes(w)) || c.scene.includes(w)) ? 2 : 0) + rnd();
+  src = src.map(c => [score(c), c]).sort((a, b) => b[0] - a[0]).map(p => p[1]);
+  const n = Math.max(4, Math.min(18, Math.round(e.len / (e.kind === 'social' ? 2 : 3.5))));
+  let shots = src.slice(0, n).map(c => { const len = e.len / n, start = rnd() * Math.max(1, c.dur - len); return { id: c.id, start, len }; });
+  if (e.kind === 'recap') shots.sort((a, b) => byId[a.id].folder.localeCompare(byId[b.id].folder) || a.start - b.start);
+  return { title: e.title, kind: e.kind, len: e.len, music: e.music, shots, fresh: true, approved: false };
+}
+
+// ---------- review ----------
+let playing = null, shotAt = 0;
+function openCut(i) {
+  const c = cuts[i]; c.fresh = false; shotAt = 0;
+  const d = document.createElement('div'); d.className = 'ov'; d.id = 'ov'; d.onclick = e => { if (e.target === d) closeCut(); };
+  d.innerHTML = `<div class="modal"><div class="mh"><b>${esc(c.title)}</b><span class="sub">${KINDS[c.kind].label} · ${mmss(c.len)} · ${esc(c.music)}</span><span class="spacer"></span><button class="btn" onclick="closeCut()">Close</button></div>
+    <div class="mb"><div class="player"><div class="screen" id="screen"></div>
+      <div class="tl" id="tl">${c.shots.map((s, k) => `<div onclick="showShot(${i}, ${k})" style="background:linear-gradient(165deg, ${SCENES[byId[s.id].scene][0]}, ${SCENES[byId[s.id].scene][1]})"></div>`).join('')}</div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="playBtn" onclick="togglePlay(${i})">▶︎ Play</button>
+        <span class="sub">The real app plays the 540p proxies from the .sherpa folders, so review works on any Mac.</span></div></div>
+      <div class="shots" id="shots">${c.shots.map((s, k) => { const x = byId[s.id];
+        return `<div class="shot" onclick="showShot(${i}, ${k})">${thumb(x)}<div><b>${esc(x.name)}</b><span class="sub">${esc(x.folder)} · ${mmss(s.start)}–${mmss(s.start + s.len)}</span></div></div>`; }).join('')}</div></div>
+    <div class="mf"><span class="sub">${c.shots.length} shots from ${new Set(c.shots.map(s => byId[s.id].folder)).size} shoot days. Originals untouched; exports go to the Outputs folder.</span><span class="spacer"></span>
+      <button class="btn" onclick="redo(${i})">Redo with a note…</button>
+      <div class="menu"><button class="btn" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">Export ▾</button>
+        <div class="pop" hidden><div onclick="exp('${esc(c.title)}', 'Premiere Pro XML')">Premiere Pro XML</div><div onclick="exp('${esc(c.title)}', 'DaVinci Resolve FCPXML')">DaVinci Resolve FCPXML</div><div onclick="exp('${esc(c.title)}', 'MP4 (1080p)')">MP4, 1080p</div></div></div>
+      <button class="btn pri" onclick="approve(${i})">${c.approved ? 'Approved ✓' : 'Approve'}</button></div></div>`;
+  document.body.appendChild(d); showShot(i, 0); renderCuts(); renderSide();
+}
+function showShot(i, k) {
+  const c = cuts[i], s = c.shots[k], x = byId[s.id]; shotAt = k;
+  const t0 = c.shots.slice(0, k).reduce((t, q) => t + q.len, 0);
+  $('screen').innerHTML = thumb(x, '', '') + `<span class="tc">${mmss(t0)} / ${mmss(c.len)}</span><span class="cap">${esc(x.folder)} · ${esc(x.name)}</span>`;
+  [...$('tl').children].forEach((el, j) => el.classList.toggle('on', j === k));
+  [...$('shots').children].forEach((el, j) => el.classList.toggle('on', j === k));
+  $('shots').children[k].scrollIntoView({ block: 'nearest' });
+}
+function togglePlay(i) {
+  if (playing) { clearInterval(playing); playing = null; $('playBtn').textContent = '▶︎ Play'; return; }
+  $('playBtn').textContent = '❚❚ Pause';
+  playing = setInterval(() => { if (!$('ov')) return; showShot(i, (shotAt + 1) % cuts[i].shots.length); }, 900);
+}
+function closeCut() { clearInterval(playing); playing = null; $('ov')?.remove(); }
+function approve(i) { cuts[i].approved = true; closeCut(); toast(`"${cuts[i].title}" approved`); renderCuts(); }
+function redo(i) {
+  const note = prompt('What should change? (e.g. "more dock jumps, fewer wide shots")');
+  if (!note) return;
+  const c = cuts[i];
+  editQ.push({ id: nextEdit++, kind: c.kind, len: c.len, from: 'pool', days: new Set(), about: note, music: c.music, title: `${c.title} (redo)`, fromLabel: 'entire pool', progress: 0 });
+  closeCut(); toast('Redo queued'); render();
+}
+function exp(title, fmt) { document.querySelector('.pop').hidden = true; toast(`Mock-up: would write "${title}" as ${fmt} to Outputs`); }
+
+// ---------- the clock ----------
+function togglePause() { paused = !paused; $('pauseBtn').classList.toggle('on', paused); $('pauseBtn').textContent = paused ? 'Resume' : 'Pause'; renderStatus(); }
+function toggleFast() { fast = !fast; $('fastBtn').classList.toggle('on', fast); }
+function tick() {
+  if (paused) return;
+  const step = 0.4 * (fast ? 10 : 1);
+  if (indexQ.length) {
+    const c = byId[indexQ[0]];
+    c.state = 'indexing';
+    c.progress = Math.min(1, c.progress + step / (8 + c.dur / 30));
+    if (c.progress >= 1) { c.state = 'indexed'; c.progress = 0; indexQ.shift(); }
+  } else if (editQ.length) {
+    const e = editQ[0];
+    e.progress = Math.min(1, e.progress + step / 14);
+    if (e.progress >= 1) { editQ.shift(); cuts.unshift(makeCut(e)); toast(`New cut ready: "${e.title}"`); }
+  } else return;
+  renderSide(); renderStatus();
+  if (view === 'ingest') { renderList(); renderActions(); renderInsp(); } else { renderQueue(); renderCuts(); renderHint(); }
+}
+// one cut already made last night, and one edit waiting
+cuts.push(makeCut({ title: 'Talent Show highlight', kind: 'highlight', len: 60, from: 'days', days: new Set(['2026-08-06 Talent Show']), about: 'skit laughing', music: 'Camp library: upbeat' }));
+cuts[0].fresh = false;
+editQ.push({ id: nextEdit++, kind: 'recap', len: 180, from: 'pool', days: new Set(), about: '', music: 'Camp library: warm acoustic', title: 'Week 6 recap', fromLabel: 'entire pool', progress: 0 });
+render();
+setInterval(tick, 400);
+</script>
+</body>
+</html>
