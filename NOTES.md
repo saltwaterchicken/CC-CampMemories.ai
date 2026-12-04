@@ -45,6 +45,15 @@ The week of 2026-12-07, at the main office, the user starts installing the three
       - New overnight edit: title, description, length, prompts, audio track, reference video (style only, never in the cut), and a plain-language "which footage to use" field that shows how many clips it matches.
     - **Add footage:** the Finder-style browser with Add to pool.
   - The review window (shot list, Approve, Redo with a note, Export) is unchanged. Checked in the browser; waiting on the user's verdict.
+  - **Several videos a night, with variants (2026-12-04, the user's request):**
+    - The edit panel is now "Tonight's videos". Fill in a card, press ✓ and it folds into one line. A fresh card opens for the next video, so 3–6 or more can be lined up. A folded card can be reopened or removed until its first variant starts.
+    - Each video has 1–5 variants (default 3). Each gets its own seed and a different approach: A closest to the prompts, B different pacing, C bolder shot choices, D led by the music, E story order.
+    - The night runs in rounds: variant A of every video, then B of each, then C, so a short night still leaves one version of everything.
+    - Review groups the variants under each video. "Keep this one" marks the pick and dims the rest. Redo with a note adds one more variant to that video.
+  - **AI settings (2026-12-04, the user's request):** a ⚙ Settings window.
+    - **On this Mac:** one row each for the edit planner, speech (Whisper) and visual search (SigLIP). Each row shows the installed models, version, disk size, memory when loaded and whether it's loaded now, with Download, Update, Use and Remove buttons. Totals show memory against the 64 GB cap and model disk use against free space. Indexing always runs locally. The planner names are examples; no local planner has been chosen yet.
+    - **Online model:** off by default ("Local only"). When allowed, it needs a key (the real app keeps it in the Keychain; the mock-up asks for none). Settings include a default for new videos, caps per night and per month (past a cap, the rest of the night runs locally), and what it may send: keyframes, transcript snippets, proxies, never originals.
+    - Each video card has Local, Online or Both (alternating by variant). The Connection panel shows AI mode, spending and memory, and each variant is labelled Local or Online.
   - **As a Mac app, 2026-12-04:** `mac-app/mockup-viewer/build.sh` builds "CC Video Sherpa (mock-up).app" in `~/Applications`, a plain window (WebKit) with its own icon, so the user can keep it in the Dock. It carries its own copy of the mock-up, because macOS blocks a new app from reading the Documents folder (the first try showed a blank window). Rebuild after each mock-up change.
 - To publish a ready-made image (GHCR) so Unraid's own Docker page could install it without building: the user's call, not done.
 

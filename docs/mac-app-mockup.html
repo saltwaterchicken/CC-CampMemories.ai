@@ -128,7 +128,7 @@ tr.r.sel .sub{color:rgba(255,255,255,.8)}
 .kind{border:1px solid var(--line);border-radius:8px;padding:8px;cursor:pointer;background:var(--win)}
 .kind b{display:block;font-size:12px}.kind span{font-size:11px;color:var(--dim)}
 .kind.on{border-color:var(--acc);background:var(--acc2)}
-select,input[type=text]{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--win)}
+select,input[type=text],input[type=number]{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--win)}
 .radio{display:flex;gap:8px;align-items:flex-start;padding:6px 0;cursor:pointer}
 .radio input{margin-top:2px}
 .days{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 0 22px}
@@ -236,6 +236,40 @@ textarea{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6
 .in-app .win{width:100%;height:100vh;min-height:0;border-radius:0;box-shadow:none}
 .in-app .lights,.in-app .title,.in-app .note{display:none}
 .in-app .tabs{margin-left:0}
+.ej .n{width:16px;color:var(--dim);font-variant-numeric:tabular-nums;text-align:right;flex:none}
+.vbadge{display:inline-block;background:var(--acc2);color:var(--acc);border-radius:4px;padding:0 6px;font-size:11px;font-weight:650;margin-left:4px}
+.rg{margin-bottom:16px}.rgh{display:flex;gap:8px;align-items:baseline;margin-bottom:2px}
+.cut.dim{opacity:.45}
+.vfold{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px;cursor:pointer}
+.vfold:hover{border-color:var(--acc)}.vfold.editing{border-color:var(--acc);background:var(--acc2)}
+.vfold.locked{cursor:default}.vfold.locked:hover{border-color:var(--line)}
+.vtick{width:20px;height:20px;border-radius:50%;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;flex:none}
+.vstrip{display:flex;width:96px;height:36px;border-radius:4px;overflow:hidden;flex:none}.vstrip .th{flex:1;border-radius:0}
+.vfold .info{flex:1;min-width:0}.vfold .info b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vform{border:1.5px solid var(--acc);border-radius:10px;padding:12px;margin-top:10px}
+.vform h4{margin:0 0 10px;font-size:13px;display:flex;align-items:center;gap:8px}
+.vseg button{padding:4px 16px}
+.vfoot{margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.seg button:disabled{opacity:.35;cursor:default}
+.settings{width:min(880px,94vw)}
+.sbody{overflow:auto;padding:16px 20px}
+.sbody h3{font-size:15px;margin:0 0 2px}
+.ssec{margin-bottom:26px}
+.mrow{display:grid;grid-template-columns:170px 1fr;gap:14px;padding:12px 0;border-top:1px solid var(--line);margin-top:10px}
+.mopt{display:flex;gap:8px;align-items:center;padding:5px 0}
+.mopt>span:first-child{color:var(--acc);width:12px}
+.mopt b{font-weight:500;display:block}
+.mstate{font-size:11px;color:var(--dim);display:block}
+.loadeddot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:4px}
+.meter{margin-top:12px}
+.row2m{display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px}
+.choice{display:flex;gap:10px;margin-top:10px}
+.choice label{flex:1;border:1px solid var(--line);border-radius:8px;padding:10px;cursor:pointer}
+.choice label.on{border-color:var(--acc);background:var(--acc2)}
+.dis{opacity:.4;pointer-events:none}
+.sendrow{display:flex;gap:8px;align-items:center;padding:3px 0;font-size:12px}
+.eng{display:inline-block;font-size:10px;font-weight:650;border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:1px}
+.eng.local{background:var(--chip);color:var(--dim)}.eng.online{background:rgba(44,100,176,.16);color:var(--q)}
 @media (max-width:1000px){.p-conn,.p-now,.p-edits,.p-new{grid-column:1/-1}.nowgrid{grid-template-columns:1fr}}
 @media (max-width:1000px){.body{grid-template-columns:180px 1fr}.insp{display:none}.ed{grid-template-columns:1fr}.form{border-right:0;border-bottom:1px solid var(--line)}.mb{grid-template-columns:1fr}}
 </style>
@@ -250,6 +284,7 @@ textarea{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6
       <button id="tab-ingest" role="tab" onclick="setView('ingest')">＋ Add footage <span class="tb-badge" id="newBadge"></span></button>
     </div>
     <div class="spacer"></div>
+    <button class="tbtn" onclick="openSettings()" title="Local models, online model, spending caps">⚙ Settings</button>
     <button class="tbtn" id="pauseBtn" onclick="togglePause()" title="Hold tonight's work; nothing is lost">Pause</button>
     <button class="tbtn" id="fastBtn" onclick="toggleFast()" title="Mock-up only: run the night faster">Fast-forward the night</button>
     <span class="pill"><span class="dot"></span>Sherpa server · DS420+</span>
@@ -339,7 +374,7 @@ const allClips = Object.values(byId);
 
 // ---------- the night's work ----------
 let indexQ = allClips.filter(c => c.state === 'queued' || c.state === 'indexing').sort((a, b) => (b.state === 'indexing') - (a.state === 'indexing')).map(c => c.id);
-let editQ = [], cuts = [], nextEdit = 1, paused = false, fast = false;
+let cuts = [], nextEdit = 1, paused = false, fast = false;
 
 // ---------- helpers ----------
 const $ = id => document.getElementById(id);
@@ -451,7 +486,7 @@ const leftToIndex = () => indexQ.length;
 const clipSec = c => (8 + c.dur / 30) / 0.4 * 3;  // mock seconds of work for one clip
 const editSec = e => (1 - e.progress) * 14 / 0.4 * 3;
 const indexSec = () => indexQ.reduce((t, id) => t + clipSec(byId[id]) * (1 - byId[id].progress), 0);
-const remainingSec = () => indexSec() + editQ.reduce((t, e) => t + editSec(e), 0);
+const remainingSec = () => indexSec() + (running ? (1 - running.progress) * 105 : 0) + upcoming().length * 105;
 function etaMin() { return Math.max(1, Math.round(indexSec() / 60)); }
 let clock = 22 * 3600 + 5 * 60, rates = Array(30).fill(0);
 const fmtClock = t => { t = Math.floor(t) % 86400; const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60); return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
@@ -460,7 +495,154 @@ const dayFolders = () => { const out = []; shares.forEach(s => walk(s.root, s, [
 // ---------- state ----------
 let view = 'dash', share = shares[0], path = ['2026 Summer', 'Week 6'], hist = [], future = [];
 let sel = new Set(), anchor = null, layout = 'list', onlyNew = false, message = null;
-const draft = { title: '', desc: '', len: 60, prompts: '', audio: null, ref: null, source: '' };
+const BLANK = { title: '', desc: '', len: 60, prompts: '', audio: null, ref: null, source: '', variants: 3, ai: 'local' };
+const draft = { ...BLANK };
+
+// ---------- tonight's videos and their variants ----------
+// Each video gets 1-5 variants, each with its own seed and a different approach. The night makes variant A of
+// every video first, then B of each, and so on, so a short night still leaves one version of everything.
+const APPROACH = ['Closest to the prompts', 'Different pacing', 'Bolder shot choices', 'Led by the music', 'Story order'];
+const VL = i => String.fromCharCode(65 + i);
+let videos = [], running = null, editing = null;  // running: { vid, v, progress }
+const vidById = id => videos.find(v => v.id === id);
+const started = v => v.made + (running && running.vid === v.id ? 1 : 0);
+const seedOf = (v, i) => (v.id * 7919 + i * 104729) % 9000 + 1000;
+function upcoming() {
+  const n = Object.fromEntries(videos.map(v => [v.id, started(v)])), out = [];
+  for (;;) {
+    const next = videos.filter(v => n[v.id] < v.variants).sort((a, b) => n[a.id] - n[b.id] || videos.indexOf(a) - videos.indexOf(b))[0];
+    if (!next) return out;
+    out.push({ vid: next.id, v: n[next.id]++ });
+  }
+}
+const jobsLeft = () => upcoming().length + (running ? 1 : 0);
+
+// ---------- AI: local models on the Mac, and the opt-in online model ----------
+// Local by default. Online is off until turned on, needs a key, is capped per night and per month, and is used
+// only to plan edits (never for indexing). It may send keyframes, transcript snippets or proxies, never originals.
+const ai = { allowOnline: false, defaultMode: 'local', provider: 'Anthropic (Claude)', keySet: false, nightCap: 5, monthCap: 40,
+  spentNight: 0, spentMonth: 13.8, send: { keyframes: true, transcript: true, proxies: false } };
+const MODELS = {
+  planner: { label: 'Edit planner', help: 'Picks, orders and fits shots to the music', active: 'p-med', options: [
+    { id: 'p-small', name: 'Example planner, small (8B)', ver: '1.0', disk: 5.2, mem: 6, installed: true },
+    { id: 'p-med', name: 'Example planner, medium (32B)', ver: '1.0', disk: 19.5, mem: 22, installed: true, update: '1.1' },
+    { id: 'p-large', name: 'Example planner, large (70B)', ver: '1.0', disk: 40.1, mem: 44, installed: false }] },
+  speech: { label: 'Speech', help: 'Turns what people say into text', active: 'w-main', options: [
+    { id: 'w-main', name: 'Whisper (MLX)', ver: 'current', disk: 1.6, mem: 3, installed: true },
+    { id: 'w-small', name: 'Whisper small (MLX), faster, less accurate', ver: 'example', disk: 0.5, mem: 1.2, installed: false }] },
+  visual: { label: 'Visual search', help: 'Finds things like "dock jumps" in the frames', active: 'siglip', options: [
+    { id: 'siglip', name: 'SigLIP', ver: 'current', disk: 0.8, mem: 2, installed: true }] },
+};
+const MEM_CAP = 64, DISK_FREE = 98;
+const model = k => MODELS[k].options.find(o => o.id === MODELS[k].active);
+const modelsOnDisk = () => Object.values(MODELS).flatMap(m => m.options).filter(o => o.installed).reduce((t, o) => t + o.disk, 0);
+const diskBase = modelsOnDisk();
+function loadedKinds() {
+  if (paused) return [];
+  if (indexQ.length) return ['speech', 'visual'];
+  if (running) return running.engine === 'online' ? ['visual'] : ['planner', 'visual'];
+  return [];
+}
+const memInUse = () => loadedKinds().reduce((t, k) => t + model(k).mem, 0);
+const engineWanted = (v, i) => v.ai === 'online' ? 'online' : v.ai === 'both' ? (i % 2 ? 'online' : 'local') : 'local';
+const onlineCost = v => 0.25 + v.len / 60 * 0.15;
+function onlineBlocked(v) {
+  if (!ai.allowOnline) return 'online models are off in Settings';
+  if (!ai.keySet) return 'no API key has been added';
+  const c = onlineCost(v);
+  if (ai.spentNight + c > ai.nightCap) return "tonight's spending cap is reached";
+  if (ai.spentMonth + c > ai.monthCap) return "this month's spending cap is reached";
+  return null;
+}
+const engBadge = e => `<span class="eng ${e}">${e === 'online' ? 'Online' : 'Local'}</span>`;
+const money = x => `$${x.toFixed(2)}`;
+const resetDraft = () => Object.assign(draft, BLANK, { ai: ai.allowOnline ? ai.defaultMode : 'local' });
+let downloads = {};
+
+function openSettings() {
+  if ($('ovs')) return;
+  const d = document.createElement('div'); d.className = 'ov'; d.id = 'ovs';
+  d.onclick = e => { if (e.target === d) closeSettings(); };
+  d.innerHTML = `<div class="modal settings"><div class="mh"><b>Settings</b><span class="sub">AI for indexing and edits</span><span class="spacer"></span><button class="btn pri" onclick="closeSettings()">Done</button></div>
+    <div class="sbody"><div class="ssec" id="sLocal"></div><div class="ssec" id="sOnline"></div></div></div>`;
+  document.body.appendChild(d); renderLocalModels(); renderOnline();
+}
+function closeSettings() { $('ovs')?.remove(); if (view === 'dash') { if (!editing && !ai.allowOnline) draft.ai = 'local'; renderNewPanel(); renderDashLive(); } }
+function renderLocalModels() {
+  const el = $('sLocal'); if (!el) return;
+  const loaded = loadedKinds(), disk = modelsOnDisk(), mem = memInUse(), free = DISK_FREE - (disk - diskBase);
+  const rows = Object.entries(MODELS).map(([k, m]) => {
+    const opts = m.options.map(o => { const prog = downloads[o.id];
+      const btns = prog !== undefined ? `<span class="mstate">${Math.round(prog * 100)}%</span>`
+        : !o.installed ? `<button class="btn" onmousedown="download('${o.id}')">Download</button>`
+        : `${o.update ? `<button class="btn" onmousedown="download('${o.id}', true)">Update</button>` : ''}${o.id !== m.active ? `<button class="btn" onmousedown="useModel('${k}', '${o.id}')">Use</button><button class="x" title="Remove from this Mac" onmousedown="removeModel('${k}', '${o.id}')">✕</button>` : '<span class="chip indexed">In use</span>'}`;
+      return `<div class="mopt"><span>${o.id === m.active ? '●' : '○'}</span><div style="flex:1;min-width:0"><b>${esc(o.name)}</b>
+        <span class="mstate">${o.installed ? `${/^\d/.test(o.ver) ? 'version ' + o.ver : o.ver === 'current' ? 'same version as the prototype' : o.ver} · ` : 'not downloaded · '}${o.disk} GB on disk · ${o.mem} GB memory when loaded${o.update && o.installed ? ` · <b style="color:var(--q);display:inline">update ${o.update} available</b>` : ''}</span>
+        ${prog !== undefined ? `<div class="bar" style="margin-top:4px"><b class="b-q" style="width:${prog * 100}%"></b></div>` : ''}</div>${btns}</div>`; }).join('');
+    return `<div class="mrow"><div><b>${m.label}</b><span class="mstate">${m.help}</span>
+      <span class="mstate" style="margin-top:6px">${loaded.includes(k) ? `<span class="loadeddot"></span>Loaded now, ${model(k).mem} GB` : 'Not loaded right now'}</span></div><div>${opts}</div></div>`; }).join('');
+  setHTML(el, `<h3>On this Mac</h3><div class="sub">Indexing always runs here. Edits are planned here too, unless a video is set to Online. The model names for the edit planner are examples; the real one isn't chosen yet.</div>
+    ${rows}
+    <div class="meter"><div class="row2m"><span>Memory in use now</span><b>${mem} of ${MEM_CAP} GB (the cap)</b></div><div class="bar"><b class="b-run" style="width:${mem / MEM_CAP * 100}%"></b></div></div>
+    <div class="meter"><div class="row2m"><span>Models on disk</span><b>${disk.toFixed(1)} GB · ${free.toFixed(0)} GB free on this Mac</b></div><div class="bar"><b class="${free < 40 ? 'b-warn' : 'b-ok'}" style="width:${disk / (disk + free) * 100}%"></b></div></div>`);
+}
+function download(id, isUpdate = false) {
+  const o = Object.values(MODELS).flatMap(m => m.options).find(x => x.id === id);
+  if (!isUpdate && o.disk > DISK_FREE - (modelsOnDisk() - diskBase) - 20) return toast(`Not enough room: ${o.disk} GB needed, and Sherpa keeps 20 GB free`);
+  downloads[id] = 0; renderLocalModels();
+  const t = setInterval(() => {
+    downloads[id] = Math.min(1, downloads[id] + (fast ? 0.2 : 0.05) * (8 / Math.max(2, o.disk)));
+    if (downloads[id] >= 1) {
+      clearInterval(t); delete downloads[id]; o.installed = true;
+      if (isUpdate) { o.ver = o.update; o.update = null; toast(`${o.name} updated. Work already done keeps its results; new work uses the new version.`); }
+      else toast(`${o.name} downloaded. Press Use to switch to it.`);
+    }
+    renderLocalModels();
+  }, 250);
+}
+function useModel(k, id) {
+  const o = MODELS[k].options.find(x => x.id === id);
+  const others = k === 'planner' ? model('visual').mem : k === 'visual' ? model('planner').mem : model('visual').mem;
+  if (o.mem + others > MEM_CAP) return toast(`That would need ${o.mem + others} GB at once, over the ${MEM_CAP} GB cap`);
+  MODELS[k].active = id;
+  toast(running && running.engine === 'local' && k === 'planner' ? `Switching after the current variant to ${o.name}` : `Now using ${o.name}`);
+  renderLocalModels();
+}
+function removeModel(k, id) {
+  const o = MODELS[k].options.find(x => x.id === id);
+  o.installed = false; toast(`${o.name} removed: ${o.disk} GB freed`); renderLocalModels();
+}
+function renderOnline() {
+  const el = $('sOnline'); if (!el) return;
+  const bar = (a, b) => `<div class="bar"><b class="${a / b > 0.8 ? 'b-warn' : 'b-q'}" style="width:${Math.min(100, a / b * 100)}%"></b></div>`;
+  el.innerHTML = `<h3>Online model</h3><div class="sub">Off unless you turn it on. It only plans the edits you choose; indexing never goes online.</div>
+    <div class="choice">
+      <label class="${ai.allowOnline ? '' : 'on'}"><input type="radio" name="allowOnline" ${ai.allowOnline ? '' : 'checked'} onchange="ai.allowOnline=false; renderOnline()"> <b>Local only</b><div class="sub">Nothing leaves this Mac. No cost per use.</div></label>
+      <label class="${ai.allowOnline ? 'on' : ''}"><input type="radio" name="allowOnline" ${ai.allowOnline ? 'checked' : ''} onchange="ai.allowOnline=true; renderOnline()"> <b>Allow an online model</b><div class="sub">Pay per use, within the caps below.</div></label>
+    </div>
+    <div class="${ai.allowOnline ? '' : 'dis'}">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+        <div><span class="fl">Provider</span><select onchange="ai.provider=this.value">${['Anthropic (Claude)', 'Another provider (later)'].map(x => `<option ${ai.provider === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+        <div><span class="fl">API key</span><div style="display:flex;gap:8px;align-items:center"><span class="sub" style="flex:1">${ai.keySet ? '✓ Saved in the Mac\'s Keychain' : 'No key added yet'}</span><button class="btn" onclick="ai.keySet=!ai.keySet; renderOnline()">${ai.keySet ? 'Remove key' : 'Add key…'}</button></div>
+          <span class="mstate">Mock-up: no key is asked for or kept. The real app asks in a Keychain window.</span></div>
+      </div>
+      <span class="fl">New videos start as</span>
+      <div class="seg">${[['local', 'Local'], ['online', 'Online'], ['both', 'Both']].map(([k, l]) => `<button class="${ai.defaultMode === k ? 'on' : ''}" onclick="ai.defaultMode='${k}'; renderOnline()">${l}</button>`).join('')}</div>
+      <span class="fl">Spending caps</span>
+      <div style="display:flex;gap:16px;align-items:center;font-size:12px">
+        <label>Per night $ <input type="number" min="0" step="1" value="${ai.nightCap}" style="width:80px" onchange="ai.nightCap=Math.max(0, +this.value); renderOnline()"></label>
+        <label>Per month $ <input type="number" min="0" step="5" value="${ai.monthCap}" style="width:80px" onchange="ai.monthCap=Math.max(0, +this.value); renderOnline()"></label>
+      </div>
+      <div class="sub" style="margin-top:4px">When a cap is reached, the rest of the night is made locally.</div>
+      <div class="meter"><div class="row2m"><span>Tonight</span><b>${money(ai.spentNight)} of ${money(ai.nightCap)}</b></div>${bar(ai.spentNight, ai.nightCap)}</div>
+      <div class="meter"><div class="row2m"><span>This month</span><b>${money(ai.spentMonth)} of ${money(ai.monthCap)}</b></div>${bar(ai.spentMonth, ai.monthCap)}</div>
+      <span class="fl">What it may send</span>
+      ${[['keyframes', 'Keyframes (still frames from the clips)'], ['transcript', 'Transcript snippets'], ['proxies', '540p proxies (short low-res video)']].map(([k, l]) =>
+        `<label class="sendrow"><input type="checkbox" ${ai.send[k] ? 'checked' : ''} onchange="ai.send['${k}']=this.checked"> ${l}</label>`).join('')}
+      <div class="sendrow" style="color:var(--dim)"><input type="checkbox" disabled> Original video files: never</div>
+    </div>`;
+}
+
 
 function node() { let n = share.root; for (const p of path) n = n.kids.find(k => k.name === p); return n; }
 function items() {
@@ -608,12 +790,12 @@ function renderInsp() {
       : c.state === 'none' ? `<div class="sect tip">Not in the pool, so edits won't use it. Add it to index it tonight.</div>` : ''}`);
 }
 function renderStatus() {
-  const cur = indexQ.length ? byId[indexQ[0]] : null, ed = editQ[0];
-  const doing = paused ? '<b>Paused</b>' : cur ? `Indexing <b>${esc(cur.name)}</b> ${Math.round(cur.progress * 100)}%` : ed ? `Cutting <b>${esc(ed.title)}</b> ${Math.round(ed.progress * 100)}%` : 'Idle: nothing waiting';
+  const cur = indexQ.length ? byId[indexQ[0]] : null, ed = running && vidById(running.vid);
+  const doing = paused ? '<b>Paused</b>' : cur ? `Indexing <b>${esc(cur.name)}</b> ${Math.round(cur.progress * 100)}%` : ed ? `Cutting <b>${esc(ed.title)}</b>, variant ${VL(running.v)}, ${Math.round(running.progress * 100)}%` : 'Idle: nothing waiting';
   const today = shares[0].root.kids[0].kids[2].kids[1];
   setHTML($('newBadge'), String(summary(today).none || ''));
   setHTML($('status'), `<span><span class="dot"></span> This Mac (M4 Max) · ${doing}</span>
-    <span>Tonight: <b>${leftToIndex()}</b> to index${leftToIndex() ? ` (about ${etaMin()} min)` : ''}, then <b>${editQ.length}</b> edit${editQ.length === 1 ? '' : 's'}</span>
+    <span>Tonight: <b>${leftToIndex()}</b> to index${leftToIndex() ? ` (about ${etaMin()} min)` : ''}, then <b>${jobsLeft()}</b> edit variant${jobsLeft() === 1 ? '' : 's'}</span>
     <span class="spacer"></span><span>Footage: writable · Archive: read-only</span>`);
 }
 
@@ -672,6 +854,7 @@ function removeFromPool() {
 }
 function retry(id) { const c = byId[id]; queue(c); toast(`${c.name} will be tried again tonight`); render(); }
 document.addEventListener('keydown', e => {
+  if ($('ovs')) { if (e.key === 'Escape') closeSettings(); return; }
   if ($('ov')) { if (e.key === 'Escape') closeCut(); return; }
   if (view !== 'ingest' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
   const its = items();
@@ -716,12 +899,14 @@ function previewPicks(e, n) {
   }
   return e._picks.slice(0, n);
 }
-function makeCut(e) {
+function makeCut(e, vi = 0) {
   const src = matchSource(e.source).clips.filter(c => c.state === 'indexed'), words = promptWords(e);
-  const ranked = src.map(c => [words.filter(w => hayOf(c).has(w)).length + rnd() * 0.9, c]).sort((a, b) => b[0] - a[0]).map(p => p[1]);
+  const ranked = src.map(c => [words.filter(w => hayOf(c).has(w)).length + rnd() * (0.9 + (vi === 2 ? 2.5 : vi * 0.6)), c]).sort((a, b) => b[0] - a[0]).map(p => p[1]);
   const n = Math.max(4, Math.min(18, Math.round(e.len / 3.5)));
   const shots = ranked.slice(0, n).map(c => { const len = e.len / n; return { id: c.id, start: rnd() * Math.max(1, c.dur - len), len }; });
-  return { title: e.title, desc: e.desc, len: e.len, audio: e.audio, ref: e.ref, source: e.source, prompts: e.prompts, shots, fresh: true, approved: false };
+  if (vi === 4) shots.sort((a, b) => byId[a.id].folder.localeCompare(byId[b.id].folder) || a.start - b.start);
+  return { vid: e.id, v: vi, seed: seedOf(e, vi), approach: APPROACH[vi % 5], title: e.title, desc: e.desc, len: e.len, audio: e.audio, ref: e.ref,
+    source: e.source, prompts: e.prompts, shots, fresh: true, kept: false };
 }
 
 function renderDash() {
@@ -730,12 +915,12 @@ function renderDash() {
     <section class="panel p-now" id="pNow"></section>
     <section class="panel p-edits" id="pEdits"></section>
     <section class="panel p-new" id="pNew"></section></div>`;
-  fillForm(); renderDashLive();
+  renderNewPanel(); renderDashLive();
 }
-function renderDashLive() { renderConn(); renderNow(); renderEditsPanel(); renderHint(); }
+function renderDashLive() { renderConn(); renderNow(); renderEditsPanel(); renderVList(); renderHint(); }
 function renderConn() {
   const el = $('pConn'); if (!el) return;
-  const cur = indexQ.length ? byId[indexQ[0]] : null, working = !paused && (indexQ.length || editQ.length);
+  const cur = indexQ.length ? byId[indexQ[0]] : null, working = !paused && (indexQ.length || jobsLeft());
   const mbs = working && cur ? rates[rates.length - 1] : 0;
   const pace = cur ? cur.dur / clipSec(cur) : 0;
   const perHour = cur ? Math.round(3600 / (indexSec() / indexQ.length || 1)) : 0;
@@ -749,6 +934,8 @@ function renderConn() {
       <div class="tile"><span>All done by</span><b>${working ? fmtClock(clock + remainingSec()) : 'Done ✓'}</b></div>
     </div>
     <div class="spark" title="Read speed over the last few minutes">${rates.map(v => `<i style="height:${v / 120 * 100}%"></i>`).join('')}</div>
+    <div style="margin-top:10px;font-size:12px;padding-top:8px;border-top:1px solid var(--line)"><b>AI:</b> ${ai.allowOnline ? `local + online · ${money(ai.spentNight)} of ${money(ai.nightCap)} tonight · ${money(ai.spentMonth)} of ${money(ai.monthCap)} this month` : `local only · ${esc(model('planner').name)}`}
+      <div class="sub">Memory in use ${memInUse()} of ${MEM_CAP} GB · <a href="#" onmousedown="openSettings(); return false">Settings</a></div></div>
     <div class="sub" style="margin-top:8px">The Mac stays awake until the queue is empty. The server wakes it at 10:00 PM.</div>`);
 }
 const STAGES = ['Proxy', 'Shots', 'Look', 'Sound', 'Speech', 'Moments'];
@@ -757,7 +944,7 @@ function stageChips(names, p) { const st = Math.min(names.length - 1, Math.floor
 function unCard(c) { return `<div class="un">${thumb(c, '', `<span class="dur">${mmss(c.dur)}</span>`)}<div>${esc(c.name)}</div><div class="sub">${esc(c.folder)}</div></div>`; }
 function renderNow() {
   const el = $('pNow'); if (!el) return;
-  const cur = indexQ.length ? byId[indexQ[0]] : null, ed = !cur && editQ[0];
+  const cur = indexQ.length ? byId[indexQ[0]] : null, job = !cur && running, vd = job && vidById(job.vid);
   let body;
   if (cur) {
     body = `<div class="nowgrid"><div class="nowthumb">${thumb(cur)}<span class="prog" style="width:${cur.progress * 100}%"></span></div>
@@ -767,35 +954,46 @@ function renderNow() {
         ${stageChips(STAGES, cur.progress)}</div></div>
       <div class="sectlabel">Up next to index · ${indexQ.length - 1} clip${indexQ.length === 2 ? '' : 's'}${indexQ.length > 13 ? ' (first 12 shown)' : ''}</div>
       <div class="upnext">${indexQ.slice(1, 13).map(id => unCard(byId[id])).join('') || '<span class="sub">That\'s the last clip. Edits start next.</span>'}</div>`;
-  } else if (ed) {
-    const picks = previewPicks(ed, 8);
-    body = `<div class="nowgrid"><div class="nowthumb">${picks.length ? thumb(picks[Math.floor(ed.progress * 12) % picks.length]) : ''}<span class="prog" style="width:${ed.progress * 100}%"></span></div>
-      <div><span class="chip indexing"><i></i>Cutting ${Math.round(ed.progress * 100)}%</span>
-        <h3 style="margin:6px 0 2px;font-size:17px">${esc(ed.title)}</h3><div class="sub">${mmss(ed.len)} · ${esc(ed.source || 'the whole pool')}</div>
-        ${ed.desc ? `<div class="tip" style="margin-top:6px">${esc(ed.desc)}</div>` : ''}
-        ${stageChips(CUT_STAGES, ed.progress)}</div></div>
+  } else if (vd) {
+    const picks = variantPicks(vd, job.v, 8);
+    body = `<div class="nowgrid"><div class="nowthumb">${picks.length ? thumb(picks[Math.floor(job.progress * 12) % picks.length]) : ''}<span class="prog" style="width:${job.progress * 100}%"></span></div>
+      <div><span class="chip indexing"><i></i>Cutting ${Math.round(job.progress * 100)}%</span>
+        <h3 style="margin:6px 0 2px;font-size:17px">${esc(vd.title)} <span class="vbadge">${VL(job.v)}</span>${engBadge(job.engine)}</h3>
+        <div class="sub">${job.engine === 'online' ? `Planned online with ${esc(ai.provider)}` : `Planned on this Mac with ${esc(model('planner').name)}`}${job.why ? ` (online skipped: ${esc(job.why)})` : ''}</div>
+        <div class="sub">Variant ${VL(job.v)} of ${vd.variants} · ${APPROACH[job.v % 5]} · seed ${seedOf(vd, job.v)}</div>
+        <div class="sub">${mmss(vd.len)} · footage: ${esc(vd.source || 'the whole pool')}</div>
+        ${vd.desc ? `<div class="tip" style="margin-top:6px">${esc(vd.desc)}</div>` : ''}
+        ${stageChips(CUT_STAGES, job.progress)}</div></div>
       <div class="sectlabel">Shots it's choosing from</div><div class="upnext">${picks.map(unCard).join('')}</div>`;
   } else {
     const fresh = cuts.filter(c => c.fresh).length;
-    body = `<div class="tip" style="padding:34px;text-align:center"><div style="font-size:32px">🌙</div><b style="color:var(--ink)">All done for tonight.</b><br>${fresh ? `${fresh} new cut${fresh > 1 ? 's' : ''} ready to review.` : 'Nothing waiting.'}</div>`;
+    body = `<div class="tip" style="padding:34px;text-align:center"><div style="font-size:32px">🌙</div><b style="color:var(--ink)">All done for tonight.</b><br>${fresh ? `${fresh} new variant${fresh > 1 ? 's' : ''} ready to review.` : 'Nothing waiting.'}</div>`;
   }
-  setHTML(el, `<div class="ph"><h3>Working on now</h3><span class="meta">${paused ? '<b>Paused</b>' : indexQ.length ? 'Indexing comes first' : editQ.length ? 'Making edits' : ''}</span></div>${body}`);
+  setHTML(el, `<div class="ph"><h3>Working on now</h3><span class="meta">${paused ? '<b>Paused</b>' : indexQ.length ? 'Indexing comes first' : jobsLeft() ? 'Making edits' : ''}</span></div>${body}`);
 }
+function variantPicks(vd, i, n) { const p = previewPicks(vd, 8), k = (i * 2) % Math.max(1, p.length); return [...p.slice(k), ...p.slice(0, k)].slice(0, n); }
 function renderEditsPanel() {
   const el = $('pEdits'); if (!el) return;
-  const left = leftToIndex();
-  const rows = editQ.map((e, i) => `<div class="ej"><div class="strip">${previewPicks(e, 4).map(c => thumb(c)).join('')}</div>
-      <div class="info"><b>${i + 1}. ${esc(e.title)}</b><span class="sub">${mmss(e.len)} · ${e.audio ? '♫ ' + esc(e.audio) : 'natural sound'}${e.ref ? ' · styled on ' + esc(e.ref) : ''}</span>
-        <span class="sub">Footage: ${esc(e.source || 'the whole pool')}</span></div>
-      ${e.progress > 0 ? `<div class="bar" style="width:100px"><b class="b-run" style="width:${e.progress * 100}%"></b></div>` : `<span class="chip">${left ? `after ${left} clip${left > 1 ? 's' : ''}` : i ? 'waiting' : 'next'}</span>`}
-      <button class="x" title="Cancel this edit" onmousedown="cancelEdit(${e.id})">✕</button></div>`).join('');
-  const done = cuts.map((c, i) => `<div class="cut ${c.fresh ? 'newc' : ''}" onmousedown="openCut(${i})">
-      <div class="strip">${c.shots.slice(0, 5).map(x => thumb(byId[x.id])).join('')}</div>
-      <div class="ci"><b>${esc(c.title)}</b><span class="sub">${mmss(c.len)} · ${c.shots.length} shots from ${new Set(c.shots.map(x => byId[x.id].folder)).size} days</span>
-      <div style="margin-top:6px">${c.approved ? '<span class="chip indexed"><i></i>Approved</span>' : c.fresh ? '<span class="chip queued"><i></i>New, ready to review</span>' : '<span class="chip queued"><i></i>Ready to review</span>'}</div></div></div>`).join('');
-  setHTML(el, `<div class="ph"><h3>Edits, after indexing</h3><span class="meta">${editQ.length} waiting</span></div>
-    ${rows || '<div class="sub">No edits queued. Make one in the panel on the right.</div>'}
-    <div class="sectlabel">Ready to review · ${cuts.length}</div><div class="cuts">${done || '<span class="sub">None yet.</span>'}</div>`);
+  const left = leftToIndex(), up = upcoming();
+  const row = (j, i, run) => { const vd = vidById(j.vid);
+    return `<div class="ej"><span class="n">${i + 1}</span><div class="strip">${variantPicks(vd, j.v, 4).map(c => thumb(c)).join('')}</div>
+      <div class="info"><b>${esc(vd.title)} <span class="vbadge">${VL(j.v)}</span>${engBadge(j.engine || engineWanted(vd, j.v))}</b>
+        <span class="sub">Variant ${VL(j.v)} of ${vd.variants} · ${APPROACH[j.v % 5]} · seed ${seedOf(vd, j.v)}</span>
+        <span class="sub">${mmss(vd.len)} · ${vd.audio ? '♫ ' + esc(vd.audio) : 'natural sound'} · footage: ${esc(vd.source || 'the whole pool')}</span></div>
+      ${run ? `<div class="bar" style="width:90px;flex:none"><b class="b-run" style="width:${j.progress * 100}%"></b></div>` : `<span class="chip">${left ? 'after indexing' : 'waiting'}</span>`}</div>`; };
+  const rows = [running ? row(running, 0, true) : '', ...up.map((j, i) => row(j, i + (running ? 1 : 0), false))].join('');
+  const groups = videos.filter(v => cuts.some(c => c.vid === v.id)).map(v => {
+    const vc = cuts.map((c, i) => [c, i]).filter(([c]) => c.vid === v.id).sort((a, b) => a[0].v - b[0].v);
+    const kept = vc.find(([c]) => c.kept);
+    return `<div class="rg"><div class="rgh"><b>${esc(v.title)}</b><span class="sub">${vc.length} of ${v.variants} variant${v.variants > 1 ? 's' : ''} made${kept ? ` · keeping ${VL(kept[0].v)}` : vc.length > 1 ? ' · pick the one to keep' : ''}</span></div>
+      <div class="cuts">${vc.map(([c, i]) => `<div class="cut ${c.fresh ? 'newc' : ''} ${kept && !c.kept ? 'dim' : ''}" onmousedown="openCut(${i})">
+        <div class="strip">${c.shots.slice(0, 5).map(x => thumb(byId[x.id])).join('')}</div>
+        <div class="ci"><b>Variant ${VL(c.v)} ${engBadge(c.engine || 'local')}</b><span class="sub">${esc(c.approach)} · ${mmss(c.len)} · ${c.shots.length} shots, ${new Set(c.shots.map(x => byId[x.id].folder)).size} days</span>
+        <div style="margin-top:6px">${c.kept ? '<span class="chip indexed"><i></i>Kept</span>' : c.fresh ? '<span class="chip queued"><i></i>New</span>' : '<span class="chip">Ready to review</span>'}</div></div></div>`).join('')}</div></div>`;
+  }).join('');
+  setHTML(el, `<div class="ph"><h3>Edits, after indexing</h3><span class="meta">${jobsLeft()} variant${jobsLeft() === 1 ? '' : 's'} to make · round A first, then B…</span></div>
+    ${rows || '<div class="sub">Nothing queued. Add videos on the right.</div>'}
+    <div class="sectlabel">Ready to review</div>${groups || '<span class="sub">None yet.</span>'}`);
 }
 function dropZone(kind, icon, empty, help) {
   const name = draft[kind];
@@ -804,19 +1002,44 @@ function dropZone(kind, icon, empty, help) {
     ${name ? `<button class="x" title="Remove" onclick="event.stopPropagation(); draft['${kind}']=null; fillForm()">✕</button>` : ''}</div>
     <input type="file" id="f-${kind}" accept="${kind === 'audio' ? 'audio/*' : 'video/*'}" hidden onchange="if(this.files[0]){draft['${kind}']=this.files[0].name; fillForm()}">`;
 }
-function fillForm() {
+const tonight = () => videos.filter(v => v.tonight && !v.removed);
+function renderNewPanel() {
   const el = $('pNew'); if (!el) return;
-  el.innerHTML = `<div class="ph"><h3>New overnight edit</h3><span class="meta">runs after indexing</span></div>
-    <label class="fl">Title</label><input type="text" placeholder="Week 6 highlight" value="${esc(draft.title)}" oninput="draft.title=this.value">
+  el.innerHTML = `<div class="ph"><h3>Tonight's videos</h3><span class="meta" id="vmeta"></span></div><div id="vlist"></div><div class="vform" id="vform"></div>`;
+  renderVList(); fillForm();
+}
+function renderVList() {
+  const el = $('vlist'); if (!el) return;
+  const list = tonight(), total = list.reduce((t, v) => t + v.variants, 0);
+  setHTML($('vmeta'), list.length ? `${list.length} video${list.length > 1 ? 's' : ''} · ${total} variants` : 'none yet');
+  setHTML(el, list.map((v, i) => { const st = started(v), locked = st > 0;
+    const status = v.made >= v.variants ? 'all variants made' : running && running.vid === v.id ? `making ${VL(running.v)} now · ${v.made} of ${v.variants} made` : st ? `${v.made} of ${v.variants} made` : 'waiting · click to change';
+    return `<div class="vfold ${editing === v.id ? 'editing' : ''} ${locked ? 'locked' : ''}" onmousedown="editVideo(${v.id})">
+      <span class="vtick">✓</span><div class="vstrip">${previewPicks(v, 3).map(c => thumb(c)).join('')}</div>
+      <div class="info"><b>${i + 1}. ${esc(v.title)}</b><span class="sub">${mmss(v.len)} · ${v.variants} variant${v.variants > 1 ? 's' : ''} · ${v.ai === 'both' ? 'local + online' : v.ai || 'local'} · ${editing === v.id ? 'editing below' : status}</span></div>
+      <button class="x" title="Remove from tonight" onmousedown="event.stopPropagation(); removeVideo(${v.id})">✕</button></div>`; }).join(''));
+}
+function fillForm() {
+  const el = $('vform'); if (!el) return;
+  const ev = editing && vidById(editing), n = tonight().length + 1;
+  el.innerHTML = `<h4>${ev ? `Editing: ${esc(ev.title)}` : `Video ${n}`}<span class="spacer"></span>${ev ? '<button class="btn" onclick="cancelEditing()">Cancel</button>' : ''}</h4>
+    <label class="fl">Title</label><input type="text" placeholder="${n === 1 ? 'Week 6 highlight' : 'Lake day for the parents'}" value="${esc(draft.title)}" oninput="draft.title=this.value">
     <label class="fl">Description</label><textarea rows="2" placeholder="Who it's for and how it should feel: parents' Friday email, upbeat, end on the campfire" oninput="draft.desc=this.value">${esc(draft.desc)}</textarea>
-    <label class="fl">Length</label><select onchange="draft.len=+this.value">${[30, 60, 90, 120, 180, 300].map(x => `<option value="${x}" ${draft.len === x ? 'selected' : ''}>${mmss(x)}</option>`).join('')}</select>
+    <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end">
+      <div><label class="fl">Length</label><select onchange="draft.len=+this.value">${[30, 60, 90, 120, 180, 300].map(x => `<option value="${x}" ${draft.len === x ? 'selected' : ''}>${mmss(x)}</option>`).join('')}</select></div>
+      <div><label class="fl">Variants</label><div class="seg vseg">${[1, 2, 3, 4, 5].map(k => `<button class="${draft.variants === k ? 'on' : ''}" onclick="draft.variants=${k}; fillForm()">${k}</button>`).join('')}</div></div>
+    </div>
+    <div class="sub" style="margin-top:4px">${Array.from({ length: draft.variants }, (_, i) => `<b>${VL(i)}</b> ${APPROACH[i].toLowerCase()}`).join(' · ')}. Each gets its own seed.</div>
+    <label class="fl">AI for this video</label>
+    <div class="seg">${[['local', 'Local'], ['online', 'Online'], ['both', 'Both']].map(([k, l]) => `<button class="${draft.ai === k ? 'on' : ''}" ${k !== 'local' && !ai.allowOnline ? 'disabled title="Turn on the online model in Settings"' : ''} onclick="draft.ai='${k}'; fillForm()">${l}</button>`).join('')}</div>
+    <div class="sub" style="margin-top:4px">${draft.ai === 'online' ? `Planned online with ${esc(ai.provider)}, about ${money(onlineCost(draft))} a variant.` : draft.ai === 'both' ? 'Alternates: A on this Mac, B online, C on this Mac…' : `Planned on this Mac with ${esc(model('planner').name)}.`}${ai.allowOnline ? '' : ' Online is off. <a href="#" onclick="openSettings(); return false">Open Settings</a>'}</div>
     <label class="fl">Prompts <span style="font-weight:400">(one per line)</span></label><textarea rows="3" placeholder="big laughs at the talent show&#10;slow-motion dock jumps&#10;end on the sunset" oninput="draft.prompts=this.value">${esc(draft.prompts)}</textarea>
     <label class="fl">Audio track</label>${dropZone('audio', '♫', 'Choose or drop a song', 'The cut follows its beat. Leave empty for natural sound.')}
     <label class="fl">Reference video</label>${dropZone('ref', '🎞', 'Choose or drop a reference video', 'Sherpa copies its pacing and style. It never goes in the cut.')}
     <label class="fl">Which footage to use</label><textarea rows="2" placeholder="e.g. only the Week 6 lake days, no drone shots. Leave empty for the whole pool." oninput="draft.source=this.value; updateMatch()">${esc(draft.source)}</textarea>
     <div class="quick">${['today only', 'week 6', 'campfire and night', 'last year\'s archive', 'no drone shots'].map(q => `<span class="dchip" onclick="addSource('${q.replace(/'/g, "\\'")}')">${esc(q)}</span>`).join('')}</div>
     <div class="match" id="match"></div>
-    <div style="margin-top:14px;display:flex;gap:8px;align-items:center"><button class="btn pri" onclick="queueEdit()">Queue for tonight</button><span class="hint" id="hint" style="margin:0"></span></div>`;
+    <div class="vfoot"><button class="btn pri" onclick="saveVideo()">✓ ${ev ? 'Save changes' : 'Done, add to tonight'}</button><span class="hint" id="hint" style="margin:0"></span></div>`;
   ['audio', 'ref'].forEach(kind => {
     const d = $('d-' + kind);
     d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
@@ -834,26 +1057,41 @@ function updateMatch() {
     : '<span style="color:var(--warn)">Nothing in the pool matches that yet.</span>';
 }
 function renderHint() {
-  const el = $('hint'), left = leftToIndex(); if (!el) return;
-  setHTML(el, left ? `Starts after indexing, about ${fmtClock(clock + remainingSec())}` : editQ.length ? 'Starts after the edits ahead of it' : 'Starts right away');
+  const el = $('hint'); if (!el) return;
+  setHTML(el, leftToIndex() ? `Edits start after indexing, about ${fmtClock(clock + indexSec())}` : jobsLeft() ? 'Joins the next round' : 'Starts right away');
 }
-function queueEdit() {
-  const m = matchSource(draft.source);
-  if (!m.clips.length) return toast('No clips in the pool match that footage description yet');
-  const title = draft.title.trim() || (draft.prompts.trim().split('\n')[0] || 'Untitled edit').slice(0, 40);
-  editQ.push({ id: nextEdit++, title, desc: draft.desc.trim(), len: draft.len, prompts: draft.prompts.trim(), audio: draft.audio, ref: draft.ref, source: draft.source.trim(), progress: 0 });
-  Object.assign(draft, { title: '', desc: '', prompts: '', audio: null, ref: null, source: '' });
+function editVideo(id) {
+  const v = vidById(id);
+  if (started(v)) return toast(`"${v.title}" has already started tonight. Use Redo on a finished variant to change it.`);
+  editing = id;
+  Object.assign(draft, { title: v.title, desc: v.desc, len: v.len, prompts: v.prompts, audio: v.audio, ref: v.ref, source: v.source, variants: v.variants, ai: v.ai || 'local' });
+  fillForm(); renderVList();
+}
+function cancelEditing() { editing = null; resetDraft(); fillForm(); renderVList(); }
+function saveVideo() {
+  if (!matchSource(draft.source).clips.length) return toast('No clips in the pool match that footage description yet');
+  const title = draft.title.trim() || (draft.prompts.trim().split('\n')[0] || 'Untitled video').slice(0, 40);
+  const fields = { title, desc: draft.desc.trim(), len: draft.len, prompts: draft.prompts.trim(), audio: draft.audio, ref: draft.ref, source: draft.source.trim(), variants: draft.variants, ai: draft.ai };
+  if (editing) { const v = vidById(editing); Object.assign(v, fields); delete v._picks; editing = null; toast(`"${title}" updated`); }
+  else { videos.push({ id: nextEdit++, ...fields, made: 0, tonight: true }); toast(`"${title}" added: ${fields.variants} variant${fields.variants > 1 ? 's' : ''} tonight`); }
+  resetDraft();
   fillForm(); renderDashLive(); renderSide(); renderStatus();
-  toast(leftToIndex() ? `"${title}" queued. It starts once indexing is done.` : `"${title}" queued.`);
 }
-function cancelEdit(id) { editQ = editQ.filter(e => e.id !== id); renderDashLive(); renderSide(); renderStatus(); }
+function removeVideo(id) {
+  const v = vidById(id);
+  if (running && running.vid === id) running = null;
+  if (editing === id) { editing = null; resetDraft(); fillForm(); }
+  v.variants = v.made; v.removed = true;
+  toast(v.made ? `"${v.title}" removed. The ${v.made} variant${v.made > 1 ? 's' : ''} already made stay in review.` : `"${v.title}" removed from tonight`);
+  renderDashLive(); renderSide(); renderStatus();
+}
 
 // ---------- review ----------
 let playing = null, shotAt = 0;
 function openCut(i) {
   const c = cuts[i]; c.fresh = false; shotAt = 0;
   const d = document.createElement('div'); d.className = 'ov'; d.id = 'ov'; d.onclick = e => { if (e.target === d) closeCut(); };
-  d.innerHTML = `<div class="modal"><div class="mh"><b>${esc(c.title)}</b><span class="sub">${mmss(c.len)} · ${c.audio ? '♫ ' + esc(c.audio) : 'natural sound'}${c.ref ? ' · styled on ' + esc(c.ref) : ''}${c.desc ? ' · ' + esc(c.desc) : ''}</span><span class="spacer"></span><button class="btn" onclick="closeCut()">Close</button></div>
+  d.innerHTML = `<div class="modal"><div class="mh"><b>${esc(c.title)} <span class="vbadge">Variant ${VL(c.v)}</span></b><span class="sub">${esc(c.approach)} · seed ${c.seed} · ${c.engine === 'online' ? 'planned online' : 'planned on this Mac'} · ${mmss(c.len)} · ${c.audio ? '♫ ' + esc(c.audio) : 'natural sound'}${c.ref ? ' · styled on ' + esc(c.ref) : ''}${c.desc ? ' · ' + esc(c.desc) : ''}</span><span class="spacer"></span><button class="btn" onclick="closeCut()">Close</button></div>
     <div class="mb"><div class="player"><div class="screen" id="screen"></div>
       <div class="tl" id="tl">${c.shots.map((s, k) => `<div onclick="showShot(${i}, ${k})" style="background:${sceneURI(byId[s.id])} center/cover"></div>`).join('')}</div>
       <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="playBtn" onclick="togglePlay(${i})">▶︎ Play</button>
@@ -864,7 +1102,7 @@ function openCut(i) {
       <button class="btn" onclick="redo(${i})">Redo with a note…</button>
       <div class="menu"><button class="btn" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">Export ▾</button>
         <div class="pop" hidden><div onclick="exp('${esc(c.title)}', 'Premiere Pro XML')">Premiere Pro XML</div><div onclick="exp('${esc(c.title)}', 'DaVinci Resolve FCPXML')">DaVinci Resolve FCPXML</div><div onclick="exp('${esc(c.title)}', 'MP4 (1080p)')">MP4, 1080p</div></div></div>
-      <button class="btn pri" onclick="approve(${i})">${c.approved ? 'Approved ✓' : 'Approve'}</button></div></div>`;
+      <button class="btn pri" onclick="approve(${i})">${c.kept ? 'Kept ✓' : 'Keep this one'}</button></div></div>`;
   document.body.appendChild(d); showShot(i, 0); renderEditsPanel(); renderNow(); renderSide();
 }
 function showShot(i, k) {
@@ -881,13 +1119,17 @@ function togglePlay(i) {
   playing = setInterval(() => { if (!$('ov')) return; showShot(i, (shotAt + 1) % cuts[i].shots.length); }, 900);
 }
 function closeCut() { clearInterval(playing); playing = null; $('ov')?.remove(); }
-function approve(i) { cuts[i].approved = true; closeCut(); toast(`"${cuts[i].title}" approved`); renderEditsPanel(); }
+function approve(i) {
+  const c = cuts[i];
+  cuts.forEach(x => { if (x.vid === c.vid) x.kept = x === c; });
+  closeCut(); toast(`Keeping variant ${VL(c.v)} of "${c.title}"`); renderEditsPanel();
+}
 function redo(i) {
   const note = prompt('What should change? (e.g. "more dock jumps, fewer wide shots")');
   if (!note) return;
-  const c = cuts[i];
-  editQ.push({ id: nextEdit++, title: `${c.title} (redo)`, desc: c.desc, len: c.len, prompts: `${c.prompts}\n${note}`.trim(), audio: c.audio, ref: c.ref, source: c.source, progress: 0 });
-  closeCut(); toast('Redo queued'); render();
+  const v = vidById(cuts[i].vid);
+  v.variants++; v.prompts = `${v.prompts}\n${note}`.trim(); v.removed = false; delete v._picks;
+  closeCut(); toast(`Variant ${VL(v.variants - 1)} of "${v.title}" added tonight, with your note`); render();
 }
 function exp(title, fmt) { document.querySelector('.pop').hidden = true; toast(`Mock-up: would write "${title}" as ${fmt} to Outputs`); }
 
@@ -902,20 +1144,33 @@ function tick() {
     c.state = 'indexing';
     c.progress = Math.min(1, c.progress + step / (8 + c.dur / 30));
     if (c.progress >= 1) { c.state = 'indexed'; c.progress = 0; indexQ.shift(); }
-  } else if (editQ.length) {
-    const e = editQ[0];
-    e.progress = Math.min(1, e.progress + step / 14);
-    if (e.progress >= 1) { editQ.shift(); cuts.unshift(makeCut(e)); toast(`New cut ready: "${e.title}"`); }
+  } else if (running || upcoming().length) {
+    if (!running) {
+      const n = upcoming()[0], vd = vidById(n.vid);
+      let engine = engineWanted(vd, n.v), why = null;
+      if (engine === 'online' && (why = onlineBlocked(vd))) { engine = 'local'; toast(`"${vd.title}" ${VL(n.v)} made on this Mac: ${why}`); }
+      running = { vid: n.vid, v: n.v, progress: 0, engine, why };
+    }
+    running.progress = Math.min(1, running.progress + step / (running.engine === 'online' ? 9 : 14));
+    if (running.progress >= 1) {
+      const vd = vidById(running.vid); vd.made++;
+      const cut = makeCut(vd, running.v); cut.engine = running.engine; cuts.push(cut);
+      if (running.engine === 'online') { const c = onlineCost(vd); ai.spentNight += c; ai.spentMonth += c; }
+      toast(`New: "${vd.title}", variant ${VL(running.v)}`); running = null;
+    }
   } else { rates.push(0); rates.shift(); if (view === 'dash') renderConn(); return; }
   clock += 3 * (fast ? 10 : 1);
   rates.push(indexQ.length ? 92 + rnd() * 22 : 0); rates.shift();
   renderSide(); renderStatus();
   if (view === 'ingest') { renderList(); renderActions(); renderInsp(); } else renderDashLive();
+  renderLocalModels();
 }
 // one cut already made last night, and one edit waiting
-cuts.push(makeCut({ title: 'Talent Show highlight', desc: "For the parents' Friday email", len: 60, prompts: 'skits\nbig laughs', audio: 'Upbeat Summer.mp3', ref: null, source: 'talent show' }));
-cuts[0].fresh = false;
-editQ.push({ id: nextEdit++, title: 'Week 6 recap', desc: 'Sunday slideshow for the whole camp', len: 180, prompts: 'best moments of the week\nend on the sunset', audio: 'Warm Acoustic.m4a', ref: '2025 recap (final).mp4', source: 'week 6', progress: 0 });
+// last night: one video, two variants, A kept. Tonight: two videos queued.
+videos.push({ id: nextEdit++, title: 'Talent Show highlight', desc: "For the parents' Friday email", len: 60, prompts: 'skits\nbig laughs', audio: 'Upbeat Summer.mp3', ref: null, source: 'talent show', variants: 2, made: 2, tonight: false, ai: 'local' });
+cuts.push(makeCut(videos[0], 0), makeCut(videos[0], 1)); cuts.forEach(c => { c.fresh = false; }); cuts[0].kept = true;
+videos.push({ id: nextEdit++, title: 'Week 6 recap', desc: 'Sunday slideshow for the whole camp', len: 180, prompts: 'best moments of the week\nend on the sunset', audio: 'Warm Acoustic.m4a', ref: '2025 recap (final).mp4', source: 'week 6', variants: 3, made: 0, tonight: true, ai: 'local' });
+videos.push({ id: nextEdit++, title: 'Dock jumps for Instagram', desc: 'Vertical, fast, captions on', len: 30, prompts: 'dock jumps\nbig splashes\nslow motion on the best one', audio: null, ref: null, source: 'lake, no drone shots', variants: 2, made: 0, tonight: true, ai: 'local' });
 for (let i = 0; i < 8; i++) rates[22 + i] = 92 + rnd() * 22;
 setView('dash');
 setInterval(tick, 400);
