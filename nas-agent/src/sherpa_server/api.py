@@ -7,10 +7,17 @@ GET  /api/clips?since=&limit=&offset=     catalog, oldest first (since = first_s
 GET  /api/clips/<fp>                      one clip, its paths and which analysis layers it has
 GET  /api/clips/<fp>/results/<layer>      one analysis layer
 PUT  /api/clips/<fp>/results/<layer>      {"version": "...", "data": ...}
+PUT  /api/clips/<fp>/proxy                the Mac's 540p proxy, raw video bytes; saved in .sherpa beside the clip
+GET  /api/browse?root=&path=              no root: the shares; else one folder's folders and clips, with their state
+GET  /api/pool                            what has been added to the pool
+POST /api/pool                            {"root": "Footage", "paths": ["2026-07-09", "x/A001.MP4"]} add and queue
+POST /api/pool/remove                     {"root": ..., "paths": [...]}  stop including; results are kept
 GET  /api/jobs?state=                     the queue
-POST /api/jobs/claim                      {"worker": "studio-mac", "kinds": ["analyze"]} -> job or null
+POST /api/jobs                            {"kind": "edit", "params": {...}}  edits run after all indexing
+POST /api/jobs/claim                      {"worker": "studio-mac", "kinds": ["index"]} -> job or null
 POST /api/jobs/<id>/heartbeat             {"worker": ...}  keeps the claim while working
 POST /api/jobs/<id>/complete              {"worker": ..., "results": {"<layer>": {"version": ..., "data": ...}}}
+                                          index jobs: the results are also written to .sherpa beside the clip
 POST /api/jobs/<id>/fail                  {"worker": ..., "error": "..."}  retried once, then "review"
 POST /api/jobs/<id>/retry                 puts a "review" or "done" job back in the queue
 GET  /api/problems                        files that couldn't be read
@@ -30,12 +37,15 @@ from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
 from . import API_VERSION, __version__
+from .library import LibraryError
 from .store import now
 
 log = logging.getLogger("sherpa.api")
-MAX_BODY = 64 * 1024 * 1024
+MAX_BODY = 256 * 1024 * 1024
+MAX_PROXY = 16 * 1024 ** 3
 STATUS_PAGE = (Path(__file__).parent / "static" / "index.html").read_bytes()
 FP = r"([0-9a-f]{24})"
+PROXY_ROUTE = re.compile(rf"/api/clips/{FP}/proxy")
 
 
 class ApiError(Exception):
@@ -48,8 +58,8 @@ class App:
     """Routes, kept apart from the HTTP plumbing so tests can call them directly."""
 
     def __init__(self, store, settings, scanner_trigger: Callable[[], None], status_extra: Callable[[], dict],
-                 waker: Callable[[], None] | None):
-        self.store, self.settings = store, settings
+                 waker: Callable[[], None] | None, library=None):
+        self.store, self.settings, self.library = store, settings, library
         self.trigger_scan, self.status_extra, self.waker = scanner_trigger, status_extra, waker
         self.routes: list[tuple[str, re.Pattern, Callable]] = [
             ("GET", re.compile(r"/api/status"), self.status),
@@ -57,7 +67,12 @@ class App:
             ("GET", re.compile(rf"/api/clips/{FP}"), self.get_clip),
             ("GET", re.compile(rf"/api/clips/{FP}/results/([\w.-]+)"), self.get_result),
             ("PUT", re.compile(rf"/api/clips/{FP}/results/([\w.-]+)"), self.put_result),
+            ("GET", re.compile(r"/api/browse"), self.browse),
+            ("GET", re.compile(r"/api/pool"), self.pool),
+            ("POST", re.compile(r"/api/pool"), self.pool_add),
+            ("POST", re.compile(r"/api/pool/remove"), self.pool_remove),
             ("GET", re.compile(r"/api/jobs"), self.list_jobs),
+            ("POST", re.compile(r"/api/jobs"), self.add_job),
             ("POST", re.compile(r"/api/jobs/claim"), self.claim),
             ("POST", re.compile(r"/api/jobs/(\d+)/heartbeat"), self.heartbeat),
             ("POST", re.compile(r"/api/jobs/(\d+)/complete"), self.complete),
@@ -72,7 +87,10 @@ class App:
         for m, pattern, fn in self.routes:
             match = pattern.fullmatch(path)
             if match and m == method:
-                return fn(*match.groups(), query=query, body=body or {})
+                try:
+                    return fn(*match.groups(), query=query, body=body or {})
+                except LibraryError as e:
+                    raise ApiError(e.status, str(e)) from None
         if any(p.fullmatch(path) for _, p, _ in self.routes):
             raise ApiError(405, "method not allowed")
         raise ApiError(404, "not found")
@@ -110,6 +128,36 @@ class App:
             raise ApiError(404, "no such clip") from None
         return {"ok": True}
 
+    def put_proxy(self, fp, src, length):
+        try:
+            return self.library.put_proxy(fp, src, length, now())
+        except LibraryError as e:
+            raise ApiError(e.status, str(e)) from None
+
+    def browse(self, query, body):
+        return self.library.browse(query.get("root"), query.get("path"))
+
+    def pool(self, query, body):
+        return {"pool": self.store.pool_entries()}
+
+    def _pool_args(self, body):
+        root, paths = body.get("root"), body.get("paths")
+        if not isinstance(root, str) or not isinstance(paths, list) or not all(isinstance(x, str) for x in paths):
+            raise ApiError(400, "body needs root and a list of paths")
+        return root, paths
+
+    def pool_add(self, query, body):
+        return self.library.add_to_pool(*self._pool_args(body), now())
+
+    def pool_remove(self, query, body):
+        return self.library.remove_from_pool(*self._pool_args(body), now())
+
+    def add_job(self, query, body):
+        params = body.get("params") or {}
+        if not isinstance(params, dict):
+            raise ApiError(400, "params must be an object")
+        return {"id": self.store.add_job(str(body.get("kind", "")), body.get("fp"), params, now())}
+
     def list_jobs(self, query, body):
         state = query.get("state")
         if state and state not in ("queued", "running", "done", "review"):
@@ -126,6 +174,11 @@ class App:
         job = self.store.claim(self._worker(body), self.settings.lease_s, now(), body.get("kinds"))
         if job is not None:
             job["clip"] = self.store.clip(job["fp"]) if job["fp"] else None
+            job["params"] = json.loads(job["params"]) if job.get("params") else {}
+            # Pooled copies first: those are the ones someone chose, and where .sherpa gets written.
+            if job["clip"]:
+                pooled = self.store.pooled_paths(job["fp"])
+                job["paths"] = pooled + [p for p in job["clip"]["paths"] if p not in pooled]
         return {"job": job, "lease_s": self.settings.lease_s}
 
     def _job_call(self, fn, job_id):
@@ -143,8 +196,13 @@ class App:
 
     def complete(self, job_id, query, body):
         w = self._worker(body)
-        self._job_call(lambda: self.store.complete(int(job_id), w, body.get("results") or {}, now()), job_id)
-        return {"ok": True}
+        results = body.get("results") or {}
+        if not isinstance(results, dict) or not all(isinstance(v, dict) for v in results.values()):
+            raise ApiError(400, "results must be {layer: {version, data}}")
+        self._job_call(lambda: self.store.complete(int(job_id), w, results, now()), job_id)
+        job = self.store.job(int(job_id))
+        written = self.library.write_sidecars(job["fp"], now()) if self.library and job and job["fp"] else 0
+        return {"ok": True, "sidecars_written": written}
 
     def fail(self, job_id, query, body):
         w = self._worker(body)
@@ -203,6 +261,21 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750) -
             given = self.headers.get("Authorization", "")
             if not hmac.compare_digest(given.encode(), f"Bearer {token}".encode()):
                 return self._send(401, {"error": "missing or wrong token"})
+            proxy = PROXY_ROUTE.fullmatch(url.path)
+            if method == "PUT" and proxy:
+                # A video upload: streamed straight into .sherpa, never held in memory.
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if not 0 < length <= MAX_PROXY:
+                        raise ApiError(400 if not length else 413, "proxy needs a Content-Length up to 16 GB")
+                    return self._send(200, app.put_proxy(proxy.group(1), self.rfile, length))
+                except ApiError as e:
+                    self.close_connection = True
+                    return self._send(e.status, {"error": str(e)})
+                except Exception:  # noqa: BLE001
+                    log.exception("proxy upload for %s failed", proxy.group(1))
+                    self.close_connection = True
+                    return self._send(500, {"error": "internal error"})
             try:
                 body = None
                 length = int(self.headers.get("Content-Length") or 0)

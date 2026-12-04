@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from sherpa_server import sidecar
 from sherpa_server.api import App, make_server
+from sherpa_server.library import Library, LibraryError
 from sherpa_server.media import fingerprint
 from sherpa_server.scan import Scanner
 from sherpa_server.settings import Settings
@@ -30,7 +32,15 @@ def env(tmp_path):
     footage.mkdir()
     s = Settings(footage=[footage], data=tmp_path / "data", settle_s=10)
     store = Store(s.db_path)
-    return footage, s, store, Scanner(store, s)
+    lib = Library(store, s)
+    scan = Scanner(store, s, lib.adopt)
+    scan.lib = lib
+    return footage, s, store, scan
+
+
+def settle(scan, t0=0.0):
+    scan.scan_all(t0); scan.scan_all(t0 + 11)
+    scan.store.queue_pooled(t0 + 11)
 
 
 def test_fingerprint_matches_the_mac(tmp_path):
@@ -56,7 +66,7 @@ def test_files_are_indexed_only_after_they_settle(env):
     clip = store.clips()[0]
     assert clip["paths"] == [{"root": "Footage", "rel": "2026-07-01/A001.MP4"}]
     assert clip["probe"]["width"] == 320 and clip["probe"]["duration"] > 1
-    assert [j["state"] for j in store.jobs()] == ["queued"]
+    assert store.jobs() == []                                      # listed, but not queued until pooled
     (r,) = scan.scan_all(1100.0)
     assert (r.added, r.waiting) == (0, 0)                          # known and unchanged: no work
 
@@ -76,7 +86,8 @@ def test_growing_file_waits(env):
 def test_move_copy_and_delete_never_reanalyze(env):
     footage, s, store, scan = env
     make_clip(footage / "a" / "clip.mov")
-    scan.scan_all(0.0); scan.scan_all(11.0)
+    scan.lib.add_to_pool("Footage", [""], 0.0)
+    settle(scan)
     fp = store.clips()[0]["fp"]
     shutil.copy2(footage / "a" / "clip.mov", footage / "copy.mov")
     (footage / "b").mkdir()
@@ -115,7 +126,8 @@ def test_unreadable_file_is_reported_not_retried_every_scan(env):
 def test_queue_claim_lease_fail_and_review(env):
     footage, s, store, scan = env
     make_clip(footage / "x.mov")
-    scan.scan_all(0.0); scan.scan_all(11.0)
+    settle(scan)
+    scan.lib.add_to_pool("Footage", ["x.mov"], 20.0)
     job = store.claim("mac", lease_s=100, now=50)
     assert job["state"] == "running" and store.claim("other", 100, 60) is None
     assert store.claim("other", 100, 151)["worker"] == "other"     # the Mac went quiet; lease ran out
@@ -148,10 +160,10 @@ def test_settings_from_env(tmp_path):
 
 def test_http_api_end_to_end(env):
     footage, s, store, scan = env
-    make_clip(footage / "x.mov")
-    scan.scan_all(0.0); scan.scan_all(11.0)
+    make_clip(footage / "day1" / "x.mov")
+    settle(scan)
     woke = []
-    srv = make_server(App(store, s, lambda: None, lambda: {}, lambda: woke.append(1)), "secret", "127.0.0.1", 0)
+    srv = make_server(App(store, s, lambda: None, lambda: {}, lambda: woke.append(1), scan.lib), "secret", "127.0.0.1", 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
 
@@ -168,17 +180,38 @@ def test_http_api_end_to_end(env):
         assert call("GET", "/health", token="")[0] == 200
         with urllib.request.urlopen(base + "/") as r:                 # status page: no token, no data in it
             assert r.status == 200 and b"Sherpa Server" in r.read()
-        assert call("GET", "/api/clips?order=newest")[1]["clips"][0]["paths"][0]["rel"] == "x.mov"
+        assert call("GET", "/api/clips?order=newest")[1]["clips"][0]["paths"][0]["rel"] == "day1/x.mov"
         assert call("GET", "/api/status", token="wrong")[0] == 401
+        assert call("GET", "/api/browse")[1]["roots"] == [{"name": "Footage", "found": True, "writable": True,
+                                                           "pooled": False, "clips": 1, "pooled_clips": 0, "indexed": 0}]
+        top = call("GET", "/api/browse?root=Footage")[1]
+        assert top["folders"][0]["name"] == "day1" and top["folders"][0]["clips"] == 1
+        files = call("GET", "/api/browse?root=Footage&path=day1")[1]["files"]
+        assert files[0]["state"] == "not in pool"
+        assert call("GET", "/api/browse?root=Footage&path=../..")[0] == 400
+        assert call("POST", "/api/pool", {"root": "Footage", "paths": ["nope"]})[0] == 404
+        assert call("POST", "/api/pool", {"root": "Footage", "paths": ["day1"]})[1]["queued"] == 1
         code, st = call("GET", "/api/status")
         assert code == 200 and st["catalog"]["clips"] == 1 and st["catalog"]["jobs"]["queued"] == 1
-        code, got = call("POST", "/api/jobs/claim", {"worker": "mac"})
+        assert st["catalog"]["pool"] == {"clips": 1, "indexed": 0}
+        code, got = call("POST", "/api/jobs/claim", {"worker": "mac", "kinds": ["index"]})
         job = got["job"]
-        assert job["clip"]["paths"][0]["rel"] == "x.mov"
+        assert job["kind"] == "index" and job["paths"][0] == {"root": "Footage", "rel": "day1/x.mov"}
+        assert call("GET", "/api/browse?root=Footage&path=day1")[1]["files"][0]["state"] == "indexing"
         assert call("POST", f"/api/jobs/{job['id']}/heartbeat", {"worker": "mac"})[0] == 200
+        req = urllib.request.Request(f"{base}/api/clips/{job['fp']}/proxy", method="PUT", data=b"proxy-bytes",
+                                     headers={"Authorization": "Bearer secret"})
+        with urllib.request.urlopen(req) as r:
+            assert r.status == 200
+        assert (footage / "day1" / ".sherpa" / "x.mov.proxy.mp4").read_bytes() == b"proxy-bytes"
         assert call("POST", f"/api/jobs/{job['id']}/complete", {"worker": "intruder"})[0] == 409
-        assert call("POST", f"/api/jobs/{job['id']}/complete",
-                    {"worker": "mac", "results": {"moments": {"version": "1", "data": {"n": 3}}}})[0] == 200
+        code, done = call("POST", f"/api/jobs/{job['id']}/complete",
+                          {"worker": "mac", "results": {"moments": {"version": "1", "data": {"n": 3}}}})
+        assert code == 200 and done["sidecars_written"] == 1
+        side = json.loads((footage / "day1" / ".sherpa" / "x.mov.json").read_text())
+        assert side["fp"] == job["fp"] and side["proxy"] == "x.mov.proxy.mp4"
+        assert side["results"]["moments"]["data"] == {"n": 3}
+        assert call("GET", "/api/browse?root=Footage&path=day1")[1]["files"][0]["state"] == "indexed"
         assert call("GET", f"/api/clips/{job['fp']}/results/moments")[1]["data"] == {"n": 3}
         assert call("PUT", f"/api/clips/{job['fp']}/results/notes", {"version": "1", "data": "hi"})[0] == 200
         assert call("GET", "/api/clips/" + "0" * 24)[0] == 404
@@ -204,3 +237,150 @@ def test_every_mapped_share_is_watched(tmp_path):
         (tmp_path / "footage" / name).mkdir(parents=True)
     s = Settings.from_env({"SHERPA_FOOTAGE": str(tmp_path / "footage" / "*"), "SHERPA_DATA": str(tmp_path / "d")})
     assert [p.name for p in s.roots()] == ["Camp2027", "Footage"]
+
+
+# --- the pool and the .sherpa folders ---------------------------------------------------------
+
+def originals(footage: Path) -> dict[str, bytes]:
+    """Every file outside .sherpa folders, with its full contents."""
+    return {str(p.relative_to(footage)): p.read_bytes() for p in footage.rglob("*")
+            if p.is_file() and ".sherpa" not in p.parts}
+
+
+def index(store, worker="mac", now=50.0, data=None):
+    """Play the Mac: claim the next index job and send back results."""
+    job = store.claim(worker, 100, now, ["index"])
+    store.complete(job["id"], worker, {"moments": {"version": "m4", "data": data or [1]}}, now + 1)
+    return job
+
+
+def test_only_pooled_clips_are_queued_and_folders_take_new_arrivals(env):
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "a.mov"); make_clip(footage / "day2" / "b.mov", color="blue")
+    settle(scan)
+    assert store.jobs() == [] and store.counts()["clips"] == 2
+    scan.lib.add_to_pool("Footage", ["day1"], 20.0)
+    (job,) = store.jobs()
+    assert store.pooled_paths(job["fp"]) == [{"root": "Footage", "rel": "day1/a.mov"}]
+    make_clip(footage / "day1" / "late.mov", color="green")       # copied in later: joins because day1 is pooled
+    make_clip(footage / "day2" / "late.mov", color="yellow")      # day2 isn't pooled
+    settle(scan, 30.0)
+    assert len(store.jobs("queued")) == 2
+    assert store.pool_add("Footage", ["day1"], 50.0) == 0           # adding again queues nothing twice
+    scan.lib.remove_from_pool("Footage", ["day1"], 60.0)
+    assert store.jobs("queued") == []
+    with pytest.raises(LibraryError):
+        scan.lib.add_to_pool("Footage", ["../outside"], 70.0)
+
+
+def test_indexing_always_runs_before_edits(env):
+    footage, s, store, scan = env
+    edit = store.add_job("edit", None, {"length": 60}, 1.0)          # asked for first
+    make_clip(footage / "a.mov")
+    settle(scan)
+    scan.lib.add_to_pool("Footage", [""], 20.0)
+    assert store.claim("mac", 100, 30)["kind"] == "index"
+    assert store.claim("mac", 100, 31)["id"] == edit
+
+
+def test_sherpa_folders_never_touch_the_originals(env):
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "a.mov"); make_clip(footage / "day1" / "b.mov", color="blue")
+    (footage / "day1" / "notes.txt").write_text("keep me")
+    before = originals(footage)
+    settle(scan)
+    scan.lib.add_to_pool("Footage", ["day1"], 20.0)
+    for _ in range(2):
+        job = index(store)
+        scan.lib.put_proxy(job["fp"], __import__("io").BytesIO(b"p" * 5000), 5000, 60.0)
+        assert scan.lib.write_sidecars(job["fp"], 60.0) == 1
+    shutil.copytree(footage / "day1", footage / "copy", ignore=shutil.ignore_patterns(".sherpa"))
+    settle(scan, 100.0)
+    assert store.jobs("queued") == []                               # the copy is known: nothing to index
+    scan.lib.add_to_pool("Footage", ["copy"], 120.0)                 # written from the catalog, no Mac needed
+    assert sorted(p.name for p in (footage / "copy" / ".sherpa").iterdir()) == \
+        ["a.mov.json", "a.mov.proxy.mp4", "b.mov.json", "b.mov.proxy.mp4"]
+    after = originals(footage)
+    assert {k: v for k, v in after.items() if not k.startswith("copy/")} == before
+    new = {p.relative_to(footage) for p in footage.rglob("*") if p.is_file()} - {Path(k) for k in after}
+    assert new and all(p.parent.name == ".sherpa" for p in new)     # every file Sherpa made is in .sherpa
+    assert not any(p.name.startswith(".tmp-") for p in footage.rglob("*"))
+
+
+def test_sidecar_writer_refuses_anything_outside_sherpa(tmp_path):
+    root = tmp_path / "Footage"; (root / "day").mkdir(parents=True)
+    (root / "day" / "a.mov").write_bytes(b"original")
+    for bad in ("../a.mov", "/etc/passwd", "day/../../x.mov", "", "day/./a.mov"):
+        with pytest.raises(sidecar.SidecarError):
+            sidecar.write_json(root, bad, "f" * 24, {})
+    outside = tmp_path / "elsewhere"; outside.mkdir()
+    (root / "day" / ".sherpa").symlink_to(outside)                   # a planted link must not be followed
+    with pytest.raises(sidecar.SidecarError):
+        sidecar.write_json(root, "day/a.mov", "f" * 24, {})
+    assert list(outside.iterdir()) == [] and (root / "day" / "a.mov").read_bytes() == b"original"
+
+
+def test_new_catalog_reads_results_back_from_sherpa_folders(env, tmp_path):
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "a.mov")
+    settle(scan)
+    scan.lib.add_to_pool("Footage", ["day1"], 20.0)
+    index(store, data=[7, 8])
+    scan.lib.write_sidecars(store.clips()[0]["fp"], 60.0)
+    s2 = Settings(footage=[footage], data=tmp_path / "data2", settle_s=10)   # a new server, empty catalog
+    store2 = Store(s2.db_path)
+    lib2 = Library(store2, s2)
+    scan2 = Scanner(store2, s2, lib2.adopt)
+    scan2.lib = lib2
+    settle(scan2, 100.0)
+    lib2.add_to_pool("Footage", ["day1"], 120.0)
+    assert store2.jobs() == [] and store2.result(store2.clips()[0]["fp"], "moments")["data"] == [7, 8]
+    # A catalog that knew the clip but never indexed it also takes the results, when the file turns up again
+    s3 = Settings(footage=[footage], data=tmp_path / "data3", settle_s=10)
+    store3 = Store(s3.db_path)
+    other = tmp_path / "Elsewhere"; other.mkdir()
+    shutil.copy2(footage / "day1" / "a.mov", other / "a.mov")
+    Scanner(store3, Settings(footage=[other], data=s3.data, settle_s=10)).scan_all(0.0)
+    lib3 = Library(store3, s3)
+    settle(Scanner(store3, s3, lib3.adopt), 200.0)
+    assert store3.is_indexed(store3.clips()[0]["fp"])
+    # ...and when the file was already listed before its .sherpa folder appeared (an upgraded catalog)
+    s4 = Settings(footage=[footage], data=tmp_path / "data4", settle_s=10)
+    store4 = Store(s4.db_path)
+    hidden = footage / "day1" / ".sherpa"
+    hidden.rename(footage / "day1" / ".sherpa-away")
+    settle(Scanner(store4, s4), 300.0)                              # listed, no .sherpa to read yet
+    (footage / "day1" / ".sherpa-away").rename(hidden)
+    lib4 = Library(store4, s4)
+    lib4.add_to_pool("Footage", ["day1"], 400.0)
+    assert store4.jobs() == [] and store4.is_indexed(store4.clips()[0]["fp"])
+
+
+def test_read_only_share_keeps_results_in_the_catalog(env):
+    footage, s, store, scan = env
+    make_clip(footage / "a.mov")
+    settle(scan)
+    scan.lib.add_to_pool("Footage", [""], 20.0)
+    footage.chmod(0o555)
+    try:
+        job = index(store)
+        assert scan.lib.write_sidecars(job["fp"], 60.0) == 0
+        with pytest.raises(LibraryError):
+            scan.lib.put_proxy(job["fp"], __import__("io").BytesIO(b"x"), 1, 60.0)
+        assert store.is_indexed(job["fp"]) and "can't write .sherpa" in store.problems()[0]["error"]
+        assert scan.lib.browse("Footage", "")["writable"] is False
+    finally:
+        footage.chmod(0o755)
+
+
+def test_old_catalog_drops_automatic_jobs(tmp_path):
+    import sqlite3
+    db = sqlite3.connect(tmp_path / "c.sqlite")
+    db.executescript("""CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+        INSERT INTO meta VALUES ('schema_version', '1');
+        CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind TEXT, fp TEXT, state TEXT, attempts INTEGER DEFAULT 0,
+            worker TEXT, lease_until REAL, created REAL, updated REAL, error TEXT);
+        INSERT INTO jobs (kind, fp, state) VALUES ('analyze', 'a', 'queued'), ('analyze', 'b', 'done');""")
+    db.commit(); db.close()
+    store = Store(tmp_path / "c.sqlite")
+    assert [(j["kind"], j["fp"], j["state"]) for j in store.jobs()] == [("index", "b", "done")]

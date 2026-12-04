@@ -18,7 +18,7 @@ To read them, run: `textutil -convert txt -stdout "<file>.docx"`
 ## Rules you must never break
 
 - **Real footage only.** Sherpa selects, trims, orders, crops, grades, captions and titles. It never generates frames, synthetic video or AI-made clips. Sample clips used for style learning are never placed in an output.
-- **Never modify or delete source footage.** Treat originals as read-only. Write outputs and caches somewhere else.
+- **Never change the original video files.** Never re-encode, overwrite, rename, move or delete them. Sherpa may write its own files beside them only inside a hidden `.sherpa` folder in the footage folder; outputs go somewhere else.
 - **Local by default.** Cloud AI calls are opt-in, capped, and send only proxies, keyframes or transcript snippets, never originals.
 - **The NAS never transcodes or runs AI.** It stores, indexes, queues and wakes the Mac. Do not add features that depend on the test NAS's Quick Sync.
 - **Test model memory is capped at 64 GB**, even though the dev Mac has 128 GB.
@@ -30,8 +30,11 @@ To read them, run: `textutil -convert txt -stdout "<file>.docx"`
 - `prototype/`: Milestone 1, a Python command-line tool that turns one clip into a highlight reel. It is managed with `uv` and uses Python 3.12.
 - `.github/workflows/tests.yml`: at every push, runs the prototype tests on a GitHub Mac runner, and the server tests plus a Docker build (amd64 and arm64) and container run on Linux. No footage or AI models. It can't judge edit quality.
 - `nas-agent/`: the server app for the NAS. Python 3.12, standard library only, one Docker container with SQLite. Run its tests with `cd nas-agent && uv run pytest -q`.
-  - **It must stay portable:** plain Docker that runs on Synology Container Manager, UGREEN UGOS and Unraid, built for amd64 and arm64. Never use vendor APIs, paths or features. Footage is mounted read-only.
-  - Test NAS on this Mac: `nas-agent/scripts/test-nas.sh start <footage folder> [--arm]` (Colima, Intel by default), then http://localhost:8750. `stop` when done.
+  - **It must stay portable:** plain Docker that runs on Synology Container Manager, UGREEN UGOS and Unraid, built for amd64 and arm64. Never use vendor APIs, paths or features. Footage shares are writable only so `.sherpa` folders can be made; `:ro` must keep working (results then stay in the catalog).
+  - **The pool:** clips are listed automatically but indexed only once added to the pool (status page, or `POST /api/pool`). Indexing runs before edits.
+  - **`.sherpa` folders:** only `nas-agent/src/sherpa_server/sidecar.py` writes on a footage share, and only inside `.sherpa`. Keep it that way. Tests check that originals stay byte-for-byte the same.
+  - Test NAS on this Mac: `nas-agent/scripts/test-nas.sh start <folder of COPIES> [--arm] [--read-only]` (Colima, Intel by default), then http://localhost:8750. `stop` when done. It writes `.sherpa` folders, so never point it at real footage. The copies live in `~/Library/Application Support/CCVideoSherpa/test-footage/Footage`.
+  - Mac worker: `cd prototype && uv run sherpa worker --server http://localhost:8750 --token-file "<test-nas data>/token.txt" --share Footage=<folder>`.
   - Its `fingerprint()` must stay identical to `prototype/src/sherpa/media.py`; a test checks this.
 - Planned for later: `mac-app/` (Swift 6 + SwiftUI).
 

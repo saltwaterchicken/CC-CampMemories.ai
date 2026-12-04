@@ -6,12 +6,15 @@
   sherpa status [--season 2026]                       what's in the season: hours per day and camera
   sherpa reel <video>                                 one file in, one reel out (no season needed)
   sherpa analyze <video>                              list a single file's best moments
+  sherpa worker --server http://nas:8750 --share Footage=/Volumes/Footage
+                                                      index the clips added to the pool on the server
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -244,6 +247,35 @@ def cmd_analyze(args) -> int:
     return 0
 
 
+def cmd_worker(args) -> int:
+    from .worker import Server, ServerError, work
+    token = args.token or os.environ.get("SHERPA_TOKEN", "")
+    if not token and args.token_file:
+        token = Path(args.token_file).expanduser().read_text().strip()
+    if not args.server or not token:
+        print("sherpa worker: needs --server (or SHERPA_SERVER) and a token (--token, --token-file or SHERPA_TOKEN)",
+              file=sys.stderr)
+        return 2
+    shares = {}
+    for s in args.share or []:
+        name, sep, path = s.partition("=")
+        if not sep or not Path(path).expanduser().is_dir():
+            print(f"sherpa worker: --share needs NAME=FOLDER with a folder that exists, not {s!r}", file=sys.stderr)
+            return 2
+        shares[name] = Path(path).expanduser()
+    cat = Catalog(season_path(Path(args.cache), args.season))
+    t0 = time.time()
+    try:
+        rep = work(Server(args.server, token), shares, cat, Path(args.cache), Config(), worker=args.name,
+                   transcribe=not args.no_transcribe, watch=args.watch, limit=args.limit)
+    except ServerError as e:
+        print(f"sherpa worker: {e}", file=sys.stderr)
+        return 1
+    print(f"\nIndexed {len(rep.done)} clip(s) in {time.time() - t0:.0f}s"
+          + (f"; {len(rep.failed)} failed" if rep.failed else "") + (". The queue is empty." if not args.limit else "."))
+    return 1 if rep.failed and not rep.done else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="sherpa", description="CC Video Sherpa prototype")
     sub = p.add_subparsers(dest="command", required=True)
@@ -301,6 +333,20 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--top", type=int, default=20)
     common(a)
     a.set_defaults(func=cmd_analyze)
+
+    w = sub.add_parser("worker", help="index the clips added to the pool on the Sherpa server")
+    w.add_argument("--server", default=os.environ.get("SHERPA_SERVER"), help="e.g. http://nas.local:8750")
+    w.add_argument("--token", help="the server's token (or set SHERPA_TOKEN)")
+    w.add_argument("--token-file", help="a file holding the token, e.g. the server's token.txt")
+    w.add_argument("--share", action="append", metavar="NAME=FOLDER",
+                   help="where a server share is mounted on this Mac, e.g. Footage=/Volumes/Footage (repeatable)")
+    w.add_argument("--season", default=str(datetime.now().year))
+    w.add_argument("--name", help="this Mac's name in the queue (default: its host name)")
+    w.add_argument("--watch", action="store_true", help="keep waiting for new jobs instead of stopping when done")
+    w.add_argument("--limit", type=int, default=0, help="stop after this many jobs")
+    w.add_argument("--no-transcribe", action="store_true", help="skip speech-to-text")
+    common(w)
+    w.set_defaults(func=cmd_worker)
 
     args = p.parse_args(argv)
     for attr in ("video",):

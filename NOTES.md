@@ -16,11 +16,25 @@ The week of 2026-12-07, at the main office, the user starts installing the three
 
 **Server app: built 2026-12-02** (`nas-agent/`). It covers scanning with a settle wait, fingerprint and ffprobe, the catalog, the job queue with leases (retry once, then review), the token-protected API, Wake-on-LAN and the daily wake time, and a hardware report.
 - Tested here against the Canon reel: 35 clips indexed, with the same fingerprints as the Mac's catalog. CI builds the image for amd64 and arm64 and runs the container.
-- **Not done:** never installed on a real NAS, and no Docker on this Mac. The Mac doesn't talk to it yet; that's the next step (front-end ingest). Then the Mac app's look and feel, starting with a clickable mock-up.
+- **Not done:** never installed on a real NAS.
 - **Status page and test NAS: added 2026-12-02.** The status page is at `http://<server>:8750`. `nas-agent/scripts/test-nas.sh` runs the server in Colima on this Mac.
-  - Checked as Intel (x86_64 through Rosetta) and as ARM: 35 clips indexed, the container reported healthy, and a write to the footage was refused (read-only).
+  - Checked as Intel (x86_64 through Rosetta) and as ARM: 35 clips listed, the container reported healthy, and a write to the footage was refused when mounted read-only.
   - The page was checked in a browser at desktop and phone width, in light and dark.
   - Colima, Docker, Docker Compose and Docker Buildx were installed with Homebrew on 2026-12-02.
+- **Front-end ingest: built 2026-12-02.**
+  - **Server:** clips are listed but only indexed once added to the pool. A pooled folder takes later arrivals. The status page has a browser with Add to pool and Remove from pool. Index jobs run before edit jobs. `.sherpa` folders are written beside pooled clips, and read back by a new or older catalog.
+  - **Mac:** `sherpa worker` claims index jobs, analyzes each clip with the prototype engine, adds it to the Mac's season catalog, uploads the 540p proxy, and sends the results (clip details, moments with SigLIP vectors, and the stage cache files).
+  - **Tested on the test NAS (Intel)** with copies of 5 Canon clips, in a test folder outside the real footage:
+    - Added the folder in the browser: 4 queued. A 5th copied in later joined on its own.
+    - The worker indexed all 5 in 34 s, starting from an empty cache, with speech and SigLIP. Each clip got a proxy (2–3 MB) and a results file (25–37 KB) in `.sherpa`.
+    - The originals stayed byte-for-byte identical to the camera files.
+    - Copies of 2 clips in another folder got `.sherpa` files from the catalog, with no jobs. A deleted `.sherpa` file was rewritten at the next scan.
+    - A brand-new catalog, and the older test catalog, both took all 5 results from `.sherpa` and queued nothing.
+  - **Not done:**
+    - The edit panel. Edit jobs exist in the queue but nothing makes or runs them yet.
+    - The Mac app's real browser.
+    - Restoring a Mac's cache from the server's copy (the data is stored; nothing reads it back yet).
+    - Clips 5–7 s long only; no long clips through the worker yet.
 - To publish a ready-made image (GHCR) so Unraid's own Docker page could install it without building: the user's call, not done.
 
 ## Dark clips (done 2026-12-02)
@@ -44,7 +58,8 @@ It cut the top off 2 of 59 trial clips that had no timecode: a daytime shot in f
 - [x] Branch on GitHub with CI passing (2026-12-01)
 - [x] Dark clips kept and given their share (2026-12-02). The user has not yet judged the reel.
 - [x] Server app for the NAS, tested here, not yet on a NAS (2026-12-02)
-- [ ] Mac side of the queue
+- [x] Mac side of the queue: `sherpa worker` (2026-12-02), tested on the test NAS only
+- [ ] Edit panel: edits from the whole pool as low-priority jobs
 - [ ] Pull request for `prototype-season-pool` (none open on 2026-12-02)
 
 ## Decisions
@@ -52,6 +67,11 @@ It cut the top off 2 of 59 trial clips that had no timecode: a daytime shot in f
 - 2026-12-02: the server app must run on Synology Container Manager and on similar Docker tools, e.g. UGREEN UGOS and Unraid (the user's requirement). Plain Docker, amd64 and arm64.
 - 2026-12-02 (Claude's choice, open to change): the server catalog is SQLite in one container rather than the plan's PostgreSQL, for a simpler install on every NAS. It could move to PostgreSQL behind the same API.
 
+- 2026-12-02: Sherpa's files live in two places (the user's choice, after a proposal from Claude):
+  - **Beside the footage:** a hidden `.sherpa` folder in each footage folder holds that folder's proxies, tags and analysis, so they travel with the footage when it's copied.
+  - **In the server catalog:** the same results, filed by content fingerprint, for fast searches across the whole pool, and so a copy that lost its `.sherpa` folder is never analyzed twice.
+  - The video files themselves are never changed, re-encoded, renamed, moved or deleted. Writing into footage folders is allowed only inside `.sherpa`. Until that is built, the footage shares stay mounted read-only.
+- 2026-12-02: the user's ingest idea, not yet planned in detail: at day's end someone browses the server in the Mac app, selects clips or folders and clicks "Add to pool". Indexing them always comes first; making edits from the entire pool comes second, in its own panel.
 - 2026-12-02: park edit-quality tuning until the milestones are nearer done; build the server app, ingest and the Mac app first.
 
 - 2026-12-01: the app considers all footage so far this season; only the current season stays online. About 3 h a day, about 35 h by season end, 4K H.264/H.265.

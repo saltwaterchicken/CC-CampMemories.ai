@@ -11,6 +11,7 @@ from datetime import datetime
 from . import __version__
 from .api import App, make_server
 from .hardware import capabilities
+from .library import Library
 from .scan import Scanner
 from .settings import Settings
 from .store import Store, now
@@ -25,14 +26,15 @@ class Service:
         self.settings.data.mkdir(parents=True, exist_ok=True)
         self.token = settings.ensure_token()
         self.store = Store(settings.db_path)
-        self.scanner = Scanner(self.store, settings)
+        self.library = Library(self.store, settings)
+        self.scanner = Scanner(self.store, settings, self.library.adopt)
         self.stop = threading.Event()
         self.scan_now = threading.Event()
         self.last_scan: dict = {}
         self.last_wake: str | None = None
         self.caps = capabilities()
         waker = self.wake if settings.mac_address else None
-        self.app = App(self.store, settings, self.scan_now.set, self.status_extra, waker)
+        self.app = App(self.store, settings, self.scan_now.set, self.status_extra, waker, self.library)
 
     def status_extra(self) -> dict:
         s = self.settings
@@ -47,6 +49,7 @@ class Service:
         log.info("sent Wake-on-LAN to %s", self.settings.mac_address)
 
     def scan_loop(self) -> None:
+        first = True
         while not self.stop.is_set():
             t = now()
             try:
@@ -56,6 +59,17 @@ class Service:
                 added = sum(r.new_clips for r in reports)
                 if added:
                     log.info("scan: %d new clip(s)", added)
+                if first:
+                    adopted = self.library.adopt_all(now())
+                    if adopted:
+                        log.info(".sherpa: took results for %d clip(s) from their .sherpa folders", adopted)
+                    first = False
+                queued = self.store.queue_pooled(now())
+                if queued:
+                    log.info("pool: %d clip(s) queued for indexing", queued)
+                filled = self.library.fill_sidecars(now())
+                if filled:
+                    log.info(".sherpa: wrote %d missing file(s) from the catalog", filled)
             except Exception:  # noqa: BLE001 - keep scanning on the next tick
                 log.exception("scan failed")
             self.scan_now.wait(self.settings.scan_interval_s)

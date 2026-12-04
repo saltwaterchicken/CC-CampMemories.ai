@@ -12,6 +12,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from .media import fingerprint, probe
 from .settings import SKIP_DIRS, VIDEO_EXT, Settings
@@ -55,9 +56,11 @@ def walk(root: Path):
 
 
 class Scanner:
-    def __init__(self, store: Store, settings: Settings):
+    def __init__(self, store: Store, settings: Settings,
+                 on_new_path: Callable[[str, str, str, float], object] | None = None):
         self.store = store
         self.settings = settings
+        self.on_new_path = on_new_path  # (root, rel, fp, now) for each file indexed: reads its .sherpa folder
         # (root, rel) -> (size, mtime, first time we saw it like this)
         self.pending: dict[tuple[str, str], tuple[int, float, float]] = {}
 
@@ -129,5 +132,10 @@ class Scanner:
         if self.store.add_file(name, rel, fp, size, mtime, info, now):
             rep.new_clips += 1
             log.info("new clip %s (%s)", rel, fp)
+        if self.on_new_path is not None:
+            try:
+                self.on_new_path(name, rel, fp, now)
+            except Exception:  # noqa: BLE001
+                log.exception("%s: reading its .sherpa folder failed", rel)
         rep.added += 1
         self.pending.pop((name, rel), None)

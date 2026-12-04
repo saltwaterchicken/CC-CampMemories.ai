@@ -43,6 +43,16 @@
            font: inherit; font-weight: 600; cursor: pointer; }
   button.quiet { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
   #login { max-width: 520px; margin: 60px auto; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 14px; }
+  .crumbs a, td a { color: var(--accent); text-decoration: none; cursor: pointer; }
+  .crumbs a:hover, td a:hover { text-decoration: underline; }
+  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button:disabled { opacity: .45; cursor: default; }
+  td.pick { width: 28px; padding-right: 0; }
+  input[type=checkbox] { width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
+  .chip.indexed { color: var(--accent); } .chip.review, .chip.cant { color: var(--warn); }
+  .note { font-size: 13px; color: var(--muted); margin-top: 8px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -73,6 +83,7 @@
 
     <div class="grid">
       <div class="card"><h2>Clips</h2><div class="big" id="clips">–</div><div class="sub" id="clips-sub"></div></div>
+      <div class="card"><h2>Pool</h2><div class="big" id="pool">–</div><div class="sub" id="pool-sub"></div></div>
       <div class="card"><h2>Queue</h2>
         <div class="row"><span>Waiting</span><span id="q-queued">–</span></div>
         <div class="row"><span>Working</span><span id="q-running">–</span></div>
@@ -82,6 +93,23 @@
       <div class="card"><h2>Last scan</h2><div class="big" id="scan-when">–</div><div class="sub" id="scan-sub"></div></div>
       <div class="card"><h2>Wake the Mac</h2><div id="wake"></div></div>
     </div>
+
+    <section class="card" id="browse-card">
+      <h2>Add footage to the pool</h2>
+      <div class="bar">
+        <div class="crumbs" id="crumbs"></div>
+        <div class="actions">
+          <span class="sub" id="picked"></span>
+          <button class="quiet" id="pool-remove" disabled>Remove from pool</button>
+          <button id="pool-add" disabled>Add to pool</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th></th><th>Name</th><th>Clips</th><th>Length / size</th><th>State</th></tr></thead>
+        <tbody id="browse"></tbody>
+      </table></div>
+      <p class="note" id="browse-note"></p>
+    </section>
 
     <section class="card">
       <h2>Footage folders</h2>
@@ -122,13 +150,16 @@
   try { token = localStorage.getItem(KEY); } catch (e) { token = null; }
   var $ = function (id) { return document.getElementById(id); };
 
-  function api(path, method) {
-    return fetch(path, { method: method || "GET", headers: { Authorization: "Bearer " + token } })
-      .then(function (r) {
-        if (r.status === 401) { throw new Error("token"); }
-        if (!r.ok) { throw new Error("HTTP " + r.status); }
-        return r.json();
+  function api(path, method, body) {
+    var opts = { method: method || "GET", headers: { Authorization: "Bearer " + token } };
+    if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+    return fetch(path, opts).then(function (r) {
+      if (r.status === 401) { throw new Error("token"); }
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) { throw new Error(j.error || "HTTP " + r.status); }
+        return j;
       });
+    });
   }
 
   function cell(tr, text, cls) {
@@ -177,6 +208,9 @@
     $("clips").textContent = c.clips.toLocaleString();
     $("clips-sub").textContent = c.hours + " h of footage · " + fmtBytes(c.bytes) +
       (c.missing ? " · " + c.missing + " missing" : "");
+    $("pool").textContent = c.pool.clips.toLocaleString();
+    $("pool-sub").textContent = c.pool.indexed + " indexed" +
+      (c.pool.clips > c.pool.indexed ? " · " + (c.pool.clips - c.pool.indexed) + " to go" : "");
     ["queued", "running", "done", "review"].forEach(function (k) {
       var el = $("q-" + k);
       el.textContent = c.jobs[k];
@@ -223,7 +257,8 @@
       var td = cell(tr, "");
       var chip = document.createElement("span");
       chip.className = "chip";
-      chip.textContent = layers.length ? layers.join(", ") : "waiting";
+      chip.textContent = layers.indexOf("moments") >= 0 ? "indexed" : "not indexed";
+      if (layers.indexOf("moments") >= 0) { chip.className = "chip indexed"; }
       td.appendChild(chip);
       return tr;
     });
@@ -243,6 +278,145 @@
       "never transcodes or runs AI"].filter(Boolean).join(" · ");
   }
 
+  // --- browsing and the pool ---------------------------------------------------------------
+  var here = { root: null, path: "" };
+  var picked = {};            // path -> true, within the current folder
+  var message = "";           // the last Add/Remove result, kept until the folder changes
+
+  function crumbs() {
+    var el = $("crumbs");
+    el.textContent = "";
+    function link(label, root, path) {
+      var a = document.createElement("a");
+      a.textContent = label;
+      a.addEventListener("click", function () { go(root, path); });
+      el.appendChild(a);
+    }
+    function sep() { var s = document.createElement("span"); s.className = "sub"; s.textContent = "/"; el.appendChild(s); }
+    link("Shares", null, "");
+    if (here.root) {
+      sep(); link(here.root, here.root, "");
+      var parts = here.path ? here.path.split("/") : [];
+      parts.forEach(function (part, i) { sep(); link(part, here.root, parts.slice(0, i + 1).join("/")); });
+    }
+  }
+
+  function stateChip(td, text, cls) {
+    var chip = document.createElement("span");
+    chip.className = "chip" + (cls ? " " + cls : "");
+    chip.textContent = text;
+    td.appendChild(chip);
+  }
+
+  function folderState(f) {
+    if (!f.clips) { return ["no clips yet", ""]; }
+    if (f.indexed === f.clips) { return ["all indexed", "indexed"]; }
+    if (f.pooled || f.pooled_clips) { return [f.indexed + " of " + f.clips + " indexed", ""]; }
+    return [f.indexed ? f.indexed + " indexed" : "not in pool", ""];
+  }
+
+  function pickBox(tr, path, enabled) {
+    var td = cell(tr, "", "pick");
+    if (!enabled) { return; }
+    var box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = !!picked[path];
+    box.setAttribute("aria-label", "Select " + path);
+    box.addEventListener("change", function () {
+      if (box.checked) { picked[path] = true; } else { delete picked[path]; }
+      updatePicked();
+    });
+    td.appendChild(box);
+  }
+
+  function updatePicked() {
+    var n = Object.keys(picked).length;
+    $("picked").textContent = n ? n + " selected" : "";
+    $("pool-add").disabled = !n || !here.root;
+    $("pool-remove").disabled = !n || !here.root;
+  }
+
+  function renderBrowse(b) {
+    crumbs();
+    var rows = [];
+    if (!here.root) {
+      rows = b.roots.map(function (r) {
+        var tr = document.createElement("tr");
+        cell(tr, "", "pick");
+        var td = cell(tr, "", "name");
+        var a = document.createElement("a"); a.textContent = r.name;
+        a.addEventListener("click", function () { go(r.name, ""); });
+        td.appendChild(a);
+        cell(tr, r.clips);
+        cell(tr, r.writable ? "can write .sherpa" : "read-only", r.writable ? "" : "warn");
+        var st = folderState(r); stateChip(cell(tr, ""), st[0], st[1]);
+        return tr;
+      });
+      fill($("browse"), rows, 5, "No footage shares found.");
+      $("browse-note").textContent = "Open a share, tick folders or clips, then Add to pool. A folder in the pool " +
+        "also takes clips copied into it later.";
+      return;
+    }
+    b.folders.forEach(function (f) {
+      var tr = document.createElement("tr");
+      pickBox(tr, f.path, true);
+      var td = cell(tr, "", "name");
+      var a = document.createElement("a"); a.textContent = f.name + "/";
+      a.addEventListener("click", function () { go(here.root, f.path); });
+      td.appendChild(a);
+      cell(tr, f.clips);
+      cell(tr, "");
+      var st = folderState(f); stateChip(cell(tr, ""), (f.pooled ? "in pool · " : "") + st[0], st[1]);
+      rows.push(tr);
+    });
+    b.files.forEach(function (f) {
+      var tr = document.createElement("tr");
+      pickBox(tr, f.path, true);
+      cell(tr, f.name, "name");
+      cell(tr, "");
+      cell(tr, (f.duration ? fmtLen(f.duration) + " · " : "") + fmtBytes(f.size));
+      var cls = f.state === "indexed" ? "indexed" : f.state === "review" ? "review" : f.state === "can't read" ? "cant" : "";
+      stateChip(cell(tr, ""), f.state, cls);
+      rows.push(tr);
+    });
+    fill($("browse"), rows, 5, "No folders or clips here.");
+    $("browse-note").textContent = message || (b.pooled ? "This folder is in the pool." :
+      (b.writable ? "" : "This share is read-only: results stay in the server's catalog, with no .sherpa folders."));
+  }
+
+  function loadBrowse() {
+    var q = here.root ? "/api/browse?root=" + encodeURIComponent(here.root) + "&path=" + encodeURIComponent(here.path)
+                      : "/api/browse";
+    return api(q).then(renderBrowse).catch(function (e) {
+      if (e.message === "token") { throw e; }
+      $("browse-note").textContent = "Can't open that folder: " + e.message;
+    });
+  }
+
+  function go(root, path) {
+    here = { root: root, path: path || "" };
+    picked = {};
+    message = "";
+    updatePicked();
+    loadBrowse();
+  }
+
+  function poolAction(url, verb) {
+    var paths = Object.keys(picked);
+    if (!paths.length || !here.root) { return; }
+    $("pool-add").disabled = $("pool-remove").disabled = true;
+    api(url, "POST", { root: here.root, paths: paths }).then(function (r) {
+      message = verb === "add"
+        ? "Added " + r.added + ". " + r.queued + " clip" + (r.queued === 1 ? "" : "s") + " queued for indexing" +
+          (r.sidecars_written ? "; " + r.sidecars_written + " already indexed elsewhere." : ".")
+        : "Removed. " + r.jobs_dropped + " waiting job" + (r.jobs_dropped === 1 ? "" : "s") + " dropped; finished results are kept.";
+      $("browse-note").textContent = message;
+      picked = {};
+      updatePicked();
+      loadBrowse(); refresh();
+    }).catch(function (e) { $("browse-note").textContent = "Didn't work: " + e.message; updatePicked(); });
+  }
+
   function fmtNext(iso) {
     var d = new Date(iso);
     return d.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
@@ -251,7 +425,7 @@
   var timer = null;
   function refresh() {
     Promise.all([api("/api/status"), api("/api/clips?order=newest&limit=25"), api("/api/problems")])
-      .then(function (r) { render(r[0], r[1].clips, r[2].problems); })
+      .then(function (r) { render(r[0], r[1].clips, r[2].problems); return loadBrowse(); })
       .catch(function (e) {
         if (e.message === "token") { showLogin("That token didn't work."); }
         else { $("subtitle").textContent = "Can't reach the server (" + e.message + "). Retrying…"; }
@@ -286,6 +460,9 @@
   $("scan-now").addEventListener("click", function () {
     api("/api/scan", "POST").then(function () { setTimeout(refresh, 3000); });
   });
+
+  $("pool-add").addEventListener("click", function () { poolAction("/api/pool", "add"); });
+  $("pool-remove").addEventListener("click", function () { poolAction("/api/pool/remove", "remove"); });
 
   if (token) { showApp(); } else { showLogin(); }
 })();

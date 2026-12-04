@@ -1,6 +1,7 @@
 # The test NAS on a Mac: the same container as compose.yaml, run by scripts/test-nas.sh.
 # Differences from a real NAS: a published port instead of host networking (no Wake-on-LAN),
-# faster scans, and a choice of processor type.
+# faster scans, and a choice of processor type. The footage folder is writable (for .sherpa folders)
+# unless the script is started with --read-only.
 services:
   sherpa-server:
     build: .
@@ -14,5 +15,5 @@ services:
       SHERPA_SCAN_INTERVAL: "15"
       SHERPA_SETTLE: "10"
     volumes:
-      - "${SHERPA_TEST_FOOTAGE:?footage folder}:/footage/${SHERPA_TEST_SHARE:-Footage}:ro"
+      - "${SHERPA_TEST_FOOTAGE:?footage folder}:/footage/${SHERPA_TEST_SHARE:-Footage}${SHERPA_TEST_RO:-}"
       - "${SHERPA_TEST_DATA:?data folder}:/data"

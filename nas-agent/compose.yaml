@@ -17,11 +17,14 @@ services:
       # SHERPA_TOKEN: ""                   # optional; left out, one is made on first start in data/token.txt
       # SHERPA_PORT: "8750"                # if 8750 is taken on this NAS
     volumes:
-      # CHANGE the left side to your footage share. ":ro" makes it read-only: the app can never change footage.
+      # CHANGE the left side to your footage share.
       #   Synology: /volume1/Footage   UGREEN: /volume1/Footage   Unraid: /mnt/user/Footage
-      - /volume1/Footage:/footage/Footage:ro
-      # Add more shares the same way, each under /footage/<name>, then list them below:
-      # - /volume1/Camp2027:/footage/Camp2027:ro
+      # Sherpa never changes your video files. It writes only inside hidden ".sherpa" folders beside the clips
+      # (proxies and analysis). To forbid even that, add ":ro" to the end of the line: results then stay in
+      # the catalog only.
+      - /volume1/Footage:/footage/Footage
+      # Add more shares the same way, each under /footage/<name>:
+      # - /volume1/Camp2027:/footage/Camp2027
       # CHANGE the left side to a folder for the app's own data (catalog and token). Keep it backed up.
       #   Synology: /volume1/docker/sherpa   UGREEN: /volume1/docker/sherpa   Unraid: /mnt/user/appdata/sherpa
       - /volume1/docker/sherpa:/data

@@ -6,6 +6,10 @@ behind the same HTTP API, without touching the Mac side.
 
 Nothing is ever deleted from the catalog: a clip whose file disappears is marked missing, and its
 analysis is kept, so moving footage back (or restoring it) costs nothing.
+
+The pool: every clip on the shares is listed and fingerprinted, but only clips someone added to the pool
+(a file, or a folder and everything that later arrives in it) are queued for indexing on the Mac.
+A clip counts as indexed once it has the "moments" layer, however it got there.
 """
 
 from __future__ import annotations
@@ -16,7 +20,10 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+INDEX_LAYER = "moments"
+# Lower runs first: indexing new footage always goes ahead of making edits.
+PRIORITY = {"index": 0, "edit": 10}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -30,14 +37,20 @@ CREATE TABLE IF NOT EXISTS paths (
 CREATE INDEX IF NOT EXISTS paths_fp ON paths(fp);
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY, kind TEXT, fp TEXT, state TEXT, attempts INTEGER DEFAULT 0,
-    worker TEXT, lease_until REAL, created REAL, updated REAL, error TEXT
+    worker TEXT, lease_until REAL, created REAL, updated REAL, error TEXT, priority INTEGER DEFAULT 0, params TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state, id);
 CREATE TABLE IF NOT EXISTS results (
     fp TEXT, layer TEXT, version TEXT, data TEXT, updated REAL, PRIMARY KEY (fp, layer)
 );
 CREATE TABLE IF NOT EXISTS problems (root TEXT, rel TEXT, error TEXT, at REAL, PRIMARY KEY (root, rel));
+CREATE TABLE IF NOT EXISTS pool (root TEXT, rel TEXT, added REAL, PRIMARY KEY (root, rel));
 """
+
+# True when path row p sits in the pool: its share, a folder above it, or the file itself was added.
+POOLED = ("EXISTS (SELECT 1 FROM pool q WHERE q.root=p.root AND (q.rel='' OR q.rel=p.rel "
+          "OR substr(p.rel, 1, length(q.rel) + 1) = q.rel || '/'))")
+INDEXED = f"EXISTS (SELECT 1 FROM results r WHERE r.fp=p.fp AND r.layer='{INDEX_LAYER}')"
 
 JOB_STATES = ("queued", "running", "done", "review")
 
@@ -50,7 +63,22 @@ class Store:
         self._lock = threading.Lock()  # one writer at a time; reads stay concurrent
         db = self._db()
         db.executescript(SCHEMA)  # runs as its own transaction
-        db.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+        self._migrate(db)
+        db.execute("CREATE INDEX IF NOT EXISTS jobs_claim ON jobs(state, priority, id)")
+
+    def _migrate(self, db: sqlite3.Connection) -> None:
+        row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        old = int(row[0]) if row else SCHEMA_VERSION
+        cols = {r[1] for r in db.execute("PRAGMA table_info(jobs)")}
+        for col, kind in (("priority", "INTEGER DEFAULT 0"), ("params", "TEXT")):
+            if col not in cols:
+                db.execute(f"ALTER TABLE jobs ADD COLUMN {col} {kind}")
+        if old < 2:
+            # Version 1 queued every clip it found. Now only pooled clips are queued, so drop the
+            # automatic jobs that never finished; finished ones (and their results) stay.
+            db.execute("DELETE FROM jobs WHERE kind='analyze' AND state!='done'")
+            db.execute("UPDATE jobs SET kind='index' WHERE kind='analyze'")
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
 
     def _db(self) -> sqlite3.Connection:
         """One connection per thread; WAL lets the API read while the scanner writes."""
@@ -95,14 +123,12 @@ class Store:
             db.executemany("UPDATE paths SET seen=? WHERE root=? AND rel=?", [(now, root, r) for r in rels])
 
     def add_file(self, root: str, rel: str, fp: str, size: int, mtime: float, probe: dict, now: float) -> bool:
-        """Record a file. Returns True when the clip is new to the catalog (and queues it for analysis)."""
+        """Record a file. Returns True when the clip is new to the catalog. Queuing is left to the pool."""
         with self.write() as db:
             new = db.execute("SELECT 1 FROM clips WHERE fp=?", (fp,)).fetchone() is None
             if new:
                 db.execute("INSERT INTO clips (fp, size, probe, first_seen) VALUES (?,?,?,?)",
                            (fp, size, json.dumps(probe), now))
-                db.execute("INSERT INTO jobs (kind, fp, state, created, updated) VALUES ('analyze', ?, 'queued', ?, ?)",
-                           (fp, now, now))
             else:
                 db.execute("UPDATE clips SET missing=0 WHERE fp=?", (fp,))
             db.execute("INSERT OR REPLACE INTO paths (root, rel, fp, size, mtime, seen) VALUES (?,?,?,?,?,?)",
@@ -152,7 +178,91 @@ class Store:
                 "missing": bool(r["missing"]), "paths": [{"root": p["root"], "rel": p["rel"]} for p in paths],
                 "results": {x["layer"]: x["version"] for x in layers}}
 
+    # --- the pool ------------------------------------------------------------------------
+
+    def pool_add(self, root: str, rels: list[str], now: float) -> int:
+        with self.write() as db:
+            db.executemany("INSERT OR IGNORE INTO pool VALUES (?,?,?)", [(root, r, now) for r in rels])
+        return self.queue_pooled(now)
+
+    def pool_remove(self, root: str, rels: list[str], now: float) -> int:
+        """Take entries out of the pool. Index jobs not yet started for clips no longer pooled are dropped;
+        results already made are kept."""
+        with self.write() as db:
+            db.executemany("DELETE FROM pool WHERE root=? AND rel=?", [(root, r) for r in rels])
+            return db.execute(f"DELETE FROM jobs WHERE kind='index' AND state='queued' AND fp NOT IN "
+                              f"(SELECT p.fp FROM paths p WHERE {POOLED})").rowcount
+
+    def pool_entries(self) -> list[dict]:
+        return [dict(r) for r in self.read("SELECT root, rel, added FROM pool ORDER BY root, rel")]
+
+    def queue_pooled(self, now: float) -> int:
+        """Queue an index job for every pooled clip that has no results and no job under way.
+        A clip whose job is waiting for review isn't queued again until someone retries it."""
+        with self.write() as db:
+            return db.execute(
+                f"INSERT INTO jobs (kind, fp, state, priority, created, updated) "
+                f"SELECT 'index', fp, 'queued', {PRIORITY['index']}, ?, ? FROM ("
+                f"  SELECT DISTINCT p.fp FROM paths p JOIN clips c ON c.fp=p.fp WHERE c.missing=0 AND {POOLED} "
+                f"  AND NOT {INDEXED} AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.fp=p.fp AND j.kind='index' "
+                f"  AND j.state IN ('queued','running','review')) ORDER BY p.root, p.rel)",
+                (now, now)).rowcount
+
+    def pooled_paths(self, fp: str) -> list[dict]:
+        return [dict(r) for r in self.read(f"SELECT p.root, p.rel FROM paths p WHERE p.fp=? AND {POOLED} "
+                                           "ORDER BY p.root, p.rel", (fp,))]
+
+    def unindexed_paths(self) -> list[dict]:
+        return [dict(r) for r in self.read(f"SELECT p.root, p.rel, p.fp FROM paths p JOIN clips c ON c.fp=p.fp "
+                                           f"WHERE c.missing=0 AND NOT {INDEXED} ORDER BY p.root, p.rel")]
+
+    def pooled_indexed(self) -> list[str]:
+        return [r["fp"] for r in self.read(f"SELECT DISTINCT p.fp FROM paths p JOIN clips c ON c.fp=p.fp "
+                                           f"WHERE c.missing=0 AND {POOLED} AND {INDEXED}")]
+
+    def is_pooled(self, root: str, rel: str) -> bool:
+        return bool(self.read(f"SELECT 1 FROM (SELECT ? root, ? rel) p WHERE {POOLED}", (root, rel)))
+
+    def is_indexed(self, fp: str) -> bool:
+        return bool(self.read("SELECT 1 FROM results WHERE fp=? AND layer=?", (fp, INDEX_LAYER)))
+
+    def file_states(self, root: str, rels: list[str]) -> dict[str, dict]:
+        """For the browser: each file's clip and where it stands."""
+        out: dict[str, dict] = {}
+        for i in range(0, len(rels), 500):
+            part = rels[i:i + 500]
+            q = (f"SELECT p.rel, p.fp, {POOLED} in_pool, {INDEXED} has_index, "
+                 f"(SELECT j.state FROM jobs j WHERE j.fp=p.fp AND j.kind='index' ORDER BY j.id DESC LIMIT 1) job, "
+                 f"c.probe FROM paths p JOIN clips c ON c.fp=p.fp WHERE p.root=? AND p.rel IN ({','.join('?' * len(part))})")
+            for r in self.read(q, (root, *part)):
+                state = ("indexed" if r["has_index"] else {"queued": "queued", "running": "indexing", "review": "review"}
+                         .get(r["job"], "in pool" if r["in_pool"] else "not in pool"))
+                out[r["rel"]] = {"fp": r["fp"], "state": state, "pooled": bool(r["in_pool"]),
+                                 "duration": json.loads(r["probe"]).get("duration")}
+        return out
+
+    def folder_summary(self, root: str, rel: str) -> dict:
+        """Clips in a folder and everything below it: how many, how many pooled and indexed."""
+        where, args = ("p.root=?", [root]) if not rel else             ("p.root=? AND substr(p.rel, 1, length(?) + 1) = ? || '/'", [root, rel, rel])
+        r = self.read(f"SELECT COUNT(*) n, COALESCE(SUM({POOLED}),0) in_pool, COALESCE(SUM({INDEXED}),0) has_index "
+                      f"FROM paths p WHERE {where}", tuple(args))[0]
+        return {"clips": r["n"], "pooled_clips": r["in_pool"], "indexed": r["has_index"]}
+
     # --- analysis results ------------------------------------------------------------
+
+    def put_results(self, fp: str, results: dict, now: float) -> None:
+        """Several layers at once, e.g. read back from a clip's .sherpa folder."""
+        with self.write() as db:
+            if db.execute("SELECT 1 FROM clips WHERE fp=?", (fp,)).fetchone() is None:
+                raise KeyError(fp)
+            for layer, r in results.items():
+                db.execute("INSERT OR REPLACE INTO results VALUES (?,?,?,?,?)",
+                           (fp, layer, str(r.get("version", "")), json.dumps(r.get("data")), now))
+
+    def results_for(self, fp: str) -> dict:
+        return {r["layer"]: {"version": r["version"], "data": json.loads(r["data"])}
+                for r in self.read("SELECT layer, version, data FROM results WHERE fp=? ORDER BY layer", (fp,))}
+
 
     def put_result(self, fp: str, layer: str, version: str, data, now: float) -> None:
         with self.write() as db:
@@ -170,15 +280,15 @@ class Store:
     # --- job queue ---------------------------------------------------------------------
 
     def claim(self, worker: str, lease_s: float, now: float, kinds: list[str] | None = None) -> dict | None:
-        """Hand the oldest waiting job to a worker. A running job whose lease ran out (the Mac slept or
-        crashed) counts as waiting again."""
+        """Hand the next waiting job to a worker: indexing before edits, then oldest first. A running job
+        whose lease ran out (the Mac slept or crashed) counts as waiting again."""
         with self.write() as db:
             q = "SELECT * FROM jobs WHERE (state='queued' OR (state='running' AND lease_until<?))"
             args: list = [now]
             if kinds:
                 q += f" AND kind IN ({','.join('?' * len(kinds))})"
                 args += kinds
-            row = db.execute(q + " ORDER BY id LIMIT 1", args).fetchone()
+            row = db.execute(q + " ORDER BY priority, id LIMIT 1", args).fetchone()
             if row is None:
                 return None
             db.execute("UPDATE jobs SET state='running', worker=?, lease_until=?, attempts=attempts+1, updated=? WHERE id=?",
@@ -214,6 +324,14 @@ class Store:
                        (state, error[:2000], now, job_id))
             return state
 
+    def add_job(self, kind: str, fp: str | None, params: dict | None, now: float) -> int:
+        if kind not in PRIORITY:
+            raise ValueError(f"kind must be one of {', '.join(PRIORITY)}")
+        with self.write() as db:
+            return db.execute("INSERT INTO jobs (kind, fp, state, priority, params, created, updated) "
+                              "VALUES (?,?,'queued',?,?,?,?)",
+                              (kind, fp, PRIORITY[kind], json.dumps(params or {}), now, now)).lastrowid
+
     def retry(self, job_id: int, now: float) -> None:
         with self.write() as db:
             if db.execute("UPDATE jobs SET state='queued', attempts=0, worker=NULL, lease_until=NULL, updated=? "
@@ -240,8 +358,12 @@ class Store:
         for r in self.read("SELECT state, COUNT(*) n FROM jobs GROUP BY state"):
             jobs[r["state"]] = r["n"]
         problems = self.read("SELECT COUNT(*) n FROM problems")[0]["n"]
+        pool = self.read(f"SELECT COUNT(DISTINCT p.fp) n FROM paths p JOIN clips c ON c.fp=p.fp "
+                         f"WHERE c.missing=0 AND ({POOLED} OR {INDEXED})")[0]["n"]  # what edits can draw on
+        indexed = self.read("SELECT COUNT(*) n FROM results r JOIN clips c ON c.fp=r.fp "
+                            "WHERE r.layer=? AND c.missing=0", (INDEX_LAYER,))[0]["n"]
         return {"clips": c["n"] - c["m"], "missing": c["m"], "bytes": c["b"], "hours": round(hours / 3600, 2),
-                "jobs": jobs, "problems": problems}
+                "jobs": jobs, "problems": problems, "pool": {"clips": pool, "indexed": indexed}}
 
     def problems(self, limit: int = 100) -> list[dict]:
         return [dict(r) for r in self.read("SELECT * FROM problems ORDER BY at DESC LIMIT ?", (limit,))]

@@ -48,7 +48,9 @@ Metadata creation time (converted from UTC) fills in what the name doesn't have.
 
 ### Server app (`nas-agent/`)
 
-A small Docker container for the NAS. It watches the footage shares, fingerprints new clips, keeps the season catalog and the overnight job queue, and wakes the Mac. It runs on Synology, UGREEN and Unraid. See [nas-agent/README.md](nas-agent/README.md). It hasn't been installed on a NAS yet, and the Mac doesn't use it yet.
+A small Docker container for the NAS. It watches the footage shares, fingerprints new clips, and lets you choose what goes in the pool from a browser page. It keeps the season catalog and the overnight job queue, and wakes the Mac. Each clip's proxy and analysis are kept in the catalog and in a hidden `.sherpa` folder beside the clip; the video files themselves are never changed. It runs on Synology, UGREEN and Unraid. See [nas-agent/README.md](nas-agent/README.md). It hasn't been installed on a NAS yet.
+
+On the Mac, `sherpa worker` takes the index jobs from the server, analyzes each clip, and sends the results back.
 
 ### Not built yet
 - Search by person.
