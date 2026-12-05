@@ -16,6 +16,10 @@ services:
       SHERPA_WAKE_AT: "23:00"              # when to wake the Mac if jobs are waiting ("" = never)
       # SHERPA_TOKEN: ""                   # optional; left out, one is made on first start in data/token.txt
       # SHERPA_PORT: "8750"                # if 8750 is taken on this NAS
+      # The live status page for the team, through a Cloudflare tunnel (see docs/remote-status.md).
+      # This port shows only the live page, with no token, and only to this NAS itself (127.0.0.1).
+      # Publish it only through the tunnel below, with Cloudflare Access in front. "" turns it off.
+      SHERPA_VIEW_PORT: "8751"
     volumes:
       # CHANGE the left side to your footage share.
       #   Synology: /volume1/Footage   UGREEN: /volume1/Footage   Unraid: /mnt/user/Footage
@@ -28,3 +32,16 @@ services:
       # CHANGE the left side to a folder for the app's own data (catalog and token). Keep it backed up.
       #   Synology: /volume1/docker/sherpa   UGREEN: /volume1/docker/sherpa   Unraid: /mnt/user/appdata/sherpa
       - /volume1/docker/sherpa:/data
+
+  # Optional: the Cloudflare tunnel that puts the live page on a link your team can open from anywhere,
+  # behind Cloudflare Access (an emailed one-time code). Setup: docs/remote-status.md.
+  # To use it, remove the # from each line below and paste your tunnel token where it says CHANGE.
+  # Keep the token private: it lets anyone run your tunnel. Never commit it to git.
+  # cloudflared:
+  #   image: cloudflare/cloudflared:latest
+  #   container_name: cc-video-sherpa-tunnel
+  #   restart: unless-stopped
+  #   network_mode: host                # so the tunnel reaches the live page at http://localhost:8751
+  #   command: tunnel --no-autoupdate run
+  #   environment:
+  #     TUNNEL_TOKEN: "paste-your-tunnel-token-here"   # CHANGE

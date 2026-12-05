@@ -28,6 +28,8 @@ class Settings:
     mac_address: str = ""             # the Mac's Ethernet MAC address, for Wake-on-LAN
     wake_at: str = ""                 # "23:00": wake the Mac daily at this local time if jobs are waiting
     wake_broadcast: str = "255.255.255.255"
+    view_port: int = 0                # the view-only live page for a Cloudflare tunnel (0 = off)
+    view_host: str = "127.0.0.1"      # only this NAS can reach it unless changed
 
     def roots(self) -> list[Path]:
         """The footage folders to watch. An entry ending in /* means each folder inside it, so the Docker
@@ -60,6 +62,10 @@ class Settings:
         s.mac_address = e.get("SHERPA_MAC_ADDRESS", "").strip()
         s.wake_at = e.get("SHERPA_WAKE_AT", "").strip()
         s.wake_broadcast = e.get("SHERPA_WAKE_BROADCAST", s.wake_broadcast).strip()
+        s.view_port = int(e.get("SHERPA_VIEW_PORT") or 0)
+        s.view_host = e.get("SHERPA_VIEW_HOST", s.view_host).strip() or s.view_host
+        if s.view_port and s.view_port == s.port:
+            raise ValueError("SHERPA_VIEW_PORT must differ from SHERPA_PORT")
         if s.wake_at and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", s.wake_at):
             raise ValueError(f"SHERPA_WAKE_AT must look like 23:00, not {s.wake_at!r}")
         return s

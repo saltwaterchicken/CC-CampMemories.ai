@@ -1,7 +1,12 @@
 """The small HTTP API the Mac talks to. JSON in and out; every route except /health needs the token.
 
 GET  /                                    no token; the status page (it asks for the token, then reads the API)
+GET  /live                                no token; the live status page (asks for the token here)
 GET  /health                              no token; for Docker health checks
+GET  /api/live                            everything the live page shows: Macs, link speed, ingest, edits, problems
+POST /api/workers/report                  the Mac every 30 s: {"worker", "status", "job", "mac", "link", "samples"}
+GET  /api/speedtest?bytes=N               N bytes (up to 64 MB) for the Mac to time a download
+PUT  /api/speedtest                       the Mac sends up to 64 MB to time an upload; they are thrown away
 GET  /api/status                          counts, folders, last scan, wake settings, NAS hardware
 GET  /api/clips?since=&limit=&offset=     catalog, oldest first (since = first_seen, Unix seconds); order=newest
 GET  /api/clips/<fp>                      one clip, its paths and which analysis layers it has
@@ -23,6 +28,10 @@ POST /api/jobs/<id>/retry                 puts a "review" or "done" job back in 
 GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
 POST /api/wake                            send Wake-on-LAN to the Mac now
+
+The view-only port (SHERPA_VIEW_PORT, off unless set) serves only /, /live, /health and /api/live, with no
+token, and listens on 127.0.0.1 unless SHERPA_VIEW_HOST says otherwise. It is for a Cloudflare tunnel on the
+same NAS, published behind Cloudflare Access. Never publish it without Access in front.
 """
 
 from __future__ import annotations
@@ -30,6 +39,8 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import math
+import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,14 +49,22 @@ from urllib.parse import parse_qs, urlparse
 
 from . import API_VERSION, __version__
 from .library import LibraryError
-from .store import now
+from .live import live_view
+from .store import SPEED_KINDS, now
 
 log = logging.getLogger("sherpa.api")
 MAX_BODY = 256 * 1024 * 1024
 MAX_PROXY = 16 * 1024 ** 3
 STATUS_PAGE = (Path(__file__).parent / "static" / "index.html").read_bytes()
+LIVE_PAGE = (Path(__file__).parent / "static" / "live.html").read_bytes()
+MAX_SPEEDTEST = 64 * 1024 * 1024
+MAX_REPORT = 32 * 1024
 FP = r"([0-9a-f]{24})"
 PROXY_ROUTE = re.compile(rf"/api/clips/{FP}/proxy")
+
+
+# Random bytes, so nothing along the way can compress the speed test and flatter the result.
+_NOISE = os.urandom(1 << 20)
 
 
 class ApiError(Exception):
@@ -61,6 +80,7 @@ class App:
                  waker: Callable[[], None] | None, library=None):
         self.store, self.settings, self.library = store, settings, library
         self.trigger_scan, self.status_extra, self.waker = scanner_trigger, status_extra, waker
+        self.started = now()
         self.routes: list[tuple[str, re.Pattern, Callable]] = [
             ("GET", re.compile(r"/api/status"), self.status),
             ("GET", re.compile(r"/api/clips"), self.list_clips),
@@ -81,6 +101,8 @@ class App:
             ("GET", re.compile(r"/api/problems"), self.problems),
             ("POST", re.compile(r"/api/scan"), self.scan),
             ("POST", re.compile(r"/api/wake"), self.wake),
+            ("GET", re.compile(r"/api/live"), self.live),
+            ("POST", re.compile(r"/api/workers/report"), self.report),
         ]
 
     def handle(self, method: str, path: str, query: dict, body: dict | None):
@@ -221,6 +243,28 @@ class App:
         self.trigger_scan()
         return {"ok": True}
 
+    def live(self, query, body):
+        return live_view(self.store, self.settings, self.status_extra(), self.started, now())
+
+    def report(self, query, body):
+        """A Mac checking in: what it is doing, its own state, and new measurements of the link."""
+        w = self._worker(body)
+        keep = {k: body.get(k) for k in ("status", "job", "mac", "link", "version") if body.get(k) is not None}
+        if len(json.dumps(keep)) > MAX_REPORT:
+            raise ApiError(413, "report too large")
+        samples = []
+        for x in body.get("samples") or []:
+            if not isinstance(x, dict) or x.get("kind") not in SPEED_KINDS:
+                continue
+            try:
+                v = float(x.get("value"))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(v) and 0 <= v < 1e6:
+                samples.append((x["kind"], round(v, 2)))
+        self.store.report_worker(w, keep, samples[:50], now())
+        return {"ok": True}
+
     def wake(self, query, body):
         if self.waker is None:
             raise ApiError(400, "set SHERPA_MAC_ADDRESS to use Wake-on-LAN")
@@ -228,7 +272,11 @@ class App:
         return {"ok": True}
 
 
-def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750) -> ThreadingHTTPServer:
+def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
+                view_only: bool = False) -> ThreadingHTTPServer:
+    """The API server. With view_only, a second server that answers only the live page and its data,
+    with no token: for a tunnel behind Cloudflare Access."""
+
     class Handler(BaseHTTPRequestHandler):
         server_version = f"SherpaServer/{__version__}"
 
@@ -255,12 +303,29 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750) -
             url = urlparse(self.path)
             if method == "GET" and url.path == "/health":
                 return self._send(200, {"ok": True, "version": __version__})
+            if view_only:
+                self.close_connection = True
+                if method != "GET":
+                    return self._send(405, {"error": "this port is view-only"})
+                if url.path in ("/", "/live"):
+                    return self._send_page(LIVE_PAGE)
+                if url.path == "/api/live":
+                    try:
+                        return self._send(200, app.live({}, {}))
+                    except Exception:  # noqa: BLE001
+                        log.exception("live view failed")
+                        return self._send(500, {"error": "internal error"})
+                return self._send(404, {"error": "this port only shows the live page"})
             if method == "GET" and url.path in ("/", "/index.html"):
                 # The status page holds no data itself; it asks for the token and then reads the API.
                 return self._send_page(STATUS_PAGE)
+            if method == "GET" and url.path == "/live":
+                return self._send_page(LIVE_PAGE)
             given = self.headers.get("Authorization", "")
             if not hmac.compare_digest(given.encode(), f"Bearer {token}".encode()):
                 return self._send(401, {"error": "missing or wrong token"})
+            if url.path == "/api/speedtest":
+                return self._speedtest(method, url)
             proxy = PROXY_ROUTE.fullmatch(url.path)
             if method == "PUT" and proxy:
                 # A video upload: streamed straight into .sherpa, never held in memory.
@@ -297,6 +362,38 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750) -
             except Exception:  # noqa: BLE001
                 log.exception("error handling %s %s", method, url.path)
                 self._send(500, {"error": "internal error"})
+
+        def _speedtest(self, method: str, url) -> None:
+            """Raw bytes both ways so the Mac can time the link. Nothing is stored."""
+            if method == "GET":
+                q = parse_qs(url.query)
+                try:
+                    n = max(0, min(int((q.get("bytes") or ["8388608"])[-1]), MAX_SPEEDTEST))
+                except ValueError:
+                    return self._send(400, {"error": "bytes must be a number"})
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(n))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                block = _NOISE
+                while n > 0:
+                    self.wfile.write(block[:n])
+                    n -= len(block)
+                return None
+            if method == "PUT":
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 < length <= MAX_SPEEDTEST:
+                    self.close_connection = True
+                    return self._send(400 if not length else 413, {"error": "send 1 byte to 64 MB"})
+                t0, left = now(), length
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 1 << 20))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                return self._send(200, {"bytes": length - left, "seconds": round(now() - t0, 3)})
+            return self._send(405, {"error": "method not allowed"})
 
         def do_GET(self):
             self._do("GET")

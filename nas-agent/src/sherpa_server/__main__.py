@@ -92,9 +92,16 @@ class Service:
 
     def run(self) -> None:
         srv = make_server(self.app, self.token, port=self.settings.port)
+        servers = [srv]
         threads = [threading.Thread(target=self.scan_loop, daemon=True, name="scan"),
                    threading.Thread(target=self.wake_loop, daemon=True, name="wake"),
                    threading.Thread(target=srv.serve_forever, daemon=True, name="http")]
+        if self.settings.view_port:
+            view = make_server(self.app, self.token, self.settings.view_host, self.settings.view_port, view_only=True)
+            servers.append(view)
+            threads.append(threading.Thread(target=view.serve_forever, daemon=True, name="view"))
+            log.info("view-only live page on %s:%d (for a Cloudflare tunnel; keep Access in front of it)",
+                     self.settings.view_host, self.settings.view_port)
         for t in threads:
             t.start()
         log.info("CC Video Sherpa server %s on port %d, watching %s", __version__, self.settings.port,
@@ -109,7 +116,8 @@ class Service:
         signal.signal(signal.SIGTERM, shutdown)
         signal.signal(signal.SIGINT, shutdown)
         self.stop.wait()
-        srv.shutdown()
+        for x in servers:
+            x.shutdown()
         log.info("stopped")
 
 

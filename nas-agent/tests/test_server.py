@@ -384,3 +384,96 @@ def test_old_catalog_drops_automatic_jobs(tmp_path):
     db.commit(); db.close()
     store = Store(tmp_path / "c.sqlite")
     assert [(j["kind"], j["fp"], j["state"]) for j in store.jobs()] == [("index", "b", "done")]
+
+
+def test_live_status_reports_and_speed_test(env):
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "x.mov")
+    settle(scan)
+    app = App(store, s, lambda: None, lambda: {"last_scan": {"at": "2026-12-05T10:00:00", "folders": []}}, None, scan.lib)
+    srv = make_server(app, "secret", "127.0.0.1", 0)
+    view = make_server(app, "secret", "127.0.0.1", 0, view_only=True)
+    for x in (srv, view):
+        threading.Thread(target=x.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    vbase = f"http://127.0.0.1:{view.server_address[1]}"
+
+    def call(method, url, body=None, token="secret", raw=None):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        req = urllib.request.Request(url, method=method, data=data, headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    try:
+        live = json.loads(call("GET", base + "/api/live")[1])
+        assert live["macs"] == [] and "No Mac has reported" in live["problems"][0]["text"]
+        assert live["ingest"]["clips"] == 1 and live["server"]["last_scan"] == "2026-12-05T10:00:00"
+        assert call("GET", base + "/api/live", token="wrong")[0] == 401
+
+        assert call("POST", base + "/api/pool", {"root": "Footage", "paths": ["day1"]})[0] == 200
+        job = json.loads(call("POST", base + "/api/jobs/claim", {"worker": "mac"})[1])["job"]
+        report = {"worker": "mac", "status": "indexing", "version": "0.1.0",
+                  "job": {"id": job["id"], "clip": "Footage/day1/x.mov", "stage": "analyzing", "since": 1.0},
+                  "mac": {"disk_free_gb": 120}, "link": {"rtt_ms": 0.8},
+                  "samples": [{"kind": "rtt_ms", "value": 0.8}, {"kind": "down_mbps", "value": 940},
+                              {"kind": "bogus", "value": 1}, {"kind": "up_mbps", "value": "nan"}]}
+        assert call("POST", base + "/api/workers/report", report)[0] == 200
+        assert call("POST", base + "/api/workers/report", {"status": "x"})[0] == 400       # needs worker
+        live = json.loads(call("GET", base + "/api/live")[1])
+        (mac,) = live["macs"]
+        assert mac["online"] and mac["status"] == "indexing" and mac["mac"]["disk_free_gb"] == 120
+        assert [p[1] for p in live["link"]["rtt_ms"]] == [0.8] and live["link"]["up_mbps"] == []
+        (running,) = live["ingest"]["running"]
+        assert running["clip"] == "Footage/day1/x.mov" and running["stage"] == "analyzing"
+        assert not any("reported" in p["text"] for p in live["problems"])
+
+        # A Mac that stops reporting shows as offline.
+        store.report_worker("old-mac", {"status": "idle"}, [], 1.0)
+        live = json.loads(call("GET", base + "/api/live")[1])
+        assert [m["online"] for m in live["macs"]] == [True, False]
+        assert any("old-mac hasn't reported" in p["text"] for p in live["problems"])
+        store.report_worker("mac", {"status": "stopped"}, [], __import__("time").time())
+        live = json.loads(call("GET", base + "/api/live")[1])
+        assert not live["macs"][0]["online"] and any("mac stopped its worker" in p["text"] for p in live["problems"])
+
+        # Speed test: bytes down, bytes up, nothing kept.
+        code, got = call("GET", base + "/api/speedtest?bytes=3000000")
+        assert code == 200 and len(got) == 3_000_000
+        code, got = call("PUT", base + "/api/speedtest", raw=b"x" * 2_000_000)
+        assert code == 200 and json.loads(got)["bytes"] == 2_000_000
+        assert call("GET", base + "/api/speedtest?bytes=3000000", token="")[0] == 401
+        assert len(call("GET", base + "/api/speedtest?bytes=999999999999")[1]) == 64 * 1024 * 1024
+
+        # Both ports serve the live page; only the view port serves its data without a token.
+        for url in (base + "/live", vbase + "/", vbase + "/live"):
+            code, page = call("GET", url, token="")
+            assert code == 200 and b"Sherpa live" in page
+        code, got = call("GET", vbase + "/api/live", token="")
+        assert code == 200 and json.loads(got)["macs"][0]["name"] == "mac"
+        # ...and nothing else: no catalog, no queue, no writes, no speed test, even with the token.
+        for path in ("/api/status", "/api/clips", "/api/jobs", "/api/speedtest", "/api/browse"):
+            assert call("GET", vbase + path)[0] == 404
+        for method, path in (("POST", "/api/jobs/claim"), ("POST", "/api/workers/report"), ("POST", "/api/wake"),
+                             ("PUT", "/api/speedtest"), ("POST", "/api/pool")):
+            assert call(method, vbase + path, {"worker": "x"})[0] == 405
+    finally:
+        srv.shutdown()
+        view.shutdown()
+
+
+def test_view_port_settings():
+    s = Settings.from_env({"SHERPA_VIEW_PORT": "8751"})
+    assert s.view_port == 8751 and s.view_host == "127.0.0.1"
+    assert Settings.from_env({}).view_port == 0
+    with pytest.raises(ValueError):
+        Settings.from_env({"SHERPA_VIEW_PORT": "8750"})
+
+
+def test_old_link_samples_are_dropped(tmp_path):
+    store = Store(tmp_path / "c.sqlite")
+    store.report_worker("mac", {}, [("rtt_ms", 1.0)], 1000.0)
+    store.report_worker("mac", {}, [("rtt_ms", 2.0)], 1000.0 + 8 * 86400)
+    assert [x["value"] for x in store.speeds(0)] == [2.0]

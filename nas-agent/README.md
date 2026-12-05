@@ -53,6 +53,16 @@ Open `http://<nas-address>:8750` in any browser. It asks once for the token, the
 
 It refreshes every 10 seconds. The page itself contains no data: everything it shows comes from the API, using the token.
 
+## Live status, from anywhere
+
+`http://<nas-address>:8750/live` is a phone-friendly page that refreshes every 5 seconds. It shows:
+- whether the Mac is connected and what it's doing;
+- the Mac ↔ NAS link: response time and speeds, with a 6-hour graph;
+- ingest, edits, the container's uptime and disks;
+- problems, at the top.
+
+For the team to open it away from the LAN, a Cloudflare tunnel publishes the view-only port (8751) behind Cloudflare Access, which emails a one-time code. Setup: [docs/remote-status.md](../docs/remote-status.md).
+
 ## The pool and `.sherpa` folders
 
 Every clip on the shares is listed and fingerprinted, which takes about a second each, but **only clips added to the pool are indexed**. A folder in the pool also takes clips copied into it later.
@@ -135,6 +145,8 @@ All of these are environment variables in `compose.yaml`.
 | `SHERPA_WAKE_BROADCAST` | `255.255.255.255` | Broadcast address for the wake packet |
 | `SHERPA_SCAN_INTERVAL` | `60` | Seconds between scans |
 | `SHERPA_SETTLE` | `30` | Seconds a file must stay unchanged before it's indexed |
+| `SHERPA_VIEW_PORT` | off | View-only live page for a Cloudflare tunnel (`8751` in `compose.yaml`) |
+| `SHERPA_VIEW_HOST` | `127.0.0.1` | Who can reach the view-only port. Leave it so only the tunnel on the NAS can |
 | `TZ` | UTC | Time zone for the wake time |
 
 ## Development

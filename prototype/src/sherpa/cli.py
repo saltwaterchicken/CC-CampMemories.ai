@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -265,12 +266,23 @@ def cmd_worker(args) -> int:
         shares[name] = Path(path).expanduser()
     cat = Catalog(season_path(Path(args.cache), args.season))
     t0 = time.time()
+
+    def on_term(*_):  # a service manager stopping the worker: stop like Ctrl-C, so the server hears "stopped"
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # once is enough (uv run passes the signal on too)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, on_term)
     try:
         rep = work(Server(args.server, token), shares, cat, Path(args.cache), Config(), worker=args.name,
                    transcribe=not args.no_transcribe, watch=args.watch, limit=args.limit)
     except ServerError as e:
         print(f"sherpa worker: {e}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("\nsherpa worker: stopped. A job it was working on goes back to the queue when its claim runs out.",
+              file=sys.stderr)
+        return 130
     print(f"\nIndexed {len(rep.done)} clip(s) in {time.time() - t0:.0f}s"
           + (f"; {len(rep.failed)} failed" if rep.failed else "") + (". The queue is empty." if not args.limit else "."))
     return 1 if rep.failed and not rep.done else 0

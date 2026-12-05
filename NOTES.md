@@ -35,6 +35,21 @@ The week of 2026-12-07, at the main office, the user starts installing the three
     - The Mac app's real browser.
     - Restoring a Mac's cache from the server's copy (the data is stored; nothing reads it back yet).
     - Clips 5–7 s long only; no long clips through the worker yet.
+- **Live status from anywhere: built 2026-12-05** (`docs/remote-status.md`). The user asked for it before testing on the DS420+ this weekend, because the Mac and NAS run headless 24/7.
+  - **Access:** the user chose a Cloudflare Tunnel with Cloudflare Access (an emailed one-time code), so the team needs no app. Tailscale stays for the user's own admin access.
+  - **Server:** `GET /api/live` and a `/live` page (phone-friendly, refreshes every 5 s). It shows:
+    - the Mac: online, current job and step, disk;
+    - the Mac ↔ NAS link: response time, speed test, footage read and proxy upload, with 6-hour graphs;
+    - ingest, edits, the container's uptime and disks, recent jobs;
+    - problems at the top.
+  - **View-only port:** 8751, on 127.0.0.1, for the tunnel. It serves only the live page and its data; no catalog, no writes.
+  - **Mac worker:** reports every 30 s and runs a 32 MB speed test each way every 15 minutes. It times footage reads and proxy uploads while indexing, and says "stopped" on Ctrl-C or SIGTERM.
+  - **Compose:** the `cloudflared` service is included but commented out; the tunnel token goes in only on the NAS.
+  - **Tested on the test NAS:** the page loaded on 8751 with no token, and the admin API there answered 404. The Mac showed as connected, then offline within seconds of Ctrl-C and of SIGTERM. Checked at phone width in dark mode.
+  - **Not done:**
+    - The real tunnel and Access setup. It needs a domain on Cloudflare.
+    - The worker doesn't run as a Mac service yet (launchd), so after a reboot it must be started by hand.
+    - Edits show only once edit jobs exist.
 - **Mac app look and feel: clickable mock-up, 2026-12-03** (`docs/mac-app-mockup.html`, open it in any browser). Made-up clips with drawn thumbnails; it talks to nothing.
   - First version (Ingest and Edits tabs): the user said the layout and flow weren't how they imagined it. They chose a dashboard, with the browser kept as its own tab.
   - **Second version, two big tabs:**
@@ -106,4 +121,5 @@ It cut the top off 2 of 59 trial clips that had no timecode: a daytime shot in f
 - Premiere needs a different XML; there is no Premiere file yet. Wanted?
 - The Mac app mock-up (`docs/mac-app-mockup.html`, dashboard version): what to change before building it in SwiftUI?
 - Keep the repo public or make it private? On CC Media Sherpa, a private repo on the free plan stopped CI from running.
+- Which domain on Cloudflare should the live status link use (e.g. `sherpa.<domain>`), and which team emails go in the Access policy?
 - See also "Open questions" in `docs/footage-volume-and-hardware.md`.

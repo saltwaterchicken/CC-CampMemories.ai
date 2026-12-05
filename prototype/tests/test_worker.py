@@ -12,7 +12,7 @@ import pytest
 from sherpa.catalog import Catalog
 from sherpa.config import Config
 from sherpa.media import fingerprint
-from sherpa.worker import Server, decode_rows, encode_rows, work
+from sherpa.worker import Reporter, Server, ServerError, decode_rows, encode_rows, work
 
 HERE = Path(__file__).parent
 
@@ -44,8 +44,21 @@ class FakeServer:
                     return self._reply(200, {"state": "queued"})
                 return self._reply(200, {"ok": True, "sidecars_written": 1})
 
+            def do_GET(self):
+                fake.calls.append((self.path, None))
+                if self.path.startswith("/api/speedtest"):
+                    n = int(self.path.split("bytes=")[1])
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(n))
+                    self.end_headers()
+                    return self.wfile.write(b"\0" * n)
+                return self._reply(200, {"ok": True})
+
             def do_PUT(self):
-                fake.proxies[self.path] = len(self.rfile.read(int(self.headers["Content-Length"])))
+                n = len(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/speedtest":
+                    return self._reply(200, {"bytes": n})
+                fake.proxies[self.path] = n
                 self._reply(200, {"ok": True})
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -100,3 +113,41 @@ def test_worker_says_when_the_server_is_unreachable(tmp_path):
     from sherpa.worker import ServerError
     with pytest.raises(ServerError, match="can't reach"):
         work(Server("http://127.0.0.1:9", "t", timeout=2), {}, Catalog(tmp_path / "s.sqlite"), tmp_path, Config())
+
+
+def test_worker_reports_its_state_and_the_link(share, tmp_path):
+    fake = FakeServer([])
+    try:
+        r = Reporter(Server(fake.url, "t"), "test-mac", tmp_path, speed_bytes=1_000_000)
+        r.working(7, "Footage/day1/clip.mp4", "analyzing")
+        r.measured("read_MBps", 410.0)
+        assert r.send()
+        (path, body), = [c for c in fake.calls if c[0] == "/api/workers/report"]
+        assert body["worker"] == "test-mac" and body["status"] == "indexing"
+        assert body["job"]["id"] == 7 and body["job"]["stage"] == "analyzing"
+        kinds = {s["kind"] for s in body["samples"]}
+        assert kinds == {"read_MBps", "rtt_ms", "down_mbps", "up_mbps"}
+        assert body["link"]["down_mbps"] > 0 and body["mac"]["disk_free_gb"] > 0
+        assert r.samples == []                                   # sent samples aren't sent twice
+        fake.calls.clear()
+        r.idle()
+        assert r.send()                                          # no new speed test within 15 min
+        (path, body), = [c for c in fake.calls if c[0] == "/api/workers/report"]
+        assert body["status"] == "idle" and {s["kind"] for s in body["samples"]} == {"rtt_ms"}
+    finally:
+        fake.srv.shutdown()
+    # An unreachable server: the reporter says so and keeps the newest samples for later, without raising.
+    r = Reporter(Server("http://127.0.0.1:9", "t", timeout=2), "test-mac", tmp_path)
+    r.measured("read_MBps", 1.0)
+    assert r.send() is False and r.samples and "can't reach" in r.last_error
+
+
+def test_worker_sends_a_status_report_while_working(share, tmp_path):
+    fake = FakeServer([])
+    try:
+        work(Server(fake.url, "t"), {"Footage": share}, Catalog(tmp_path / "s.sqlite"), tmp_path / "cache", Config(),
+             worker="test-mac", report_every=30)
+    finally:
+        fake.srv.shutdown()
+    reports = [b for p, b in fake.calls if p == "/api/workers/report"]
+    assert reports and reports[-1]["status"] == "stopped"

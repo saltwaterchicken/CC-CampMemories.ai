@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 INDEX_LAYER = "moments"
 # Lower runs first: indexing new footage always goes ahead of making edits.
 PRIORITY = {"index": 0, "edit": 10}
@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS results (
 );
 CREATE TABLE IF NOT EXISTS problems (root TEXT, rel TEXT, error TEXT, at REAL, PRIMARY KEY (root, rel));
 CREATE TABLE IF NOT EXISTS pool (root TEXT, rel TEXT, added REAL, PRIMARY KEY (root, rel));
+CREATE TABLE IF NOT EXISTS workers (name TEXT PRIMARY KEY, report TEXT, first_seen REAL, last_seen REAL);
+CREATE TABLE IF NOT EXISTS speeds (at REAL, worker TEXT, kind TEXT, value REAL);
+CREATE INDEX IF NOT EXISTS speeds_at ON speeds(at);
 """
 
 # True when path row p sits in the pool: its share, a folder above it, or the file itself was added.
@@ -53,6 +56,9 @@ POOLED = ("EXISTS (SELECT 1 FROM pool q WHERE q.root=p.root AND (q.rel='' OR q.r
 INDEXED = f"EXISTS (SELECT 1 FROM results r WHERE r.fp=p.fp AND r.layer='{INDEX_LAYER}')"
 
 JOB_STATES = ("queued", "running", "done", "review")
+# What a Mac may report about its link to the server, and how long the history is kept.
+SPEED_KINDS = ("rtt_ms", "down_mbps", "up_mbps", "read_MBps", "upload_MBps")
+SPEED_KEEP_S = 7 * 86400
 
 
 class Store:
@@ -367,6 +373,37 @@ class Store:
 
     def problems(self, limit: int = 100) -> list[dict]:
         return [dict(r) for r in self.read("SELECT * FROM problems ORDER BY at DESC LIMIT ?", (limit,))]
+
+
+    # --- Macs reporting in, and the link's speed -----------------------------------------
+
+    def report_worker(self, name: str, report: dict, samples: list[tuple[str, float]], now: float) -> None:
+        with self.write() as db:
+            db.execute("INSERT INTO workers VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET report=excluded.report, "
+                       "last_seen=excluded.last_seen", (name, json.dumps(report), now, now))
+            db.executemany("INSERT INTO speeds VALUES (?,?,?,?)", [(now, name, k, v) for k, v in samples])
+            db.execute("DELETE FROM speeds WHERE at<?", (now - SPEED_KEEP_S,))
+
+    def workers(self) -> list[dict]:
+        return [{"name": r["name"], "first_seen": r["first_seen"], "last_seen": r["last_seen"],
+                 "report": json.loads(r["report"] or "{}")}
+                for r in self.read("SELECT * FROM workers ORDER BY last_seen DESC")]
+
+    def speeds(self, since: float) -> list[dict]:
+        return [dict(r) for r in self.read("SELECT at, worker, kind, value FROM speeds WHERE at>=? ORDER BY at", (since,))]
+
+    def clip_name(self, fp: str | None) -> str | None:
+        if not fp:
+            return None
+        rows = self.read("SELECT root, rel FROM paths WHERE fp=? ORDER BY seen DESC LIMIT 1", (fp,))
+        return f"{rows[0]['root']}/{rows[0]['rel']}" if rows else None
+
+    def recent_jobs(self, states: tuple[str, ...], limit: int = 10) -> list[dict]:
+        q = f"SELECT * FROM jobs WHERE state IN ({','.join('?' * len(states))}) ORDER BY updated DESC LIMIT ?"
+        return [dict(r) for r in self.read(q, (*states, limit))]
+
+    def queued_by_kind(self) -> dict:
+        return {r["kind"]: r["n"] for r in self.read("SELECT kind, COUNT(*) n FROM jobs WHERE state='queued' GROUP BY kind")}
 
 
 def now() -> float:

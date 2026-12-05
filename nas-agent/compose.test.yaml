@@ -10,10 +10,13 @@ services:
     restart: unless-stopped
     ports:
       - "8750:8750"
+      - "127.0.0.1:8751:8751"     # the view-only live page, reachable only from this Mac
     environment:
       TZ: ${SHERPA_TEST_TZ:-UTC}
       SHERPA_SCAN_INTERVAL: "15"
       SHERPA_SETTLE: "10"
+      SHERPA_VIEW_PORT: "8751"
+      SHERPA_VIEW_HOST: "0.0.0.0"   # inside the container; the published port above keeps it on this Mac
     volumes:
       - "${SHERPA_TEST_FOOTAGE:?footage folder}:/footage/${SHERPA_TEST_SHARE:-Footage}${SHERPA_TEST_RO:-}"
       - "${SHERPA_TEST_DATA:?data folder}:/data"

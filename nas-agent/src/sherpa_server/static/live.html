@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sherpa live</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1db; --grid: #efede8;
+    --accent: #2f6f5e; --chip: #eef3f1;
+    --s1: #257de0; --s2: #f47230;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #191919; --ink: #ecebe7; --muted: #a29f98; --line: #34322f; --grid: #262523;
+            --accent: #7cc4ae; --chip: #26302d; --s1: #338ced; --s2: #e76624; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 20px 14px 48px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; }
+  .row { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 3px 0; }
+  .row span:first-child { color: var(--muted); }
+  .row span:last-child { font-variant-numeric: tabular-nums; text-align: right; }
+  .big { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px;
+            padding: 4px 10px; border-radius: 999px; background: var(--chip); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .good .dot { background: var(--good); } .warning .dot { background: var(--warning); }
+  .critical .dot { background: var(--critical); } .off .dot { background: var(--muted); }
+  .problems { margin-top: 14px; display: grid; gap: 8px; }
+  .problem { display: flex; gap: 10px; align-items: flex-start; background: var(--card); border: 1px solid var(--line);
+             border-left: 4px solid var(--warning); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+  .problem.bad { border-left-color: var(--critical); }
+  .problem b { flex: none; }
+  .meter { height: 8px; border-radius: 4px; background: var(--grid); overflow: hidden; margin: 6px 0 2px; }
+  .meter i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+  .job { border-top: 1px solid var(--line); padding: 8px 0 2px; font-size: 14px; }
+  .job:first-child { border-top: 0; }
+  .job .name { word-break: break-all; }
+  .empty { color: var(--muted); font-size: 14px; }
+  .chart { position: relative; margin-top: 6px; }
+  .chart svg { display: block; width: 100%; height: 120px; overflow: visible; }
+  .chart .axis { fill: var(--muted); font-size: 10px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 5px; }
+  .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--card); font-size: 12px;
+         padding: 4px 8px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, -110%); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  td.name { word-break: break-all; }
+  .chip { display: inline-block; background: var(--chip); border-radius: 999px; padding: 1px 8px; font-size: 12px; }
+  .stale { opacity: .55; }
+  #login { max-width: 480px; margin: 60px auto; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  input { flex: 1 1 220px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line);
+          background: var(--bg); color: var(--ink); font: inherit; }
+  button { padding: 9px 14px; border-radius: 8px; border: 0; background: var(--accent); color: var(--card);
+           font: inherit; font-weight: 600; cursor: pointer; }
+  a { color: var(--accent); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="login" class="card" hidden>
+    <h1>Sherpa live</h1>
+    <p class="sub">Enter the server's token (in <code>token.txt</code> in the server's data folder). This browser
+      remembers it. Through the team link you won't be asked for it.</p>
+    <form id="login-form">
+      <input id="token" type="password" autocomplete="off" placeholder="Token" aria-label="Token">
+      <button type="submit">Open</button>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <header>
+      <div>
+        <h1>Sherpa live</h1>
+        <div class="sub" id="updated">Loading…</div>
+      </div>
+      <span id="overall" class="status off"><span class="dot"></span><span>…</span></span>
+    </header>
+    <div class="problems" id="problems"></div>
+    <div id="body">
+      <div class="grid">
+        <div class="card"><h2>Mac</h2><div id="macs"></div></div>
+        <div class="card"><h2>Mac ↔ server link</h2><div id="link"></div></div>
+        <div class="card"><h2>Ingest</h2><div id="ingest"></div></div>
+        <div class="card"><h2>Edits and renders</h2><div id="edits"></div></div>
+        <div class="card"><h2>Server (Docker)</h2><div id="server"></div></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Recently finished</h2>
+        <div style="overflow-x:auto"><table><thead><tr><th>When</th><th>Job</th><th>Result</th></tr></thead>
+          <tbody id="recent"></tbody></table></div>
+      </div>
+      <p class="sub" style="margin-top:14px">If this page doesn't load at all, the NAS or the Sherpa container is down
+        (or the tunnel is). <span id="admin-link"></span></p>
+    </div>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var KEY = "sherpa-token";
+  var token = null, last = null, lastOk = 0, timer = null;
+  try { token = localStorage.getItem(KEY); } catch (e) { token = null; }
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function ago(s) {
+    s = Math.max(0, Math.round(s));
+    if (s < 60) { return s + " s"; } if (s < 3600) { return Math.round(s / 60) + " min"; }
+    if (s < 172800) { return Math.round(s / 3600) + " h"; } return Math.round(s / 86400) + " days";
+  }
+  function clock(t) { return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+  function when(t) {
+    var d = new Date(t * 1000), today = new Date();
+    return d.toDateString() === today.toDateString() ? clock(t)
+      : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + clock(t);
+  }
+  function row(k, v) { return '<div class="row"><span>' + esc(k) + "</span><span>" + v + "</span></div>"; }
+  function num(v, unit, digits) { return v == null ? "—" : (+v).toFixed(digits == null ? 0 : digits) + " " + unit; }
+  function base(name) { return name ? String(name).split("/").pop() : ""; }
+  function status(cls, text) { return '<span class="status ' + cls + '"><span class="dot"></span><span>' + esc(text) + "</span></span>"; }
+
+  // --- charts: one measure per chart, one axis each -----------------------------------
+  function chart(el, title, series, unit, t1) {
+    var W = 320, H = 120, L = 34, R = 8, T = 8, B = 18, t0 = t1 - 6 * 3600;
+    var all = [];
+    series.forEach(function (s) { all = all.concat(s.points); });
+    var head = '<div class="sub" style="margin-bottom:2px">' + esc(title) + "</div>";
+    if (!all.length) { el.innerHTML = head + '<div class="empty">No measurements in the last 6 hours yet.</div>'; return; }
+    var max = Math.max.apply(null, all.map(function (p) { return p[1]; })) || 1;
+    var step = Math.pow(10, Math.floor(Math.log10(max))), top = Math.ceil(max / step) * step;
+    var x = function (t) { return L + (t - t0) / (t1 - t0) * (W - L - R); };
+    var y = function (v) { return T + (1 - v / top) * (H - T - B); };
+    var g = "";
+    [0, top / 2, top].forEach(function (v) {
+      g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--grid)" stroke-width="1"/>';
+      g += '<text class="axis" x="' + (L - 4) + '" y="' + (y(v) + 3) + '" text-anchor="end">' + (+v.toFixed(1)) + "</text>";
+    });
+    for (var h = 6; h >= 0; h -= 2) {
+      var tt = t1 - h * 3600;
+      g += '<text class="axis" x="' + x(tt) + '" y="' + (H - 4) + '" text-anchor="middle">' + (h ? "-" + h + " h" : "now") + "</text>";
+    }
+    series.forEach(function (s) {
+      if (!s.points.length) { return; }
+      var d = s.points.map(function (p, i) { return (i ? "L" : "M") + x(p[0]).toFixed(1) + "," + y(p[1]).toFixed(1); }).join("");
+      g += '<path d="' + d + '" fill="none" stroke="' + s.color + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+      var lp = s.points[s.points.length - 1];
+      g += '<circle cx="' + x(lp[0]) + '" cy="' + y(lp[1]) + '" r="4" fill="' + s.color + '" stroke="var(--card)" stroke-width="2"/>';
+    });
+    g += '<line class="cross" x1="0" x2="0" y1="' + T + '" y2="' + (H - B) + '" stroke="var(--muted)" stroke-width="1" visibility="hidden"/>';
+    var legend = series.length > 1 ? '<div class="legend">' + series.map(function (s) {
+      return '<span><i style="background:' + s.color + '"></i>' + esc(s.name) + "</span>"; }).join("") + "</div>" : "";
+    el.innerHTML = head + '<div class="chart"><svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none" role="img" aria-label="' +
+      esc(series.map(function (s) { return s.name; }).join(", ")) + ' over the last 6 hours">' + g +
+      '<rect x="' + L + '" y="0" width="' + (W - L - R) + '" height="' + H + '" fill="transparent"/></svg>' +
+      '<div class="tip" hidden></div></div>' + legend;
+    var svg = el.querySelector("svg"), tip = el.querySelector(".tip"), cross = el.querySelector(".cross");
+    function hover(ev) {
+      var r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) / r.width * W;
+      var t = t0 + (px - L) / (W - L - R) * (t1 - t0), parts = [], at = null;
+      series.forEach(function (s) {
+        var best = null;
+        s.points.forEach(function (p) { if (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t)) { best = p; } });
+        if (best) { at = at || best[0]; parts.push(esc(s.name) + " " + (+best[1]).toFixed(1) + " " + unit); }
+      });
+      if (at == null) { return; }
+      cross.setAttribute("x1", x(at)); cross.setAttribute("x2", x(at)); cross.setAttribute("visibility", "visible");
+      tip.hidden = false; tip.innerHTML = clock(at) + " · " + parts.join(" · ");
+      tip.style.left = (x(at) / W * r.width) + "px"; tip.style.top = "0px";
+    }
+    svg.addEventListener("pointermove", hover);
+    svg.addEventListener("pointerleave", function () { tip.hidden = true; cross.setAttribute("visibility", "hidden"); });
+  }
+
+  function latest(points) { return points && points.length ? points[points.length - 1][1] : null; }
+
+  // --- panels ----------------------------------------------------------------------------
+  function render(d) {
+    var now = d.at, bad = d.problems.filter(function (p) { return p.level === "bad"; }).length;
+    $("overall").outerHTML = '<span id="overall">' + (bad ? status("critical", "Needs a look")
+      : d.problems.length ? status("warning", "Mostly fine") : status("good", "All good")) + "</span>";
+    $("problems").innerHTML = d.problems.map(function (p) {
+      return '<div class="problem ' + (p.level === "bad" ? "bad" : "") + '"><b>' + (p.level === "bad" ? "✕" : "!") +
+        "</b><span>" + esc(p.text) + "</span></div>"; }).join("");
+
+    $("macs").innerHTML = d.macs.length ? d.macs.map(function (m) {
+      var st = !m.online ? status("off", "Offline") : m.status === "idle" ? status("good", "Connected, idle")
+        : status("good", "Connected, " + (m.status || "working"));
+      var h = '<div class="row" style="align-items:center"><span style="color:var(--ink);font-weight:600">' + esc(m.name) +
+        "</span>" + st + "</div>";
+      if (m.job && m.online) {
+        h += row("Working on", esc(base(m.job.clip) || m.job.title || "job " + m.job.id));
+        if (m.job.stage) { h += row("Step", esc(m.job.stage) + (m.job.since ? " · " + ago(now - m.job.since) : "")); }
+      }
+      h += row("Last check-in", ago(m.ago_s) + " ago");
+      if (m.mac.disk_free_gb != null) { h += row("Mac disk free", num(m.mac.disk_free_gb, "GB")); }
+      if (m.mac.load != null) { h += row("Load (1 min)", num(m.mac.load, "", 2)); }
+      if (m.version) { h += row("Worker version", esc(m.version)); }
+      return '<div class="job">' + h + "</div>";
+    }).join("") : '<div class="empty">No Mac has reported in yet.</div>';
+
+    var lk = d.link, m0 = d.macs[0], ml = (m0 && m0.link) || {};
+    $("link").innerHTML =
+      row("Response time", num(ml.rtt_ms != null ? ml.rtt_ms : latest(lk.rtt_ms), "ms", 1)) +
+      row("Download to Mac", num(ml.down_mbps != null ? ml.down_mbps : latest(lk.down_mbps), "Mbps")) +
+      row("Upload to NAS", num(ml.up_mbps != null ? ml.up_mbps : latest(lk.up_mbps), "Mbps")) +
+      row("Footage read", ml.read_MBps != null || latest(lk.read_MBps) != null
+          ? num(ml.read_MBps != null ? ml.read_MBps : latest(lk.read_MBps), "MB/s") : "<span class=sub>measured while indexing</span>") +
+      row("Proxy upload", ml.upload_MBps != null || latest(lk.upload_MBps) != null
+          ? num(ml.upload_MBps != null ? ml.upload_MBps : latest(lk.upload_MBps), "MB/s") : "<span class=sub>measured while indexing</span>") +
+      '<div id="c-speed" style="margin-top:10px"></div><div id="c-rtt" style="margin-top:8px"></div>';
+    chart($("c-speed"), "Speed test, last 6 h (Mbps)", [{ name: "Download", color: "var(--s1)", points: lk.down_mbps },
+                         { name: "Upload", color: "var(--s2)", points: lk.up_mbps }], "Mbps", now);
+    chart($("c-rtt"), "Response time, last 6 h (ms)", [{ name: "Response time", color: "var(--s1)", points: lk.rtt_ms }], "ms", now);
+
+    var ing = d.ingest, pool = ing.pool || { clips: 0, indexed: 0 };
+    var pct = pool.clips ? Math.round(pool.indexed / pool.clips * 100) : 0;
+    $("ingest").innerHTML = '<div class="big">' + pool.indexed + " / " + pool.clips + '</div><div class="sub">pool clips indexed</div>' +
+      '<div class="meter" role="img" aria-label="' + pct + '% indexed"><i style="width:' + pct + '%"></i></div>' +
+      row("Waiting to index", ing.queued) + row("Clips on the shares", ing.clips + " (" + ing.hours + " h)") +
+      jobs(ing.running, now, "Nothing indexing right now.");
+
+    var ed = d.edits;
+    $("edits").innerHTML = row("Waiting", ed.queued) + row("Making now", ed.running.length) +
+      jobs(ed.running, now, "No edit running right now. Edits start after all indexing is done.");
+
+    var s = d.server;
+    var sh = row("Container", status("good", "Running")) + row("Up for", ago(s.uptime_s)) + row("Version", esc(s.version)) +
+      row("Last folder scan", s.last_scan ? when(Date.parse(s.last_scan) / 1000) : "—");
+    s.disks.forEach(function (k) {
+      var used = k.total_gb ? Math.round((1 - k.free_gb / k.total_gb) * 100) : 0;
+      sh += '<div style="margin-top:8px">' + row(esc(k.name), num(k.free_gb, "GB free")) +
+        '<div class="meter" role="img" aria-label="' + used + '% used"><i style="width:' + used + '%"></i></div></div>';
+    });
+    $("server").innerHTML = sh;
+
+    $("recent").innerHTML = d.recent.length ? d.recent.map(function (j) {
+      var ok = j.state === "done";
+      return "<tr><td>" + when(j.updated) + '</td><td class="name">' + esc(j.kind === "edit" ? (j.title || "Edit " + j.id) : base(j.clip) || "job " + j.id) +
+        ' <span class="chip">' + esc(j.kind) + "</span></td><td>" + (ok ? "✓ Done" : "✕ Needs a look" +
+        (j.error ? '<div class="sub">' + esc(j.error) + "</div>" : "")) + "</td></tr>";
+    }).join("") : '<tr><td colspan="3" class="empty">Nothing finished yet.</td></tr>';
+  }
+
+  function jobs(list, now, empty) {
+    if (!list.length) { return '<div class="empty" style="margin-top:8px">' + esc(empty) + "</div>"; }
+    return '<div style="margin-top:8px">' + list.map(function (j) {
+      return '<div class="job"><div class="name">' + esc(j.kind === "edit" ? (j.title || "Edit " + j.id) : base(j.clip)) +
+        '</div><div class="sub">' + esc(j.worker || "") + (j.stage ? " · " + esc(j.stage) : "") +
+        (j.stage_since ? " · " + ago(now - j.stage_since) : "") + "</div></div>";
+    }).join("") + "</div>";
+  }
+
+  // --- loading ---------------------------------------------------------------------------
+  function load() {
+    var opts = token ? { headers: { Authorization: "Bearer " + token } } : {};
+    fetch("/api/live", opts).then(function (r) {
+      if (r.status === 401) { throw new Error("token"); }
+      if (!r.ok) { throw new Error("HTTP " + r.status); }
+      return r.json();
+    }).then(function (d) {
+      last = d; lastOk = Date.now();
+      $("login").hidden = true; $("app").hidden = false; $("body").classList.remove("stale");
+      render(d); tick();
+    }).catch(function (e) {
+      if (e.message === "token") { showLogin(); return; }
+      $("body").classList.add("stale");
+      $("overall").outerHTML = '<span id="overall">' + status("critical", "Can't reach the server") + "</span>";
+      tick();
+    });
+  }
+  function tick() {
+    $("updated").textContent = lastOk ? "Updated " + ago((Date.now() - lastOk) / 1000) + " ago · refreshes every 5 s"
+      : "Can't reach the server";
+  }
+  function showLogin() {
+    clearInterval(timer); timer = null;
+    $("app").hidden = true; $("login").hidden = false; $("token").focus();
+  }
+  function start() {
+    load();
+    if (!timer) { timer = setInterval(load, 5000); setInterval(tick, 1000); }
+  }
+  $("login-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    token = $("token").value.trim();
+    if (!token) { return; }
+    try { localStorage.setItem(KEY, token); } catch (e) { /* not remembered */ }
+    $("token").value = ""; start();
+  });
+  if (token) { $("admin-link").innerHTML = '<a href="/">Back to the server page</a>'; }
+  start();
+})();
+</script>
+</body>
+</html>

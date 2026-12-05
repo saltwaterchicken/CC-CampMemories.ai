@@ -9,12 +9,19 @@ For each job:
      the hidden .sherpa folder beside the clip. The original file is only ever read.
 
 A failed job is reported to the server, which retries it once and then holds it for review.
+
+While it runs, a reporter tells the server every 30 seconds what this Mac is doing and how the link to the
+NAS is doing (response time, a small speed test every 15 minutes, footage read speed and proxy upload speed).
+That feeds the server's live status page. Reporting never stops or slows a job: if it fails, it says so once
+in the log and tries again next time.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import os
+import shutil
 import socket
 import threading
 import time
@@ -29,6 +36,7 @@ from . import analyze as A
 from .catalog import Catalog
 from .config import Config
 from .ingest import analysis_version, analyze_clip
+from . import __version__
 from .media import ClipCache, fingerprint, probe
 
 LAYERS_VERSION = 1
@@ -64,6 +72,40 @@ class Server:
 
     def call(self, method: str, path: str, body=None):
         return self._req(method, path, body=body)
+
+    def rtt_ms(self, tries: int = 3) -> float:
+        """The best of a few round trips to /health, in milliseconds."""
+        best = None
+        for _ in range(tries):
+            t = time.perf_counter()
+            self._req("GET", "/health", timeout=min(self.timeout, 10))
+            ms = (time.perf_counter() - t) * 1000
+            best = ms if best is None else min(best, ms)
+        return best
+
+    def speed_test(self, n: int) -> tuple[float, float]:
+        """Download and upload n bytes; Mbps each way. The server throws the bytes away."""
+        h = {"Authorization": f"Bearer {self.token}"}
+        url = self.url.rstrip("/") + "/api/speedtest"
+        try:
+            t = time.perf_counter()
+            with urllib.request.urlopen(urllib.request.Request(f"{url}?bytes={n}", headers=h), timeout=60) as r:
+                got = 0
+                while chunk := r.read(1 << 20):
+                    got += len(chunk)
+            down = got * 8 / 1e6 / max(time.perf_counter() - t, 1e-6)
+            data = os.urandom(n)
+            t = time.perf_counter()
+            req = urllib.request.Request(url, data=data, method="PUT",
+                                         headers={**h, "Content-Type": "application/octet-stream"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                r.read()
+            up = n * 8 / 1e6 / max(time.perf_counter() - t, 1e-6)
+        except urllib.error.HTTPError as e:
+            raise ServerError(f"speed test: {e.code}") from None
+        except (urllib.error.URLError, OSError) as e:
+            raise ServerError(f"speed test: {getattr(e, 'reason', e)}") from None
+        return down, up
 
     def upload(self, path: str, file: Path):
         with file.open("rb") as fh:
@@ -139,6 +181,130 @@ def local_path(job: dict, shares: dict[str, Path]) -> Path:
     raise FileNotFoundError("can't find the clip on this Mac; tried: " + "; ".join(tried or ["no paths"]))
 
 
+def read_speed(src: Path, n: int = 64 * 1024 * 1024) -> float | None:
+    """MB/s reading n bytes from the middle of a clip on the share (the start was just read for the
+    fingerprint, so it may be cached). Only for clips big enough to give a fair number."""
+    size = src.stat().st_size
+    if size < 4 * n:
+        return None
+    with src.open("rb") as fh:
+        fh.seek((size // 2) & ~0xFFFF)
+        t, got = time.perf_counter(), 0
+        while got < n and (chunk := fh.read(min(1 << 22, n - got))):
+            got += len(chunk)
+    return got / 1e6 / max(time.perf_counter() - t, 1e-6)
+
+
+class Reporter:
+    """Tells the server what this Mac is doing and how the link is, every `every` seconds, for the live
+    status page. Everything here swallows its own errors: a job never stops because reporting failed."""
+
+    def __init__(self, server: Server, worker: str, disk: Path, every: float = 30.0, speed_every: float = 900.0,
+                 speed_bytes: int = 32 * 1024 * 1024):
+        self.server, self.worker, self.disk = server, worker, disk
+        self.every, self.speed_every, self.speed_bytes = every, speed_every, speed_bytes
+        self.lock = threading.Lock()
+        self.status, self.job = "idle", None
+        self.link: dict[str, float] = {}
+        self.samples: list[dict] = []
+        self.last_speed = 0.0
+        self.last_error = ""
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True, name="reporter")
+
+    # what the worker loop tells it
+    def working(self, job_id: int, clip: str, stage: str) -> None:
+        with self.lock:
+            self.status = "indexing"
+            since = self.job["since"] if self.job and self.job["id"] == job_id and self.job["stage"] == stage else time.time()
+            self.job = {"id": job_id, "clip": clip, "stage": stage, "since": since}
+
+    def idle(self) -> None:
+        with self.lock:
+            self.status, self.job = "idle", None
+
+    def measured(self, kind: str, value: float | None) -> None:
+        if value is None:
+            return
+        with self.lock:
+            self.link[kind] = round(value, 2)
+            self.samples.append({"kind": kind, "value": round(value, 2)})
+
+    # the loop
+    def mac_state(self) -> dict:
+        out: dict = {}
+        try:
+            out["disk_free_gb"] = round(shutil.disk_usage(self.disk).free / 1e9, 1)
+        except OSError:
+            pass
+        try:
+            out["load"] = round(os.getloadavg()[0], 2)
+        except OSError:
+            pass
+        try:
+            out["memory_gb"] = round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3)
+        except (ValueError, OSError):
+            pass
+        return out
+
+    def send(self, status: str | None = None) -> bool:
+        try:
+            self.measured("rtt_ms", self.server.rtt_ms())
+            if self.speed_bytes and time.time() - self.last_speed >= self.speed_every:
+                self.last_speed = time.time()
+                down, up = self.server.speed_test(self.speed_bytes)
+                self.measured("down_mbps", down)
+                self.measured("up_mbps", up)
+        except ServerError as e:
+            self._log(str(e))
+        with self.lock:
+            body = {"worker": self.worker, "status": status or self.status, "job": self.job, "link": dict(self.link),
+                    "mac": self.mac_state(), "version": __version__, "samples": list(self.samples)}
+            sent = len(self.samples)
+        try:
+            self.server._req("POST", "/api/workers/report", body=body, timeout=min(self.server.timeout, 15))
+        except ServerError as e:
+            self._log(str(e))
+            with self.lock:  # keep only the newest few for next time
+                self.samples = self.samples[-20:]
+            return False
+        with self.lock:
+            del self.samples[:sent]
+        self.last_error = ""
+        return True
+
+    def _log(self, msg: str) -> None:
+        if msg != self.last_error:
+            A.log(f"status report: {msg}")
+            self.last_error = msg
+
+    def run(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                self.send()
+            except Exception as e:  # noqa: BLE001 - reporting must never take the worker down
+                self._log(f"{type(e).__name__}: {e}")
+            self.stop_event.wait(self.every)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop_event.set()
+        self.speed_bytes = 0
+        try:
+            self.send("stopped")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class _NoReport:
+    def working(self, *a): pass
+    def idle(self): pass
+    def measured(self, *a): pass
+
+
 class Heartbeat:
     """Keeps the job's claim alive while a long clip is analyzed."""
 
@@ -163,23 +329,37 @@ class Heartbeat:
 
 
 def run_job(job: dict, server: Server, worker: str, shares: dict[str, Path], catalog: Catalog,
-            cache_root: Path, cfg: Config, transcribe: bool, lease_s: float) -> str:
+            cache_root: Path, cfg: Config, transcribe: bool, lease_s: float, report=None) -> str:
+    report = report or _NoReport()
     fp = job["fp"]
+    first = (job.get("paths") or [{}])[0]
+    name = f"{first.get('root', '')}/{first.get('rel', '')}" if first else str(fp)
+    report.working(job["id"], name, "checking the file")
     src = local_path(job, shares)
     if fingerprint(src) != fp:
         raise ValueError(f"{src} doesn't match the server's clip (it changed, or the --share points elsewhere)")
     print(f"  {src.name}", flush=True)
+    try:
+        report.measured("read_MBps", read_speed(src))
+    except OSError:
+        pass
     with Heartbeat(server, job["id"], worker, max(10.0, min(lease_s / 3, 300.0))):
+        report.working(job["id"], name, "analyzing")
         info = probe(src)
         clip, rows = analyze_clip(src, info, fp, cache_root, cfg, transcribe and A.speech_available())
         catalog.put_clip(clip, rows)
         cache = ClipCache(cache_root, fp)
         proxy = cache.path("proxy.mp4")
         if proxy.exists():
+            report.working(job["id"], name, "uploading the proxy")
             try:
+                t = time.perf_counter()
                 server.upload(f"/api/clips/{fp}/proxy", proxy)
+                if proxy.stat().st_size >= 8 * 1024 * 1024:
+                    report.measured("upload_MBps", proxy.stat().st_size / 1e6 / max(time.perf_counter() - t, 1e-6))
             except ServerError as e:  # e.g. the share is read-only: the results still go to the catalog
                 A.log(f"proxy not saved on the server: {e}")
+        report.working(job["id"], name, "sending results")
         reply = server.call("POST", f"/api/jobs/{job['id']}/complete",
                             {"worker": worker, "results": results_for(clip, rows, cache)})
     A.log(f"sent to the server ({reply.get('sidecars_written', 0)} .sherpa folder(s) written)")
@@ -188,14 +368,23 @@ def run_job(job: dict, server: Server, worker: str, shares: dict[str, Path], cat
 
 def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: Path, cfg: Config, *,
          worker: str | None = None, transcribe: bool = True, watch: bool = False, limit: int = 0,
-         idle_s: float = 60.0) -> WorkerReport:
-    """Work through the server's index jobs. Stops when the queue is empty, unless watch is set."""
+         idle_s: float = 60.0, report_every: float = 30.0) -> WorkerReport:
+    """Work through the server's index jobs. Stops when the queue is empty, unless watch is set.
+    report_every=0 turns off status reports to the server."""
     worker = worker or socket.gethostname().split(".")[0]
+    if not report_every:
+        return _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, _NoReport())
+    with Reporter(server, worker, cache_root, every=report_every) as reporter:
+        return _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, reporter)
+
+
+def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, reporter) -> WorkerReport:
     rep = WorkerReport()
     while not limit or len(rep.done) + len(rep.failed) < limit:
         got = server.call("POST", "/api/jobs/claim", {"worker": worker, "kinds": ["index"]})
         job = got.get("job")
         if job is None:
+            reporter.idle()
             if not watch:
                 break
             time.sleep(idle_s)
@@ -204,7 +393,7 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
         print(f"[{n}] job {job['id']}", flush=True)
         try:
             rep.done.append(run_job(job, server, worker, shares, catalog, cache_root, cfg, transcribe,
-                                    float(got.get("lease_s", 1800))))
+                                    float(got.get("lease_s", 1800)), reporter))
         except Exception as e:  # noqa: BLE001 - one bad clip must not stop the night
             msg = f"{type(e).__name__}: {e}"
             print(f"  ! {msg}", flush=True)
@@ -214,4 +403,5 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
                 print(f"  ! the server will {'retry it' if state == 'queued' else 'hold it for review'}", flush=True)
             except ServerError as e2:
                 print(f"  ! couldn't report the failure: {e2}", flush=True)
+        reporter.idle()
     return rep
