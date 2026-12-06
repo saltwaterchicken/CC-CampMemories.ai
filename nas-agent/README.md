@@ -53,6 +53,10 @@ Open `http://<nas-address>:8750` in any browser. It asks once for the token, the
 
 It refreshes every 10 seconds. The page itself contains no data: everything it shows comes from the API, using the token.
 
+## Tonight's videos
+
+The status page also queues edits: title, length, 1–5 variants, description, prompt, source folders from the pool, and an optional music track. Each video's variant A is made before any B. The Mac worker makes them when started with `--edits-out <folder>` (usually a NAS share for edits, mounted on the Mac). Full first-install steps: [docs/install-weekend.md](../docs/install-weekend.md).
+
 ## Live status, from anywhere
 
 `http://<nas-address>:8750/live` is a phone-friendly page that refreshes every 5 seconds. It shows:

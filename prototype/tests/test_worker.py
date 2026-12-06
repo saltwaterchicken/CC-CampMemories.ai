@@ -20,6 +20,7 @@ HERE = Path(__file__).parent
 class FakeServer:
     def __init__(self, jobs):
         self.jobs, self.calls, self.proxies = list(jobs), [], {}
+        self.results = {}  # fp -> layer -> {"version", "data"}, as the real server keeps them
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -42,10 +43,16 @@ class FakeServer:
                     return self._reply(200, {"job": fake.jobs.pop(0) if fake.jobs else None, "lease_s": 60})
                 if self.path.endswith("/fail"):
                     return self._reply(200, {"state": "queued"})
+                if self.path.endswith("/complete") and body.get("fp"):
+                    fake.results[body["fp"]] = body.get("results") or {}
                 return self._reply(200, {"ok": True, "sidecars_written": 1})
 
             def do_GET(self):
                 fake.calls.append((self.path, None))
+                if "/results/" in self.path:
+                    fp, layer = self.path.split("/")[3], self.path.split("/")[5]
+                    r = fake.results.get(fp, {}).get(layer)
+                    return self._reply(200, r) if r else self._reply(404, {"error": "no such result"})
                 if self.path.startswith("/api/speedtest"):
                     n = int(self.path.split("bytes=")[1])
                     self.send_response(200)
@@ -151,3 +158,84 @@ def test_worker_sends_a_status_report_while_working(share, tmp_path):
         fake.srv.shutdown()
     reports = [b for p, b in fake.calls if p == "/api/workers/report"]
     assert reports and reports[-1]["status"] == "stopped"
+
+
+def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
+    clip = share / "day1" / "clip.mp4"
+    fp = fingerprint(clip)
+    paths = [{"root": "Footage", "rel": "day1/clip.mp4"}]
+    index = {"id": 1, "kind": "index", "fp": fp, "paths": paths}
+    edit = {"id": 2, "kind": "edit", "fp": None, "created": 1796500000.0, "clips": [{"fp": fp, "paths": paths}],
+            "params": {"group": "g1", "title": "Week 2: Lake/Dock", "variant": "A", "seed": 0, "length": 12,
+                       "description": "For parents", "prompt": "end on the dock"}}
+    edit_b = {**edit, "id": 3, "params": {**edit["params"], "variant": "B", "seed": 1234}}
+    lost = {**edit, "id": 4, "clips": [{"fp": "0" * 24, "paths": [{"root": "Footage", "rel": "gone.mp4"}]}]}
+    fake = FakeServer([index, edit, edit_b, lost])
+    out = tmp_path / "Sherpa Edits"
+    out.mkdir()
+    orig = fake.srv.RequestHandlerClass.do_POST
+
+    def keep_fp(h):  # the real server knows which clip a job is for; the stand-in learns it from the job id
+        if h.path == "/api/jobs/1/complete":
+            body = json.loads(h.rfile.read(int(h.headers["Content-Length"])))
+            fake.results[fp] = body["results"]
+            fake.calls.append((h.path, body))
+            return h._reply(200, {"ok": True, "sidecars_written": 1})
+        return orig(h)
+    fake.srv.RequestHandlerClass.do_POST = keep_fp
+    try:
+        rep = work(Server(fake.url, "t"), {"Footage": share}, Catalog(tmp_path / "s.sqlite"), tmp_path / "cache",
+                   Config(), worker="test-mac", transcribe=False, edits_out=out, report_every=0)
+        assert rep.done == ["clip.mp4", "Week 2: Lake/Dock A", "Week 2: Lake/Dock B"]
+        assert [j for j, _ in rep.failed] == ["4"] and "none of this edit's clips" in rep.failed[0][1]
+        claims = [b for p, b in fake.calls if p == "/api/jobs/claim"]
+        assert claims[0]["kinds"] == ["index", "edit"]
+        folder = next(out.iterdir())
+        assert folder.name.endswith(" Week 2 Lake Dock")                 # dated, and safe on any share
+        a = folder / "Week 2 Lake Dock A"
+        assert (a / "Week 2 Lake Dock A.mp4").stat().st_size > 10_000 and (a / "Week 2 Lake Dock A.fcpxml").exists()
+        text = (a / "report.md").read_text()
+        assert text.startswith("# Week 2: Lake/Dock, variant A") and "end on the dock" in text
+        b_data = [b for p, b in fake.calls if p == "/api/jobs/3/complete"][0]["results"]["edit"]["data"]
+        assert b_data["length"] > 12 * 0.7                    # too few moments left to avoid A's: B shares them
+        assert b_data["reused"] and "Shares moments" in (folder / "Week 2 Lake Dock B" / "report.md").read_text()
+        (done,) = [b for p, b in fake.calls if p == "/api/jobs/2/complete"]
+        data = done["results"]["edit"]["data"]
+        assert data["folder"] == f"{folder.name}/Week 2 Lake Dock A" and data["clips"] >= 1 and data["restored"] == 0
+
+        # Another Mac (a new catalog and cache) makes the next variant from the server's copy of the analysis.
+        fake.jobs = [{**edit_b, "id": 5, "params": {**edit_b["params"], "group": "g2", "variant": "C"}}]
+        rep = work(Server(fake.url, "t"), {"Footage": share}, Catalog(tmp_path / "other.sqlite"), tmp_path / "cache2",
+                   Config(), worker="other-mac", transcribe=False, edits_out=out, report_every=0)
+        assert rep.done == ["Week 2: Lake/Dock C"], rep.failed
+        (done,) = [b for p, b in fake.calls if p == "/api/jobs/5/complete"]
+        assert done["results"]["edit"]["data"]["restored"] == 1
+        assert not (tmp_path / "cache2" / fp / "proxy.mp4").exists()        # rebuilt, not analyzed again
+    finally:
+        fake.srv.shutdown()
+    assert sorted(p.name for p in share.rglob("*")) == ["clip.mp4", "day1"]  # nothing written beside the footage
+
+
+def test_worker_waits_for_unmounted_shares(tmp_path):
+    from sherpa.worker import shares_missing
+    empty = tmp_path / "Footage"
+    empty.mkdir()
+    full = tmp_path / "Edits"
+    full.mkdir()
+    (full / "x").write_text("")
+    assert shares_missing({"Footage": empty, "Edits": full, "Gone": tmp_path / "nope"}) == ["Footage", "Gone"]
+
+
+def test_service_plist_runs_the_installed_copy(tmp_path):
+    import argparse
+    import plistlib
+
+    from sherpa import service
+    args = argparse.Namespace(server="http://nas:8750", share=["Footage=/Volumes/Footage"], edits_out="/Volumes/Sherpa Edits",
+                              season="2026", name=None, no_transcribe=False)
+    p = plistlib.loads(plistlib.dumps(service.plist(args)))
+    prog = p["ProgramArguments"]
+    assert prog[0].endswith("CCVideoSherpa/worker/venv/bin/sherpa") and "Documents" not in prog[0]
+    assert prog[1:3] == ["worker", "--watch"] and "--edits-out" in prog and "/Volumes/Sherpa Edits" in prog
+    assert prog[prog.index("--token-file") + 1] == str(service.TOKEN)     # never the token itself
+    assert p["KeepAlive"] and p["RunAtLoad"] and "/opt/homebrew/bin" in p["EnvironmentVariables"]["PATH"]

@@ -25,6 +25,13 @@ POST /api/jobs/<id>/complete              {"worker": ..., "results": {"<layer>":
                                           index jobs: the results are also written to .sherpa beside the clip
 POST /api/jobs/<id>/fail                  {"worker": ..., "error": "..."}  retried once, then "review"
 POST /api/jobs/<id>/retry                 puts a "review" or "done" job back in the queue
+POST /api/jobs/<id>/cancel                takes a waiting (or held) job out of the queue
+GET  /api/edits                           tonight's videos and their variants, newest first
+POST /api/edits                           {"title", "description", "prompt", "length", "sources": [{"root", "path"}],
+                                           "variants": 1-5, "music": id or null, "camp_sound"}  one job per variant;
+                                           every video's A runs before any B. Claimed edit jobs carry their clips.
+PUT  /api/music?name=song.mp3             a music track for edits, raw bytes (up to 300 MB) -> {"id"}
+GET  /api/music/<id>                      the track, for the Mac
 GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
 POST /api/wake                            send Wake-on-LAN to the Mac now
@@ -38,6 +45,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import secrets
 import logging
 import math
 import os
@@ -61,6 +69,12 @@ MAX_SPEEDTEST = 64 * 1024 * 1024
 MAX_REPORT = 32 * 1024
 FP = r"([0-9a-f]{24})"
 PROXY_ROUTE = re.compile(rf"/api/clips/{FP}/proxy")
+MUSIC_EXT = ("mp3", "m4a", "aac", "wav", "aif", "aiff", "flac")
+MUSIC_ID = re.compile(rf"[0-9a-f]{{16}}\.(?:{'|'.join(MUSIC_EXT)})")
+MUSIC_ROUTE = re.compile(rf"/api/music/({MUSIC_ID.pattern})")
+MAX_MUSIC = 300 * 1024 * 1024
+VARIANTS = "ABCDE"
+CAMP_SOUND = ("duck", "low", "mute")
 
 
 # Random bytes, so nothing along the way can compress the speed test and flatter the result.
@@ -98,6 +112,9 @@ class App:
             ("POST", re.compile(r"/api/jobs/(\d+)/complete"), self.complete),
             ("POST", re.compile(r"/api/jobs/(\d+)/fail"), self.fail),
             ("POST", re.compile(r"/api/jobs/(\d+)/retry"), self.retry),
+            ("POST", re.compile(r"/api/jobs/(\d+)/cancel"), self.cancel),
+            ("GET", re.compile(r"/api/edits"), self.edits),
+            ("POST", re.compile(r"/api/edits"), self.add_edit),
             ("GET", re.compile(r"/api/problems"), self.problems),
             ("POST", re.compile(r"/api/scan"), self.scan),
             ("POST", re.compile(r"/api/wake"), self.wake),
@@ -201,6 +218,9 @@ class App:
             if job["clip"]:
                 pooled = self.store.pooled_paths(job["fp"])
                 job["paths"] = pooled + [p for p in job["clip"]["paths"] if p not in pooled]
+            if job["kind"] == "edit":
+                found = self.store.indexed_clips_under(job["params"].get("sources") or [])
+                job["clips"] = [{"fp": fp, "paths": paths} for fp, paths in found.items()]
         return {"job": job, "lease_s": self.settings.lease_s}
 
     def _job_call(self, fn, job_id):
@@ -235,6 +255,94 @@ class App:
     def retry(self, job_id, query, body):
         self._job_call(lambda: self.store.retry(int(job_id), now()), job_id)
         return {"ok": True}
+
+    def cancel(self, job_id, query, body):
+        self._job_call(lambda: self.store.cancel(int(job_id)), job_id)
+        return {"ok": True}
+
+    # --- edits -------------------------------------------------------------------------
+
+    def add_edit(self, query, body):
+        """One video for tonight: one edit job per variant. Variant A of every video runs before any B."""
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise ApiError(400, "an edit needs a title")
+        try:
+            length = float(body.get("length") or 60)
+            variants = int(body.get("variants") or 1)
+        except (TypeError, ValueError):
+            raise ApiError(400, "length and variants must be numbers") from None
+        if not 5 <= length <= 1800:
+            raise ApiError(400, "length must be 5 to 1800 seconds")
+        if not 1 <= variants <= len(VARIANTS):
+            raise ApiError(400, f"variants must be 1 to {len(VARIANTS)}")
+        shares = {p.name for p in self.settings.roots()}
+        sources = []
+        for src in body.get("sources") or []:
+            if not isinstance(src, dict) or src.get("root") not in shares or not isinstance(src.get("path", ""), str):
+                raise ApiError(400, f"unknown source {src!r}")
+            if ".." in src.get("path", "").split("/"):
+                raise ApiError(400, "bad source path")
+            sources.append({"root": src["root"], "path": src.get("path", "").strip("/")})
+        music = body.get("music") or None
+        if music is not None and not (isinstance(music, str) and MUSIC_ID.fullmatch(music)
+                                      and (self._music_dir() / music).is_file()):
+            raise ApiError(400, "unknown music track; upload it first")
+        camp = body.get("camp_sound") or "duck"
+        if camp not in CAMP_SOUND:
+            raise ApiError(400, f"camp_sound must be one of {', '.join(CAMP_SOUND)}")
+        group = secrets.token_hex(4)
+        shared = {"group": group, "title": title[:120], "description": str(body.get("description") or "")[:4000],
+                  "prompt": str(body.get("prompt") or "")[:4000], "length": length, "sources": sources,
+                  "variants": variants, "music": music, "music_name": str(body.get("music_name") or "")[:200] or None,
+                  "camp_sound": camp}
+        ids = []
+        for i in range(variants):
+            seed = 0 if i == 0 else secrets.randbelow(2 ** 31)
+            ids.append(self.store.add_job("edit", None, {**shared, "variant": VARIANTS[i], "seed": seed}, now(),
+                                          priority=10 + i))
+        return {"group": group, "jobs": ids}
+
+    def edits(self, query, body):
+        groups: dict[str, dict] = {}
+        for j in self.store.edit_jobs():
+            p = json.loads(j["params"] or "{}")
+            g = groups.setdefault(p.get("group") or f"job{j['id']}", {
+                "group": p.get("group"), "title": p.get("title"), "description": p.get("description"),
+                "prompt": p.get("prompt"), "length": p.get("length"), "sources": p.get("sources") or [],
+                "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"), "created": j["created"],
+                "variants": []})
+            g["created"] = min(g["created"], j["created"])
+            g["variants"].append({"id": j["id"], "variant": p.get("variant"), "seed": p.get("seed"), "state": j["state"],
+                                  "worker": j["worker"], "updated": j["updated"], "error": j["error"],
+                                  "output": json.loads(j["output"]) if j.get("output") else None})
+        out = sorted(groups.values(), key=lambda g: -g["created"])
+        for g in out:
+            g["variants"].sort(key=lambda v: v["variant"] or "")
+        return {"edits": out}
+
+    def _music_dir(self) -> Path:
+        return self.settings.data / "music"
+
+    def put_music(self, name: str, src, length: int) -> dict:
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in MUSIC_EXT:
+            raise ApiError(400, f"music must be one of: {', '.join(MUSIC_EXT)}")
+        d = self._music_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        mid = f"{secrets.token_hex(8)}.{ext}"
+        tmp = d / f".{mid}.part"
+        left = length
+        with tmp.open("wb") as fh:
+            while left > 0:
+                chunk = src.read(min(left, 1 << 20))
+                if not chunk:
+                    tmp.unlink(missing_ok=True)
+                    raise ApiError(400, "upload ended early")
+                fh.write(chunk)
+                left -= len(chunk)
+        tmp.rename(d / mid)
+        return {"id": mid, "name": name[:200], "bytes": length}
 
     def problems(self, query, body):
         return {"problems": self.store.problems()}
@@ -326,6 +434,29 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                 return self._send(401, {"error": "missing or wrong token"})
             if url.path == "/api/speedtest":
                 return self._speedtest(method, url)
+            if url.path == "/api/music" and method == "PUT":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if not 0 < length <= MAX_MUSIC:
+                        raise ApiError(400 if not length else 413, "music needs a Content-Length up to 300 MB")
+                    name = (parse_qs(url.query).get("name") or [""])[-1]
+                    return self._send(200, app.put_music(name, self.rfile, length))
+                except ApiError as e:
+                    self.close_connection = True
+                    return self._send(e.status, {"error": str(e)})
+            music = MUSIC_ROUTE.fullmatch(url.path)
+            if music and method == "GET":
+                f = app._music_dir() / music.group(1)
+                if not f.is_file():
+                    return self._send(404, {"error": "no such track"})
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(f.stat().st_size))
+                self.end_headers()
+                with f.open("rb") as fh:
+                    while chunk := fh.read(1 << 20):
+                        self.wfile.write(chunk)
+                return None
             proxy = PROXY_ROUTE.fullmatch(url.path)
             if method == "PUT" and proxy:
                 # A video upload: streamed straight into .sherpa, never held in memory.

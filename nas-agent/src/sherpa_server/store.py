@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS paths (
 CREATE INDEX IF NOT EXISTS paths_fp ON paths(fp);
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY, kind TEXT, fp TEXT, state TEXT, attempts INTEGER DEFAULT 0,
-    worker TEXT, lease_until REAL, created REAL, updated REAL, error TEXT, priority INTEGER DEFAULT 0, params TEXT
+    worker TEXT, lease_until REAL, created REAL, updated REAL, error TEXT, priority INTEGER DEFAULT 0, params TEXT,
+    output TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state, id);
 CREATE TABLE IF NOT EXISTS results (
@@ -76,7 +77,7 @@ class Store:
         row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
         old = int(row[0]) if row else SCHEMA_VERSION
         cols = {r[1] for r in db.execute("PRAGMA table_info(jobs)")}
-        for col, kind in (("priority", "INTEGER DEFAULT 0"), ("params", "TEXT")):
+        for col, kind in (("priority", "INTEGER DEFAULT 0"), ("params", "TEXT"), ("output", "TEXT")):
             if col not in cols:
                 db.execute(f"ALTER TABLE jobs ADD COLUMN {col} {kind}")
         if old < 2:
@@ -317,6 +318,11 @@ class Store:
     def complete(self, job_id: int, worker: str, results: dict, now: float) -> None:
         with self.write() as db:
             row = self._own(db, job_id, worker)
+            if not row["fp"]:
+                # An edit: no clip to file results under. What the Mac made (folder, files) stays with the job.
+                db.execute("UPDATE jobs SET state='done', lease_until=NULL, error=NULL, output=?, updated=? WHERE id=?",
+                           (json.dumps(results or {}), now, job_id))
+                return
             for layer, r in (results or {}).items():
                 db.execute("INSERT OR REPLACE INTO results VALUES (?,?,?,?,?)",
                            (row["fp"], layer, str(r.get("version", "")), json.dumps(r.get("data")), now))
@@ -330,13 +336,46 @@ class Store:
                        (state, error[:2000], now, job_id))
             return state
 
-    def add_job(self, kind: str, fp: str | None, params: dict | None, now: float) -> int:
+    def add_job(self, kind: str, fp: str | None, params: dict | None, now: float, priority: int | None = None) -> int:
         if kind not in PRIORITY:
             raise ValueError(f"kind must be one of {', '.join(PRIORITY)}")
         with self.write() as db:
             return db.execute("INSERT INTO jobs (kind, fp, state, priority, params, created, updated) "
                               "VALUES (?,?,'queued',?,?,?,?)",
-                              (kind, fp, PRIORITY[kind], json.dumps(params or {}), now, now)).lastrowid
+                              (kind, fp, PRIORITY[kind] if priority is None else priority, json.dumps(params or {}),
+                               now, now)).lastrowid
+
+    def cancel(self, job_id: int) -> None:
+        """Take a job that hasn't started out of the queue."""
+        with self.write() as db:
+            if db.execute("DELETE FROM jobs WHERE id=? AND state IN ('queued','review')", (job_id,)).rowcount == 0:
+                raise KeyError(job_id)
+
+    def edit_jobs(self, limit: int = 300) -> list[dict]:
+        return [dict(r) for r in self.read("SELECT * FROM jobs WHERE kind='edit' ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def indexed_clips_under(self, sources: list[dict]) -> dict[str, list[dict]]:
+        """Indexed, present clips in the given folders or files ({root, path}; path "" = the whole share),
+        or in the whole pool when sources is empty. Pooled copies of each clip come first."""
+        base = (f"SELECT DISTINCT p.fp, p.root, p.rel, {POOLED} AS pooled FROM paths p JOIN clips c ON c.fp=p.fp "
+                f"WHERE c.missing=0 AND {INDEXED}")
+        rows = []
+        if not sources:
+            rows = self.read(base + f" AND {POOLED}")
+        for src in sources:
+            root, rel = src["root"], src.get("path", "").strip("/")
+            rows += self.read(base + " AND p.root=? AND (?='' OR p.rel=? OR substr(p.rel, 1, length(?) + 1) = ? || '/')",
+                              (root, rel, rel, rel, rel))
+        out: dict[str, list[dict]] = {}
+        for r in sorted(rows, key=lambda r: -r["pooled"]):
+            paths = out.setdefault(r["fp"], [])
+            if {"root": r["root"], "rel": r["rel"]} not in paths:
+                paths.append({"root": r["root"], "rel": r["rel"]})
+        for fp in list(out):  # every copy, so the Mac can find one it has mounted
+            for p in self.read("SELECT root, rel FROM paths WHERE fp=?", (fp,)):
+                if {"root": p["root"], "rel": p["rel"]} not in out[fp]:
+                    out[fp].append({"root": p["root"], "rel": p["rel"]})
+        return out
 
     def retry(self, job_id: int, now: float) -> None:
         with self.write() as db:

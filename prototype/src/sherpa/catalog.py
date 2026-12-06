@@ -120,5 +120,11 @@ class Catalog:
              "(SELECT id FROM edits ORDER BY id DESC LIMIT ?)")
         return [(r["fp"], r["src_in"], r["src_out"]) for r in self.db.execute(q, (last_n_edits,))]
 
+    def uses_for_group(self, group: str) -> list[tuple[str, float, float]]:
+        """Source ranges used by earlier variants of one queued video, so the next variant picks others."""
+        q = ("SELECT fp, src_in, src_out FROM uses WHERE edit_id IN "
+             "(SELECT id FROM edits WHERE json_extract(params, '$.group') = ?)")
+        return [(r["fp"], r["src_in"], r["src_out"]) for r in self.db.execute(q, (group,))]
+
     def edit_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM edits").fetchone()[0]

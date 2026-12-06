@@ -6,8 +6,11 @@
   sherpa status [--season 2026]                       what's in the season: hours per day and camera
   sherpa reel <video>                                 one file in, one reel out (no season needed)
   sherpa analyze <video>                              list a single file's best moments
-  sherpa worker --server http://nas:8750 --share Footage=/Volumes/Footage
-                                                      index the clips added to the pool on the server
+  sherpa worker --server http://nas:8750 --share Footage=/Volumes/Footage [--edits-out "/Volumes/Sherpa Edits"]
+                                                      index the clips added to the pool on the server,
+                                                      and make the queued edits
+  sherpa service install --server ... --token-file ... --share ... --edits-out ...
+                                                      run the worker in the background, from login on
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import signal
 import subprocess
 import sys
@@ -52,53 +56,75 @@ def feature_loader(cache_root: Path):
     return load
 
 
+class ReelError(Exception):
+    pass
+
+
+def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: Path, out_dir: Path, *,
+             length: float, label: str, music: str | None = None, camp_sound: str = "duck", crop: bool = False,
+             used: list | None = None, seed: int = 0, name: str = "reel", record: dict | None = None,
+             log=print) -> dict:
+    """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
+    A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
+    brief. With `record` (the edit's params), the moments used are saved in the catalog."""
+    if not clips:
+        raise ReelError("Nothing to cut: no clips match.")
+    rows = catalog.moments(list(clips))
+    scored = pool_scores(rows, cfg)
+    if seed:
+        rng = random.Random(seed)
+        for m in scored:
+            m["score"] *= 1 + cfg.variant_jitter * rng.uniform(-1, 1)
+    track = slots = None
+    if music:
+        track = analyze_track(str(Path(music).expanduser().resolve()))
+        slots = cut_slots(track, *choose_section(track, length), cfg)
+        log(f"Music: {track.tempo:.0f} BPM, {len(slots)} cuts from {slots[0][0]:.1f}s")
+    edl_clips, stats = plan_pool(scored, clips, length, cfg, feature_loader(cache_root), used or [],
+                                 [b - a for a, b in slots] if slots else None)
+    if not edl_clips:
+        raise ReelError("No usable moments found (everything was too dark, blurry or already used).")
+    sources = {fp: {k: c[k] for k in ("path", "name", "day", "camera", "probe", "crop")} for fp, c in clips.items()}
+    if not crop:
+        for s in sources.values():
+            s["crop"] = {"top": 0, "bottom": 0}
+    edl = make_edl(sources, edl_clips, length, "pool-heuristic-v1")
+    if track:
+        add_music(edl, track, slots[:len(edl_clips)], cache_root, camp_sound, cfg)
+        if len(edl_clips) < len(slots):
+            log(f"Only {len(edl_clips)} of {len(slots)} music cuts could be filled; the reel is shorter.")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "edl.json").write_text(json.dumps(edl, indent=2))
+    (out_dir / f"{name}.fcpxml").write_text(to_fcpxml(edl, label))
+    o = edl["output"]
+    log(f"Rendering {len(edl_clips)} clips from {len(edl['sources'])} file(s), {edl['length']:.1f}s "
+        f"at {o['width']}x{o['height']}")
+    render(edl, out_dir / f"{name}.mp4", cfg)
+    (out_dir / "report.md").write_text(report(edl, stats, clips, rows, crop, cfg))
+    if record is not None:
+        catalog.record_edit(label, edl["length"], str(out_dir), record, edl_clips)
+    return {"out_dir": out_dir, "length": edl["length"], "clips": edl_clips, "sources": len(edl["sources"]),
+            "files": [f"{name}.mp4", f"{name}.fcpxml", "report.md", "edl.json"]}
+
+
 def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, cfg: Config, args,
               label: str, record: bool) -> int:
     """Plan, render and report a reel from the given clips (all clips in the catalog if fps is None)."""
-    cache_root = Path(args.cache)
     clips = {c["fp"]: c for c in catalog.clips(days) if fps is None or c["fp"] in fps}
-    if not clips:
-        print("Nothing to cut: no clips match.", file=sys.stderr)
-        return 1
-    rows = catalog.moments(list(clips))
-    scored = pool_scores(rows, cfg)
     used = [] if getattr(args, "allow_reuse", True) else catalog.recent_uses(cfg.reuse_cooldown_edits)
-    track = slots = None
-    if args.music:
-        track = analyze_track(str(Path(args.music).expanduser().resolve()))
-        slots = cut_slots(track, *choose_section(track, args.length), cfg)
-        print(f"Music: {track.tempo:.0f} BPM, {len(slots)} cuts from {slots[0][0]:.1f}s", flush=True)
-    edl_clips, stats = plan_pool(scored, clips, args.length, cfg, feature_loader(cache_root), used,
-                                 [b - a for a, b in slots] if slots else None)
-    if not edl_clips:
-        print("No usable moments found (everything was too dark, blurry or already used).", file=sys.stderr)
-        return 1
-    sources = {fp: {k: c[k] for k in ("path", "name", "day", "camera", "probe", "crop")} for fp, c in clips.items()}
-    crop_on = (cfg.crop_burnins or args.crop_burnins) and not args.no_crop_burnins
-    if not crop_on:
-        for s in sources.values():
-            s["crop"] = {"top": 0, "bottom": 0}
-    edl = make_edl(sources, edl_clips, args.length, "pool-heuristic-v1")
-    if track:
-        add_music(edl, track, slots[:len(edl_clips)], cache_root, args.camp_sound, cfg)
-        if len(edl_clips) < len(slots):
-            print(f"Only {len(edl_clips)} of {len(slots)} music cuts could be filled; the reel is shorter.")
-
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     out_dir = Path(args.out).expanduser() / f"{label}_reel_{stamp}"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "edl.json").write_text(json.dumps(edl, indent=2))
-    (out_dir / "reel.fcpxml").write_text(to_fcpxml(edl, f"{label} reel {stamp}"))
-    o = edl["output"]
-    print(f"Rendering {len(edl_clips)} clips from {len(edl['sources'])} file(s), {edl['length']:.1f}s "
-          f"at {o['width']}x{o['height']}", flush=True)
-    render(edl, out_dir / "reel.mp4", cfg)
-    (out_dir / "report.md").write_text(report(edl, stats, clips, rows, crop_on, cfg))
-    if record:
-        catalog.record_edit(f"{label} reel {stamp}", edl["length"], str(out_dir), {"length": args.length, "days": days},
-                            edl_clips)
+    crop_on = (cfg.crop_burnins or args.crop_burnins) and not args.no_crop_burnins
+    try:
+        made = cut_reel(catalog, clips, cfg, Path(args.cache), out_dir, length=args.length, label=f"{label} reel {stamp}",
+                        music=args.music, camp_sound=args.camp_sound, crop=crop_on, used=used,
+                        record={"length": args.length, "days": days} if record else None,
+                        log=lambda m: print(m, flush=True))
+    except ReelError as e:
+        print(e, file=sys.stderr)
+        return 1
     print(f"\nDone -> {out_dir}")
-    for c in edl_clips:
+    for c in made["clips"]:
         print(f"  {c['day']} {c['camera']:<12} {c['name'][:38]:<38} {c['src_in']:8.2f}-{c['src_out']:<8.2f} "
               f"score {c['score']:.2f}  {c['reason']}")
     return 0
@@ -260,10 +286,15 @@ def cmd_worker(args) -> int:
     shares = {}
     for s in args.share or []:
         name, sep, path = s.partition("=")
-        if not sep or not Path(path).expanduser().is_dir():
+        # With --watch (the background service) a share may not be mounted yet: the worker waits for it.
+        if not sep or not (args.watch or Path(path).expanduser().is_dir()):
             print(f"sherpa worker: --share needs NAME=FOLDER with a folder that exists, not {s!r}", file=sys.stderr)
             return 2
         shares[name] = Path(path).expanduser()
+    edits_out = Path(args.edits_out).expanduser() if args.edits_out else None
+    if edits_out and not args.watch and not edits_out.is_dir():
+        print(f"sherpa worker: --edits-out {edits_out} isn't a folder (is the share mounted?)", file=sys.stderr)
+        return 2
     cat = Catalog(season_path(Path(args.cache), args.season))
     t0 = time.time()
 
@@ -275,7 +306,7 @@ def cmd_worker(args) -> int:
     signal.signal(signal.SIGTERM, on_term)
     try:
         rep = work(Server(args.server, token), shares, cat, Path(args.cache), Config(), worker=args.name,
-                   transcribe=not args.no_transcribe, watch=args.watch, limit=args.limit)
+                   transcribe=not args.no_transcribe, watch=args.watch, limit=args.limit, edits_out=edits_out)
     except ServerError as e:
         print(f"sherpa worker: {e}", file=sys.stderr)
         return 1
@@ -283,7 +314,7 @@ def cmd_worker(args) -> int:
         print("\nsherpa worker: stopped. A job it was working on goes back to the queue when its claim runs out.",
               file=sys.stderr)
         return 130
-    print(f"\nIndexed {len(rep.done)} clip(s) in {time.time() - t0:.0f}s"
+    print(f"\nFinished {len(rep.done)} job(s) in {time.time() - t0:.0f}s"
           + (f"; {len(rep.failed)} failed" if rep.failed else "") + (". The queue is empty." if not args.limit else "."))
     return 1 if rep.failed and not rep.done else 0
 
@@ -357,8 +388,13 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--watch", action="store_true", help="keep waiting for new jobs instead of stopping when done")
     w.add_argument("--limit", type=int, default=0, help="stop after this many jobs")
     w.add_argument("--no-transcribe", action="store_true", help="skip speech-to-text")
+    w.add_argument("--edits-out", help="make the queued edits too, into this folder (e.g. a NAS share for edits, "
+                                       "mounted on this Mac); without it, the worker only indexes")
     common(w)
     w.set_defaults(func=cmd_worker)
+
+    from .service import add_parser as service_parser
+    service_parser(sub, common)
 
     args = p.parse_args(argv)
     for attr in ("video",):

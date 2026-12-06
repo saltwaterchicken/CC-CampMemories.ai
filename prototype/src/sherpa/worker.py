@@ -8,6 +8,11 @@ For each job:
   3. upload the 540p proxy, then the results. The server keeps them in its catalog and writes both into
      the hidden .sherpa folder beside the clip. The original file is only ever read.
 
+With an edits folder (--edits-out, usually a NAS share mounted on the Mac), it also takes edit jobs once the
+indexing is done: it cuts the queued video from the clips the server names, renders it, and writes the MP4,
+the Final Cut/Resolve XML and a report into "<edits folder>/<date> <title>/<title> <variant>/". A clip this
+Mac never indexed is rebuilt from the server's copy of its analysis instead of being analyzed again.
+
 A failed job is reported to the server, which retries it once and then holds it for review.
 
 While it runs, a reporter tells the server every 30 seconds what this Mac is doing and how the link to the
@@ -21,13 +26,17 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import socket
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +47,8 @@ from .config import Config
 from .ingest import analysis_version, analyze_clip
 from . import __version__
 from .media import ClipCache, fingerprint, probe
+
+EDIT_RESULT_VERSION = "1"
 
 LAYERS_VERSION = 1
 
@@ -106,6 +117,20 @@ class Server:
         except (urllib.error.URLError, OSError) as e:
             raise ServerError(f"speed test: {getattr(e, 'reason', e)}") from None
         return down, up
+
+    def download(self, path: str, dest: Path) -> Path:
+        req = urllib.request.Request(self.url.rstrip("/") + path, headers={"Authorization": f"Bearer {self.token}"})
+        tmp = dest.with_name(f".{dest.name}.part")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r, tmp.open("wb") as fh:
+                while chunk := r.read(1 << 20):
+                    fh.write(chunk)
+        except urllib.error.HTTPError as e:
+            raise ServerError(f"GET {path}: {e.code}") from None
+        except (urllib.error.URLError, OSError) as e:
+            raise ServerError(f"can't reach the server at {self.url}: {getattr(e, 'reason', e)}") from None
+        tmp.rename(dest)
+        return dest
 
     def upload(self, path: str, file: Path):
         with file.open("rb") as fh:
@@ -213,15 +238,19 @@ class Reporter:
         self.thread = threading.Thread(target=self.run, daemon=True, name="reporter")
 
     # what the worker loop tells it
-    def working(self, job_id: int, clip: str, stage: str) -> None:
+    def working(self, job_id: int, clip: str, stage: str, status: str = "indexing") -> None:
         with self.lock:
-            self.status = "indexing"
+            self.status = status
             since = self.job["since"] if self.job and self.job["id"] == job_id and self.job["stage"] == stage else time.time()
             self.job = {"id": job_id, "clip": clip, "stage": stage, "since": since}
 
     def idle(self) -> None:
         with self.lock:
             self.status, self.job = "idle", None
+
+    def waiting(self, why: str) -> None:
+        with self.lock:
+            self.status, self.job = f"waiting: {why}", None
 
     def measured(self, kind: str, value: float | None) -> None:
         if value is None:
@@ -300,8 +329,9 @@ class Reporter:
 
 
 class _NoReport:
-    def working(self, *a): pass
+    def working(self, *a, **k): pass
     def idle(self): pass
+    def waiting(self, why): pass
     def measured(self, *a): pass
 
 
@@ -366,22 +396,185 @@ def run_job(job: dict, server: Server, worker: str, shares: dict[str, Path], cat
     return src.name
 
 
+# --- edits ------------------------------------------------------------------------------------
+
+def restore_clip(server: Server, fp: str, path: Path, catalog: Catalog, cache_root: Path) -> None:
+    """Put a clip another Mac (or an older catalog) indexed into this Mac's catalog and cache, from the
+    server's copy of its analysis, so it can be cut without analyzing it again."""
+    clip = server.call("GET", f"/api/clips/{fp}/results/clip")["data"]
+    rows = decode_rows(server.call("GET", f"/api/clips/{fp}/results/moments")["data"])
+    try:
+        files = server.call("GET", f"/api/clips/{fp}/results/cache")["data"]
+    except ServerError:
+        files = {}
+    cache = ClipCache(cache_root, fp)
+    for name, data in files.items():
+        if "/" in name or name.startswith("."):
+            continue
+        if name.endswith(".npy"):
+            (cache.dir / name).write_bytes(base64.b64decode(data["base64"]))
+        elif name.endswith(".json"):
+            (cache.dir / name).write_text(json.dumps(data))
+    catalog.put_clip({**clip, "path": str(path), "name": path.name}, rows)
+
+
+def safe_name(s: str) -> str:
+    """A title as a folder name on any share (no slashes or characters SMB refuses)."""
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", s).strip(" .")
+    return re.sub(r"\s+", " ", s)[:80] or "Untitled"
+
+
+def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], catalog: Catalog, cache_root: Path,
+             cfg: Config, out_root: Path, lease_s: float, report=None) -> str:
+    from .cli import ReelError, cut_reel  # the CLI owns the reel pipeline; imported here to keep startup light
+
+    report = report or _NoReport()
+    p = job["params"]
+    title, variant = p.get("title") or f"Edit {job['id']}", p.get("variant") or "A"
+    label = f"{title} {variant}"
+    report.working(job["id"], label, "gathering clips", "editing")
+    print(f"  {label}: {len(job.get('clips') or [])} clip(s) to draw from", flush=True)
+    with Heartbeat(server, job["id"], worker, max(10.0, min(lease_s / 3, 300.0))):
+        clips, missing, restored = {}, [], 0
+        for c in job.get("clips") or []:
+            try:
+                src = local_path(c, shares)
+            except FileNotFoundError:
+                missing.append(c["paths"][0]["rel"] if c.get("paths") else c["fp"])
+                continue
+            have = catalog.clip(c["fp"])
+            if have is None:
+                restore_clip(server, c["fp"], src, catalog, cache_root)
+                restored += 1
+            elif have["path"] != str(src):
+                catalog.update_path(c["fp"], str(src))
+            clips[c["fp"]] = catalog.clip(c["fp"])
+        if restored:
+            A.log(f"rebuilt {restored} clip(s) from the server's analysis")
+        if missing:
+            A.log(f"{len(missing)} clip(s) not found on this Mac's shares, left out: {', '.join(missing[:5])}")
+        if not clips:
+            raise FileNotFoundError("none of this edit's clips are indexed and reachable from this Mac"
+                                    + (f" (not found: {', '.join(missing[:5])})" if missing else ""))
+        music = None
+        if p.get("music"):
+            report.working(job["id"], label, "fetching the music", "editing")
+            d = cache_root / "music"
+            d.mkdir(parents=True, exist_ok=True)
+            music = d / p["music"]
+            if not music.exists():
+                server.download(f"/api/music/{p['music']}", music)
+        when = datetime.fromtimestamp(job.get("created") or time.time()).strftime("%Y-%m-%d")
+        folder = Path(f"{when} {safe_name(title)}") / safe_name(label)
+        out_dir = out_root / folder
+        report.working(job["id"], label, "cutting and rendering", "editing")
+        group = p.get("group") or f"job{job['id']}"
+        used = catalog.uses_for_group(group)
+        kw = dict(length=float(p.get("length") or 60), label=label, music=str(music) if music else None,
+                  camp_sound=p.get("camp_sound") or "duck", crop=False, seed=int(p.get("seed") or 0),
+                  name=safe_name(label), log=lambda m: print(f"  {m}", flush=True))
+        reused = False
+        try:
+            made = cut_reel(catalog, clips, cfg, cache_root, out_dir, used=used, **kw)
+            # A small pool: avoiding earlier variants' moments leaves a short cut. Share them instead.
+            reused = bool(used) and made["length"] < cfg.variant_min_share * kw["length"]
+        except ReelError:
+            if not used:
+                raise
+            reused = True  # the earlier variants took every usable moment; share them rather than fail
+        if reused:
+            print("  too few unused moments; sharing the earlier variants' moments", flush=True)
+            made = cut_reel(catalog, clips, cfg, cache_root, out_dir, used=[], **kw)
+        catalog.record_edit(label, made["length"], str(out_dir), {"group": group, "variant": variant, "title": title},
+                            made["clips"])
+        brief = [f"# {title}, variant {variant}", "",
+                 f"- Length asked: {kw['length']:.0f} s; made: {made['length']:.1f} s from {len(made['clips'])} clips",
+                 f"- Seed: {kw['seed']}" + (" (the plain cut)" if not kw["seed"] else ""),
+                 f"- Music: {p.get('music_name') or 'none'}" + (f"; camp sound: {kw['camp_sound']}" if music else ""),
+                 f"- Clips drawn from: {len(clips)}" + (f"; {len(missing)} not found on this Mac" if missing else "")
+                 + (f"; {restored} rebuilt from the server" if restored else ""),
+                 "- Shares moments with earlier variants (there weren't enough for a different cut)" if reused else
+                 "- Avoids the moments earlier variants of this video used"]
+        if p.get("description"):
+            brief += ["", "## Description", "", p["description"]]
+        if p.get("prompt"):
+            brief += ["", "## Prompt (saved; it doesn't steer the cut yet)", "", p["prompt"]]
+        rp = out_dir / "report.md"
+        rp.write_text("\n".join(brief) + "\n\n" + rp.read_text())
+        report.working(job["id"], label, "sending results", "editing")
+        server.call("POST", f"/api/jobs/{job['id']}/complete", {"worker": worker, "results": {"edit": {
+            "version": EDIT_RESULT_VERSION,
+            "data": {"folder": str(folder), "files": made["files"], "length": made["length"],
+                     "clips": len(made["clips"]), "sources": made["sources"], "missing": len(missing),
+                     "restored": restored, "reused": reused}}}})
+    A.log(f"edit saved in {out_dir}")
+    return label
+
+
+class KeepAwake:
+    """Holds off idle sleep while a job runs (macOS caffeinate), so the Mac sleeps again when the queue is empty."""
+
+    def __enter__(self):
+        self.p = None
+        if sys.platform == "darwin" and shutil.which("caffeinate"):
+            try:
+                self.p = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+            except OSError:
+                self.p = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.p:
+            self.p.terminate()
+
+
+def shares_missing(shares: dict[str, Path]) -> list[str]:
+    """Shares that aren't mounted right now (an empty mount point counts as not mounted)."""
+    out = []
+    for name, p in shares.items():
+        try:
+            if not p.is_dir() or not any(p.iterdir()):
+                out.append(name)
+        except OSError:
+            out.append(name)
+    return out
+
+
 def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: Path, cfg: Config, *,
          worker: str | None = None, transcribe: bool = True, watch: bool = False, limit: int = 0,
-         idle_s: float = 60.0, report_every: float = 30.0) -> WorkerReport:
-    """Work through the server's index jobs. Stops when the queue is empty, unless watch is set.
-    report_every=0 turns off status reports to the server."""
+         idle_s: float = 60.0, report_every: float = 30.0, edits_out: Path | None = None) -> WorkerReport:
+    """Work through the server's index jobs, and its edit jobs too when edits_out is set. Stops when the
+    queue is empty, unless watch is set. report_every=0 turns off status reports to the server."""
     worker = worker or socket.gethostname().split(".")[0]
+    args = (server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out)
     if not report_every:
-        return _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, _NoReport())
+        return _work(*args, _NoReport())
     with Reporter(server, worker, cache_root, every=report_every) as reporter:
-        return _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, reporter)
+        return _work(*args, reporter)
 
 
-def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, reporter) -> WorkerReport:
+def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out,
+          reporter) -> WorkerReport:
     rep = WorkerReport()
+    kinds = ["index", "edit"] if edits_out else ["index"]
+    told = ""
     while not limit or len(rep.done) + len(rep.failed) < limit:
-        got = server.call("POST", "/api/jobs/claim", {"worker": worker, "kinds": ["index"]})
+        gone = shares_missing({**shares, **({"edits folder": edits_out} if edits_out else {})}) if watch else []
+        if edits_out and not watch and not edits_out.is_dir():
+            gone = ["edits folder"]
+        if gone:
+            # A share that isn't mounted (after a reboot, or a network drop) would fail every job: wait instead.
+            msg = "not mounted: " + ", ".join(gone)
+            if msg != told:
+                print(f"  waiting: {msg}", flush=True)
+                told = msg
+            reporter.waiting(msg)
+            if not watch:
+                break
+            time.sleep(idle_s)
+            continue
+        told = ""
+        got = server.call("POST", "/api/jobs/claim", {"worker": worker, "kinds": kinds})
         job = got.get("job")
         if job is None:
             reporter.idle()
@@ -390,10 +583,16 @@ def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, l
             time.sleep(idle_s)
             continue
         n = len(rep.done) + len(rep.failed) + 1
-        print(f"[{n}] job {job['id']}", flush=True)
+        print(f"[{n}] {job.get('kind', 'index')} job {job['id']}", flush=True)
+        lease = float(got.get("lease_s", 1800))
         try:
-            rep.done.append(run_job(job, server, worker, shares, catalog, cache_root, cfg, transcribe,
-                                    float(got.get("lease_s", 1800)), reporter))
+            with KeepAwake():
+                if job.get("kind") == "edit":
+                    rep.done.append(run_edit(job, server, worker, shares, catalog, cache_root, cfg, edits_out, lease,
+                                             reporter))
+                else:
+                    rep.done.append(run_job(job, server, worker, shares, catalog, cache_root, cfg, transcribe, lease,
+                                            reporter))
         except Exception as e:  # noqa: BLE001 - one bad clip must not stop the night
             msg = f"{type(e).__name__}: {e}"
             print(f"  ! {msg}", flush=True)

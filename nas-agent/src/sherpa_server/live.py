@@ -35,7 +35,8 @@ def _job(store, j: dict, reports: dict) -> dict:
     params = json.loads(j["params"]) if j.get("params") else {}
     out = {"id": j["id"], "kind": j["kind"], "state": j["state"], "worker": j["worker"], "updated": j["updated"],
            "created": j["created"], "attempts": j["attempts"], "clip": store.clip_name(j["fp"]),
-           "title": params.get("title"), "error": (j["error"] or "")[:300] or None}
+           "title": (f"{params['title']} ({params['variant']})" if params.get("title") and params.get("variant")
+                     else params.get("title")), "error": (j["error"] or "")[:300] or None}
     rep = reports.get(j["worker"] or "", {})
     cur = rep.get("job") or {}
     if j["state"] == "running" and cur.get("id") == j["id"]:
@@ -72,6 +73,8 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
             why = (f"stopped its worker {_ago(m['ago_s'])} ago" if m["status"] == "stopped"
                    else f"hasn't reported for {_ago(m['ago_s'])}")
             problems.append({"level": "bad" if counts["jobs"]["queued"] else "warn", "text": f"{m['name']} {why}."})
+        elif str(m["status"] or "").startswith("waiting"):
+            problems.append({"level": "bad", "text": f"{m['name']} is {m['status']}. Mount the share on the Mac."})
     if counts["jobs"]["review"]:
         problems.append({"level": "bad", "text": f"{counts['jobs']['review']} job(s) failed twice and need a look."})
     if counts["problems"]:

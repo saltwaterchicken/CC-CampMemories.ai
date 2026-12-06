@@ -50,6 +50,31 @@ The week of 2026-12-07, at the main office, the user starts installing the three
     - The real tunnel and Access setup. It needs a domain on Cloudflare.
     - The worker doesn't run as a Mac service yet (launchd), so after a reboot it must be started by hand.
     - Edits show only once edit jobs exist.
+- **Installable version for real footage: built 2026-12-05** (`docs/install-weekend.md`). The user asked for a usable version to install on the DS420+ and test on real footage this weekend.
+  - **Choices the user made:**
+    - edits are queued on the server's web page (the SwiftUI app comes later);
+    - finished edits go to a NAS share mounted on the Mac;
+    - the server is built on the NAS from the copied `nas-agent` folder (no published image).
+  - **Server:**
+    - "Tonight's videos" panel: title, length, 1–5 variants, description, prompt, source folders from the pool, optional music upload, camp sound.
+    - `POST/GET /api/edits`, `PUT/GET /api/music`, `POST /api/jobs/<id>/cancel`.
+    - One edit job per variant. Priority 10 + variant, so every video's A comes before any B.
+    - A claimed edit job carries its indexed clips. Edit outputs are kept on the job (`jobs.output`), never on a clip.
+  - **Mac worker** (`--edits-out`):
+    - Claims edit jobs after indexing and cuts each one with the season-reel engine (`cli.cut_reel`).
+    - Variants B–E: seeded ±15% score jitter (`variant_jitter`), and they avoid earlier variants' moments. If that leaves less than 70% of the asked length (`variant_min_share`), they share moments, and the report says so.
+    - Output goes to `<edits>/<date> <title>/<title> <variant>/` (MP4, FCPXML, EDL, report with the brief).
+    - A clip this Mac never indexed is rebuilt from the server's stored analysis, not analyzed again.
+    - Keeps the Mac awake (caffeinate) only during a job. With `--watch`, it waits while a share isn't mounted.
+  - **`sherpa service install|status|uninstall`:**
+    - A launchd agent running a non-editable copy in Application Support (built from the locked dependencies, outside Documents).
+    - Starts at login and restarts if it stops. The token is in a private file, and the log is in `~/Library/Logs/CCVideoSherpa/worker.log`.
+  - **Tested on the test NAS (copies):**
+    - Queued "Evening test" (2 variants) and "Whole pool" (1) through the API. The worker made A, A, then B, each folder holding all four files, and the server shows each as done with its folder.
+    - The 5 test clips are 5–7 s each, so the reels were about 12 s against 30 s asked.
+  - **Not tried here:**
+    - The panel in the browser (signing in from the session was blocked), the service install (installing a login item was blocked), and a music track through the queue.
+    - Long clips, real 4K HEVC through the worker, and macOS network-volume permissions under launchd.
 - **Mac app look and feel: clickable mock-up, 2026-12-03** (`docs/mac-app-mockup.html`, open it in any browser). Made-up clips with drawn thumbnails; it talks to nothing.
   - First version (Ingest and Edits tabs): the user said the layout and flow weren't how they imagined it. They chose a dashboard, with the browser kept as its own tab.
   - **Second version, two big tabs:**

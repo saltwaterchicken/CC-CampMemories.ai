@@ -477,3 +477,80 @@ def test_old_link_samples_are_dropped(tmp_path):
     store.report_worker("mac", {}, [("rtt_ms", 1.0)], 1000.0)
     store.report_worker("mac", {}, [("rtt_ms", 2.0)], 1000.0 + 8 * 86400)
     assert [x["value"] for x in store.speeds(0)] == [2.0]
+
+
+def test_edit_queue_variants_music_and_outputs(env):
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "a.mov")
+    make_clip(footage / "day2" / "b.mov", color="blue")
+    settle(scan)
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    srv = make_server(app, "secret", "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def call(method, path, body=None, raw=None):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        req = urllib.request.Request(base + path, method=method, data=data, headers={"Authorization": "Bearer secret"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                b = r.read()
+                return r.status, (json.loads(b) if r.headers.get("Content-Type") == "application/json" else b)
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        assert call("POST", "/api/pool", {"root": "Footage", "paths": ["day1", "day2"]})[1]["queued"] == 2
+        assert call("POST", "/api/edits", {"title": "", "length": 60})[0] == 400
+        assert call("POST", "/api/edits", {"title": "x", "variants": 9})[0] == 400
+        assert call("POST", "/api/edits", {"title": "x", "sources": [{"root": "Nope", "path": ""}]})[0] == 400
+        assert call("POST", "/api/edits", {"title": "x", "music": "0123456789abcdef.mp3"})[0] == 400
+        assert call("PUT", "/api/music?name=song.exe", raw=b"x")[0] == 400
+
+        code, m = call("PUT", "/api/music?name=Camp%20Song.mp3", raw=b"ID3-fake-track")
+        assert code == 200 and m["id"].endswith(".mp3")
+        assert call("GET", f"/api/music/{m['id']}")[1] == b"ID3-fake-track"
+        week = call("POST", "/api/edits", {"title": "Week", "length": 45, "variants": 3, "music": m["id"],
+                                           "music_name": "Camp Song.mp3",
+                                           "sources": [{"root": "Footage", "path": "day1"}]})[1]
+        dock = call("POST", "/api/edits", {"title": "Dock", "variants": 2})[1]
+        assert len(week["jobs"]) == 3 and len(dock["jobs"]) == 2
+
+        # Indexing first, then every video's A before any B.
+        order = []
+        while True:
+            job = call("POST", "/api/jobs/claim", {"worker": "mac", "kinds": ["index", "edit"]})[1]["job"]
+            if job is None:
+                break
+            if job["kind"] == "index":
+                call("POST", f"/api/jobs/{job['id']}/complete",
+                     {"worker": "mac", "results": {"moments": {"version": "1", "data": []}}})
+                order.append("index")
+                continue
+            p = job["params"]
+            order.append(p["title"] + p["variant"])
+            names = sorted(c["paths"][0]["rel"] for c in job["clips"])
+            assert names == (["day1/a.mov"] if p["title"] == "Week" else ["day1/a.mov", "day2/b.mov"])
+            if p["title"] == "Week":
+                assert p["music"] == m["id"] and p["length"] == 45
+            if p["title"] + p["variant"] == "DockB":
+                call("POST", f"/api/jobs/{job['id']}/fail", {"worker": "mac", "error": "no usable moments"})
+                continue
+            out = {"edit": {"version": "1", "data": {"folder": f"{p['title']} {p['variant']}", "clips": 4, "length": 44.5}}}
+            assert call("POST", f"/api/jobs/{job['id']}/complete", {"worker": "mac", "results": out})[0] == 200
+        assert order == ["index", "index", "WeekA", "DockA", "WeekB", "DockB", "DockB", "WeekC"]  # a retried B is still round B
+
+        edits = call("GET", "/api/edits")[1]["edits"]
+        assert [e["title"] for e in edits] == ["Dock", "Week"]
+        week_v = edits[1]["variants"]
+        assert [v["variant"] for v in week_v] == ["A", "B", "C"] and all(v["state"] == "done" for v in week_v)
+        assert week_v[0]["output"]["edit"]["data"]["folder"] == "Week A" and week_v[0]["seed"] == 0
+        assert len({v["seed"] for v in week_v}) == 3
+        dock_b = edits[0]["variants"][1]
+        assert dock_b["state"] == "review" and dock_b["error"] == "no usable moments"
+        assert call("POST", f"/api/jobs/{dock_b['id']}/cancel")[0] == 200
+        assert len(call("GET", "/api/edits")[1]["edits"][0]["variants"]) == 1
+        assert call("POST", f"/api/jobs/{week_v[0]['id']}/cancel")[0] == 404      # finished: nothing to cancel
+        assert store.results_for(store.clips()[0]["fp"]).get("edit") is None        # edits never land on a clip
+    finally:
+        srv.shutdown()

@@ -54,6 +54,23 @@
   .chip.indexed { color: var(--accent); } .chip.review, .chip.cant { color: var(--warn); }
   .note { font-size: 13px; color: var(--muted); margin-top: 8px; }
   [hidden] { display: none !important; }
+  .eform { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; margin: 0; }
+  .eform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  .eform .wide { grid-column: 1 / -1; }
+  .eform input, .eform select, .eform textarea { flex: none; width: 100%; padding: 9px 11px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
+  .eform textarea { min-height: 64px; resize: vertical; }
+  .sources { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; color: var(--ink); }
+  .sources label { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 14px; }
+  .edit { border-top: 1px solid var(--line); padding: 12px 0; }
+  .edit:first-child { border-top: 0; }
+  .edit h3 { font-size: 15px; margin: 0; }
+  .variants { display: grid; gap: 6px; margin-top: 8px; }
+  .variant { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 14px; }
+  .variant b { width: 18px; }
+  .variant .where { color: var(--muted); font-size: 13px; word-break: break-all; }
+  .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .chip.done { color: var(--accent); } .chip.running { color: var(--ink); } .chip.queued { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -94,6 +111,38 @@
       <div class="card"><h2>Last scan</h2><div class="big" id="scan-when">–</div><div class="sub" id="scan-sub"></div></div>
       <div class="card"><h2>Wake the Mac</h2><div id="wake"></div></div>
     </div>
+
+    <section class="card" id="edits-card">
+      <h2>Tonight's videos</h2>
+      <form class="eform" id="edit-form">
+        <label>Title<input id="e-title" required maxlength="120" placeholder="Week 2 highlights"></label>
+        <label>Length
+          <select id="e-length">
+            <option value="30">30 seconds</option><option value="60" selected>1 minute</option>
+            <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
+            <option value="180">3 minutes</option><option value="300">5 minutes</option>
+          </select></label>
+        <label>Variants
+          <select id="e-variants">
+            <option value="1">1 (A)</option><option value="2">2 (A, B)</option><option value="3" selected>3 (A–C)</option>
+            <option value="4">4 (A–D)</option><option value="5">5 (A–E)</option>
+          </select></label>
+        <label class="wide">Description<textarea id="e-desc" maxlength="4000" placeholder="Who it's for and what it should feel like"></textarea></label>
+        <label class="wide">Prompt<textarea id="e-prompt" maxlength="4000" placeholder="e.g. start on the lake at sunrise, end at the campfire"></textarea>
+          <span class="note" style="margin:0">Saved with the edit for later. It doesn't steer the cut yet: the cut is chosen by the current engine (best moments, every day, night shots kept).</span></label>
+        <div class="wide"><div class="note" style="margin:0 0 6px">Source footage (folders in the pool). None ticked = the whole pool.</div>
+          <div class="sources" id="e-sources"></div></div>
+        <label>Music (optional)<input id="e-music" type="file" accept=".mp3,.m4a,.aac,.wav,.aif,.aiff,.flac,audio/*"></label>
+        <label>Camp sound under music
+          <select id="e-camp"><option value="duck">Low, spoken cues pop up</option><option value="low">Low</option>
+            <option value="mute">Muted</option></select></label>
+        <div class="wide actions"><button type="submit" id="e-submit">Queue for tonight</button>
+          <span class="sub" id="e-msg"></span></div>
+      </form>
+      <div id="edits" style="margin-top:16px"></div>
+      <p class="note">Edits run after all indexing is done. Each video's variant A is made before any B, so a short night
+        still gives one version of everything. Finished edits land in the Mac's edits folder.</p>
+    </section>
 
     <section class="card" id="browse-card">
       <h2>Add footage to the pool</h2>
@@ -423,10 +472,97 @@
     return d.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
   }
 
+  // --- tonight's videos --------------------------------------------------------------------
+  var sourcesKey = "";
+  function renderSources(pool) {
+    var key = JSON.stringify(pool);
+    if (key === sourcesKey) { return; }            // keep ticks while the page refreshes
+    var ticked = {};
+    Array.prototype.forEach.call(document.querySelectorAll("#e-sources input:checked"), function (b) { ticked[b.value] = true; });
+    sourcesKey = key;
+    var el = $("e-sources");
+    el.textContent = "";
+    if (!pool.length) { el.innerHTML = '<span class="sub">Nothing in the pool yet. Add footage below first.</span>'; return; }
+    pool.forEach(function (p) {
+      var v = JSON.stringify({ root: p.root, path: p.rel });
+      var lab = document.createElement("label");
+      var box = document.createElement("input"); box.type = "checkbox"; box.value = v; box.checked = !!ticked[v];
+      lab.appendChild(box);
+      lab.appendChild(document.createTextNode(p.root + (p.rel ? " / " + p.rel : " (whole share)")));
+      el.appendChild(lab);
+    });
+  }
+
+  var STATE = { queued: "waiting", running: "making now", done: "done", review: "failed twice" };
+  function renderEdits(list) {
+    var el = $("edits");
+    el.textContent = "";
+    if (!list.length) { el.innerHTML = '<div class="empty">No videos queued yet.</div>'; return; }
+    list.forEach(function (g) {
+      var box = document.createElement("div"); box.className = "edit";
+      var h = document.createElement("h3"); h.textContent = g.title; box.appendChild(h);
+      var meta = document.createElement("div"); meta.className = "sub";
+      var src = g.sources.length ? g.sources.map(function (s) { return s.root + (s.path ? "/" + s.path : ""); }).join(", ") : "whole pool";
+      meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") + " · queued " + fmtWhen(g.created);
+      box.appendChild(meta);
+      var vs = document.createElement("div"); vs.className = "variants";
+      g.variants.forEach(function (v) {
+        var row = document.createElement("div"); row.className = "variant";
+        var b = document.createElement("b"); b.textContent = v.variant; row.appendChild(b);
+        var chip = document.createElement("span"); chip.className = "chip " + v.state;
+        chip.textContent = STATE[v.state] || v.state; row.appendChild(chip);
+        var where = document.createElement("span"); where.className = "where";
+        var edit = v.output && v.output.edit && v.output.edit.data;
+        if (edit) { where.textContent = edit.folder + " · " + edit.clips + " clips, " + fmtLen(edit.length); }
+        else if (v.state === "review" && v.error) { where.textContent = v.error; where.className = "where warn"; }
+        else if (v.state === "running" && v.worker) { where.textContent = "on " + v.worker; }
+        row.appendChild(where);
+        if (v.state === "queued" || v.state === "review") {
+          var x = document.createElement("button"); x.className = "linkbtn"; x.type = "button";
+          x.textContent = v.state === "review" ? "Try again" : "Cancel";
+          x.addEventListener("click", function () {
+            api("/api/jobs/" + v.id + (v.state === "review" ? "/retry" : "/cancel"), "POST").then(refresh);
+          });
+          row.appendChild(x);
+        }
+        vs.appendChild(row);
+      });
+      box.appendChild(vs);
+      el.appendChild(box);
+    });
+  }
+
+  function uploadMusic(file) {
+    return fetch("/api/music?name=" + encodeURIComponent(file.name),
+                 { method: "PUT", headers: { Authorization: "Bearer " + token }, body: file })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) { throw new Error(j.error || "upload failed"); } return j; }); });
+  }
+
+  $("edit-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var title = $("e-title").value.trim();
+    if (!title) { return; }
+    var sources = Array.prototype.map.call(document.querySelectorAll("#e-sources input:checked"), function (b) { return JSON.parse(b.value); });
+    var file = $("e-music").files[0];
+    $("e-submit").disabled = true;
+    $("e-msg").textContent = file ? "Uploading the music…" : "";
+    (file ? uploadMusic(file) : Promise.resolve(null)).then(function (m) {
+      return api("/api/edits", "POST", { title: title, length: +$("e-length").value, variants: +$("e-variants").value,
+        description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
+        music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value });
+    }).then(function (r) {
+      $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
+      $("edit-form").reset(); sourcesKey = ""; refresh();
+    }).catch(function (e) { $("e-msg").textContent = "Didn't queue: " + e.message; })
+      .then(function () { $("e-submit").disabled = false; });
+  });
+
   var timer = null;
   function refresh() {
-    Promise.all([api("/api/status"), api("/api/clips?order=newest&limit=25"), api("/api/problems")])
-      .then(function (r) { render(r[0], r[1].clips, r[2].problems); return loadBrowse(); })
+    Promise.all([api("/api/status"), api("/api/clips?order=newest&limit=25"), api("/api/problems"), api("/api/pool"),
+                 api("/api/edits")])
+      .then(function (r) { render(r[0], r[1].clips, r[2].problems); renderSources(r[3].pool); renderEdits(r[4].edits);
+                           return loadBrowse(); })
       .catch(function (e) {
         if (e.message === "token") { showLogin("That token didn't work."); }
         else { $("subtitle").textContent = "Can't reach the server (" + e.message + "). Retrying…"; }
