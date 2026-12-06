@@ -117,11 +117,7 @@
       <form class="eform" id="edit-form">
         <label>Title<input id="e-title" required maxlength="120" placeholder="Week 2 highlights"></label>
         <label>Length
-          <select id="e-length">
-            <option value="30">30 seconds</option><option value="60" selected>1 minute</option>
-            <option value="90">1.5 minutes</option><option value="120">2 minutes</option>
-            <option value="180">3 minutes</option><option value="300">5 minutes</option>
-          </select></label>
+          <input id="e-length" required value="60" placeholder="45, 45s, 1:30 or 2m" title="Seconds (45), minutes:seconds (1:30), or minutes (2m). 5 s to 30 min."></label>
         <label>Variants
           <select id="e-variants">
             <option value="1">1 (A)</option><option value="2">2 (A, B)</option><option value="3" selected>3 (A–C)</option>
@@ -236,6 +232,15 @@
     s = Math.round(s || 0);
     var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(sec).padStart(2, "0");
+  }
+  // "45", "45s", "1:30", "2m", "1.5 min", "2m 30s" -> seconds; NaN if it can't be read
+  function parseLen(t) {
+    t = String(t || "").trim().toLowerCase();
+    var mmss = t.match(/^(\d+):([0-5]?\d)$/);
+    if (mmss) { return +mmss[1] * 60 + +mmss[2]; }
+    var parts = t.match(/^(?:(\d+(?:\.\d+)?)\s*m(?:in(?:ute)?s?)?)?\s*(?:(\d+(?:\.\d+)?)\s*s(?:ec(?:ond)?s?)?)?$/);
+    if (t && parts && (parts[1] || parts[2])) { return (+parts[1] || 0) * 60 + (+parts[2] || 0); }
+    return /^\d+(\.\d+)?$/.test(t) ? +t : NaN;
   }
   function fmtBytes(b) {
     var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
@@ -513,7 +518,15 @@
         chip.textContent = STATE[v.state] || v.state; row.appendChild(chip);
         var where = document.createElement("span"); where.className = "where";
         var edit = v.output && v.output.edit && v.output.edit.data;
-        if (edit) { where.textContent = edit.folder + " · " + edit.clips + " clips, " + fmtLen(edit.length); }
+        if (edit && edit.same_as) {
+          where.textContent = "Not saved: it came out the same as " + edit.same_as + " (too little footage for another cut)";
+          where.className = "where warn";
+        } else if (edit) {
+          var short = edit.length < 0.7 * g.length;
+          where.textContent = edit.folder + " · " + edit.clips + " clips, " + fmtLen(edit.length)
+            + (short ? " of " + fmtLen(g.length) + " asked: too little footage, see its report" : "");
+          if (short) { where.className = "where warn"; }
+        }
         else if (v.state === "review" && v.error) { where.textContent = v.error; where.className = "where warn"; }
         else if (v.state === "running" && v.worker) { where.textContent = "on " + v.worker; }
         row.appendChild(where);
@@ -542,12 +555,17 @@
     ev.preventDefault();
     var title = $("e-title").value.trim();
     if (!title) { return; }
+    var length = parseLen($("e-length").value);
+    if (!(length >= 5 && length <= 1800)) {
+      $("e-msg").textContent = "Length: type seconds (45), minutes:seconds (1:30) or minutes (2m), from 5 s to 30 min.";
+      return;
+    }
     var sources = Array.prototype.map.call(document.querySelectorAll("#e-sources input:checked"), function (b) { return JSON.parse(b.value); });
     var file = $("e-music").files[0];
     $("e-submit").disabled = true;
     $("e-msg").textContent = file ? "Uploading the music…" : "";
     (file ? uploadMusic(file) : Promise.resolve(null)).then(function (m) {
-      return api("/api/edits", "POST", { title: title, length: +$("e-length").value, variants: +$("e-variants").value,
+      return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
         music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value });
     }).then(function (r) {

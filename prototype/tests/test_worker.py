@@ -205,6 +205,21 @@ def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
         (done,) = [b for p, b in fake.calls if p == "/api/jobs/2/complete"]
         data = done["results"]["edit"]["data"]
         assert data["folder"] == f"{folder.name}/Week 2 Lake Dock A" and data["clips"] >= 1 and data["restored"] == 0
+        assert not text.split("\n")[2].startswith("**Shorter")   # 12 s asked, about 12 s made
+
+        # A variant that can only repeat an earlier one isn't saved; and a video far longer than the footage
+        # says why, first thing in its report. (min share > 1 makes D share moments; seed 0 makes A's cut.)
+        fake.jobs = [{**edit, "id": 6, "params": {**edit["params"], "variant": "D"}},
+                     {**edit, "id": 7, "params": {**edit["params"], "group": "g3", "title": "Long", "length": 120}}]
+        rep = work(Server(fake.url, "t"), {"Footage": share}, Catalog(tmp_path / "s.sqlite"), tmp_path / "cache",
+                   Config(variant_min_share=1.01), worker="test-mac", transcribe=False, edits_out=out,
+                   report_every=0)
+        assert rep.done == ["Week 2: Lake/Dock D", "Long A"], rep.failed
+        (d,) = [b for p, b in fake.calls if p == "/api/jobs/6/complete"]
+        assert d["results"]["edit"]["data"]["same_as"] == "Week 2: Lake/Dock A"
+        assert not (folder / "Week 2 Lake Dock D").exists()
+        long_report = next(out.glob("* Long/Long A/report.md")).read_text()
+        assert long_report.split("\n")[2].startswith("**Shorter than asked:") and "of 120 s" in long_report
 
         # Another Mac (a new catalog and cache) makes the next variant from the server's copy of the analysis.
         fake.jobs = [{**edit_b, "id": 5, "params": {**edit_b["params"], "group": "g2", "variant": "C"}}]

@@ -50,6 +50,18 @@ The week of 2026-12-07, at the main office, the user starts installing the three
     - The real tunnel and Access setup. It needs a domain on Cloudflare.
     - The worker doesn't run as a Mac service yet (launchd), so after a reboot it must be started by hand.
     - Edits show only once edit jobs exist.
+- **First install on the DS420+: 2026-12-06.**
+  - **What worked:** the server built and ran in Container Manager, listed a clip, and the Mac worker (run by hand over Wi-Fi) indexed it and made a 3-variant edit into the edits share.
+  - **Setup slips, now in the guide:**
+    - the `nas-agent` folder was copied in as a subfolder, so the build couldn't find the `Dockerfile`;
+    - placeholders like `<nas-address>` were typed literally;
+    - the space in the edits share's name split the path.
+  - **The test pool was one 48 s clip,** so the 30 s edit came out 4 s and all three variants were identical. Real use is dozens to hundreds of hours. No timings were taken: it ran over Wi-Fi.
+  - **Fixed after it:**
+    - a variant that would repeat an earlier one exactly isn't saved; the page says "same as A";
+    - an edit far shorter than asked says why at the top of its report and on the page;
+    - length is a typed field (`45`, `1:30`, `2m`), not a menu, at the user's request.
+
 - **Installable version for real footage: built 2026-12-05** (`docs/install-weekend.md`). The user asked for a usable version to install on the DS420+ and test on real footage this weekend.
   - **Choices the user made:**
     - edits are queued on the server's web page (the SwiftUI app comes later);

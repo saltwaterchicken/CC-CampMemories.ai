@@ -23,7 +23,7 @@ Plan about an hour, plus the first night of indexing.
    - **Your footage share** (for example `Footage`): nothing to change.
    - **A new share for finished edits,** for example `Sherpa Edits`. The Mac writes into it; the container doesn't need it.
    - **The `docker` share:** Container Manager creates it. Make a folder `docker/sherpa` (the app's data) and a folder `docker/sherpa-server`.
-3. **Copy the `nas-agent` folder** from the repository into `docker/sherpa-server`, for example over SMB from the Mac, or with File Station.
+3. **Copy what's inside the `nas-agent` folder** from the repository into `docker/sherpa-server`, for example over SMB from the Mac, or with File Station. `Dockerfile`, `compose.yaml`, `pyproject.toml`, `uv.lock` and `src` must sit directly in `docker/sherpa-server`, not in a `nas-agent` folder inside it. Otherwise the build fails with "unable to evaluate symlinks in Dockerfile path".
 4. **Edit `docker/sherpa-server/compose.yaml`** (Text Editor package, or on the Mac before copying). Change the lines marked `CHANGE`:
    - **Footage line:** `/volume1/Footage:/footage/Footage`. The name after `/footage/` is the share's name in Sherpa, and the Mac uses the same name below.
    - **Data line:** `/volume1/docker/sherpa:/data`.

@@ -60,13 +60,18 @@ class ReelError(Exception):
     pass
 
 
+class SameCut(ReelError):
+    """The plan repeats an earlier variant's cut exactly; args[0] names that variant."""
+
+
 def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: Path, out_dir: Path, *,
              length: float, label: str, music: str | None = None, camp_sound: str = "duck", crop: bool = False,
              used: list | None = None, seed: int = 0, name: str = "reel", record: dict | None = None,
-             log=print) -> dict:
+             same_as=None, log=print) -> dict:
     """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
     A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
-    brief. With `record` (the edit's params), the moments used are saved in the catalog."""
+    brief. With `record` (the edit's params), the moments used are saved in the catalog. `same_as(picks)` may
+    name an earlier cut the plan repeats; then SameCut is raised before anything is written or rendered."""
     if not clips:
         raise ReelError("Nothing to cut: no clips match.")
     rows = catalog.moments(list(clips))
@@ -84,6 +89,9 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
                                  [b - a for a, b in slots] if slots else None)
     if not edl_clips:
         raise ReelError("No usable moments found (everything was too dark, blurry or already used).")
+    earlier = same_as(edl_clips) if same_as else None
+    if earlier:
+        raise SameCut(earlier)
     sources = {fp: {k: c[k] for k in ("path", "name", "day", "camera", "probe", "crop")} for fp, c in clips.items()}
     if not crop:
         for s in sources.values():
@@ -104,6 +112,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     if record is not None:
         catalog.record_edit(label, edl["length"], str(out_dir), record, edl_clips)
     return {"out_dir": out_dir, "length": edl["length"], "clips": edl_clips, "sources": len(edl["sources"]),
+            "pool_s": sum(c.get("duration") or 0 for c in clips.values()), "stats": stats,
             "files": [f"{name}.mp4", f"{name}.fcpxml", "report.md", "edl.json"]}
 
 

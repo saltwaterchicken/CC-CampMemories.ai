@@ -126,5 +126,12 @@ class Catalog:
              "(SELECT id FROM edits WHERE json_extract(params, '$.group') = ?)")
         return [(r["fp"], r["src_in"], r["src_out"]) for r in self.db.execute(q, (group,))]
 
+    def cuts_for_group(self, group: str) -> list[tuple[str, list[tuple[str, float, float]]]]:
+        """Each earlier variant of one queued video: its name and the source ranges it used."""
+        q = "SELECT id, name FROM edits WHERE json_extract(params, '$.group') = ? ORDER BY id"
+        return [(e["name"], [(r["fp"], r["src_in"], r["src_out"]) for r in
+                             self.db.execute("SELECT fp, src_in, src_out FROM uses WHERE edit_id = ?", (e["id"],))])
+                for e in self.db.execute(q, (group,)).fetchall()]
+
     def edit_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM edits").fetchone()[0]

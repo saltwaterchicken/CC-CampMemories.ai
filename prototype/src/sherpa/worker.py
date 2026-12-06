@@ -426,7 +426,7 @@ def safe_name(s: str) -> str:
 
 def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], catalog: Catalog, cache_root: Path,
              cfg: Config, out_root: Path, lease_s: float, report=None) -> str:
-    from .cli import ReelError, cut_reel  # the CLI owns the reel pipeline; imported here to keep startup light
+    from .cli import ReelError, SameCut, cut_reel  # the CLI owns the reel pipeline; imported here to keep startup light
 
     report = report or _NoReport()
     p = job["params"]
@@ -484,11 +484,40 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
             reused = True  # the earlier variants took every usable moment; share them rather than fail
         if reused:
             print("  too few unused moments; sharing the earlier variants' moments", flush=True)
-            made = cut_reel(catalog, clips, cfg, cache_root, out_dir, used=[], **kw)
+            earlier = [(n, _cut_key(u)) for n, u in catalog.cuts_for_group(group)]
+
+            def same_as(picks):
+                key = _cut_key([(c["fp"], c["src_in"], c["src_out"]) for c in picks])
+                return next((n for n, k in earlier if k == key), None)
+
+            try:
+                made = cut_reel(catalog, clips, cfg, cache_root, out_dir, used=[], same_as=same_as, **kw)
+            except SameCut as e:
+                # A copy of an earlier variant is no use to anyone: say so instead of saving it.
+                # Remove what the first, shorter try wrote (only Sherpa's own files), and the folder if empty.
+                for f in ("edl.json", "report.md", f"{kw['name']}.mp4", f"{kw['name']}.fcpxml"):
+                    (out_dir / f).unlink(missing_ok=True)
+                if out_dir.is_dir() and not any(out_dir.iterdir()):
+                    out_dir.rmdir()
+                print(f"  not saved: it would be the same as {e.args[0]} (too little footage for another cut)",
+                      flush=True)
+                server.call("POST", f"/api/jobs/{job['id']}/complete", {"worker": worker, "results": {"edit": {
+                    "version": EDIT_RESULT_VERSION,
+                    "data": {"folder": None, "files": [], "length": 0, "clips": 0, "sources": 0,
+                             "missing": len(missing), "restored": restored, "reused": True,
+                             "same_as": e.args[0]}}}})
+                return label
         catalog.record_edit(label, made["length"], str(out_dir), {"group": group, "variant": variant, "title": title},
                             made["clips"])
-        brief = [f"# {title}, variant {variant}", "",
-                 f"- Length asked: {kw['length']:.0f} s; made: {made['length']:.1f} s from {len(made['clips'])} clips",
+        brief = [f"# {title}, variant {variant}", ""]
+        if made["length"] < cfg.variant_min_share * kw["length"]:
+            st = made.get("stats") or {}
+            brief += [f"**Shorter than asked: {made['length']:.0f} s of {kw['length']:.0f} s.** The sources hold "
+                      f"{_dur(made.get('pool_s') or 0)} of footage in {len(clips)} clip(s), and only "
+                      f"{len(made['clips'])} moment(s) passed the checks (no near-repeats, at most "
+                      f"{cfg.max_per_shot} per shot, picks spread apart). Add more folders to its sources, "
+                      "or ask for a shorter video.", ""]
+        brief += [f"- Length asked: {kw['length']:.0f} s; made: {made['length']:.1f} s from {len(made['clips'])} clips",
                  f"- Seed: {kw['seed']}" + (" (the plain cut)" if not kw["seed"] else ""),
                  f"- Music: {p.get('music_name') or 'none'}" + (f"; camp sound: {kw['camp_sound']}" if music else ""),
                  f"- Clips drawn from: {len(clips)}" + (f"; {len(missing)} not found on this Mac" if missing else "")
@@ -509,6 +538,16 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                      "restored": restored, "reused": reused}}}})
     A.log(f"edit saved in {out_dir}")
     return label
+
+
+def _cut_key(uses) -> frozenset:
+    """A cut's moments, to 0.1 s, so two variants with the same picks compare equal."""
+    return frozenset((fp, round(a, 1), round(b, 1)) for fp, a, b in uses)
+
+
+def _dur(s: float) -> str:
+    s = round(s)
+    return f"{s} s" if s < 120 else f"{s / 60:.0f} min" if s < 7200 else f"{s / 3600:.1f} h"
 
 
 class KeepAwake:
