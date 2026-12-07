@@ -1,7 +1,7 @@
-# CC Video Sherpa: notes for Claude Code
+# CampMemories.ai: notes for Claude Code
 
-Sherpa is an overnight editing partner. It turns real footage from a NAS into rough cuts on an Apple Silicon Mac.
-The full design is in `CC Video Sherpa Product & Technical Plan.docx` and `CC Video Sherpa Project Brief.docx`.
+CampMemories.ai is an overnight editing partner. It turns real footage from a NAS into rough cuts on an Apple Silicon Mac.
+The full design is in `CC Video Sherpa Product & Technical Plan.docx` and `CC Video Sherpa Project Brief.docx` (written under the product's old name).
 To read them, run: `textutil -convert txt -stdout "<file>.docx"`
 
 ## Session routine
@@ -12,13 +12,13 @@ To read them, run: `textutil -convert txt -stdout "<file>.docx"`
   1. Run the tests.
   2. Update `NOTES.md`.
   3. Offer to commit and push. Do it only on a yes, never to `main`.
-  4. After the push, read the CI result and report it. The repo is public, so this works without a login: `curl -s "https://api.github.com/repos/saltwaterchicken/CC-Video-Sherpa/actions/runs?branch=prototype-season-pool&per_page=1"`
+  4. After the push, read the CI result and report it. The repo is public, so this works without a login: `curl -s "https://api.github.com/repos/saltwaterchicken/CC-CampMemories.ai/actions/runs?branch=prototype-season-pool&per_page=1"`
 - Work only in this repo. Never change CC Media Sherpa or CC Frame Puller.
 
 ## Rules you must never break
 
-- **Real footage only.** Sherpa selects, trims, orders, crops, grades, captions and titles. It never generates frames, synthetic video or AI-made clips. Sample clips used for style learning are never placed in an output.
-- **Never change the original video files.** Never re-encode, overwrite, rename, move or delete them. Sherpa may write its own files beside them only inside a hidden `.sherpa` folder in the footage folder; outputs go somewhere else.
+- **Real footage only.** CampMemories.ai selects, trims, orders, crops, grades, captions and titles. It never generates frames, synthetic video or AI-made clips. Sample clips used for style learning are never placed in an output.
+- **Never change the original video files.** Never re-encode, overwrite, rename, move or delete them. CampMemories.ai may write its own files beside them only inside a hidden `.cc-index` folder in the footage folder; outputs go somewhere else.
 - **Local by default.** Cloud AI calls are opt-in, capped, and send only proxies, keyframes or transcript snippets, never originals.
 - **The NAS never transcodes or runs AI.** It stores, indexes, queues and wakes the Mac. Do not add features that depend on the test NAS's Quick Sync.
 - **Test model memory is capped at 64 GB**, even though the dev Mac has 128 GB.
@@ -30,17 +30,17 @@ To read them, run: `textutil -convert txt -stdout "<file>.docx"`
 - `prototype/`: Milestone 1, a Python command-line tool that turns one clip into a highlight reel. It is managed with `uv` and uses Python 3.12.
 - `.github/workflows/tests.yml`: at every push, runs the prototype tests on a GitHub Mac runner, and the server tests plus a Docker build (amd64 and arm64) and container run on Linux. No footage or AI models. It can't judge edit quality.
 - `nas-agent/`: the server app for the NAS. Python 3.12, standard library only, one Docker container with SQLite. Run its tests with `cd nas-agent && uv run pytest -q`.
-  - **It must stay portable:** plain Docker that runs on Synology Container Manager, UGREEN UGOS and Unraid, built for amd64 and arm64. Never use vendor APIs, paths or features. Footage shares are writable only so `.sherpa` folders can be made; `:ro` must keep working (results then stay in the catalog).
+  - **It must stay portable:** plain Docker that runs on Synology Container Manager, UGREEN UGOS and Unraid, built for amd64 and arm64. Never use vendor APIs, paths or features. Footage shares are writable only so `.cc-index` folders can be made; `:ro` must keep working (results then stay in the catalog).
   - **The pool:** clips are listed automatically but indexed only once added to the pool (status page, or `POST /api/pool`). Indexing runs before edits.
-  - **`.sherpa` folders:** only `nas-agent/src/sherpa_server/sidecar.py` writes on a footage share, and only inside `.sherpa`. Keep it that way. Tests check that originals stay byte-for-byte the same.
-  - Test NAS on this Mac: `nas-agent/scripts/test-nas.sh start <folder of COPIES> [--arm] [--read-only]` (Colima, Intel by default), then http://localhost:8750. `stop` when done. It writes `.sherpa` folders, so never point it at real footage. The copies live in `~/Library/Application Support/CCVideoSherpa/test-footage/Footage`.
-  - Mac worker: `cd prototype && uv run sherpa worker --server http://localhost:8750 --token-file "<test-nas data>/token.txt" --share Footage=<folder>`.
-  - Its `fingerprint()` must stay identical to `prototype/src/sherpa/media.py`; a test checks this.
+  - **`.cc-index` folders:** only `nas-agent/src/campmemories_server/sidecar.py` writes on a footage share, and only inside `.cc-index`. Keep it that way. Tests check that originals stay byte-for-byte the same.
+  - Test NAS on this Mac: `nas-agent/scripts/test-nas.sh start <folder of COPIES> [--arm] [--read-only]` (Colima, Intel by default), then http://localhost:8750. `stop` when done. It writes `.cc-index` folders, so never point it at real footage. The copies live in `~/Library/Application Support/CampMemories/test-footage/Footage`.
+  - Mac worker: `cd prototype && uv run campmemories worker --server http://localhost:8750 --token-file "<test-nas data>/token.txt" --share Footage=<folder>`.
+  - Its `fingerprint()` must stay identical to `prototype/src/campmemories/media.py`; a test checks this.
   - **Server page:** a switch at the top, **Add footage** (the pool as a folder tree, changes apply at once) and **Videos** (queue edits; sources picked in the same tree).
   - **Drone footage:** the NAS flags drone clips from camera metadata (`media.is_drone`: DJI and other drone tags, not DJI handhelds) and re-reads older clips in batches. Each video has a drone cap (% or minutes, default saved via `/api/settings`); the planner enforces it (`drone_cap_s`).
-  - **Edits:** the **Videos** view queues one `edit` job per variant (`POST /api/edits`); the Mac worker makes them with `--edits-out <folder>` via `cli.cut_reel`. Variants of one video go out one at a time; the claim carries `earlier` (the moments finished variants used) so any Mac can avoid them. One worker per Mac (a lock in the cache). Install guide: `docs/install-weekend.md`. Background worker: `uv run sherpa service install|status|uninstall` (launchd agent, runs a copy in Application Support).
-  - **Live status** (`/live`, `GET /api/live`, `live.py`): the Mac worker reports every 30 s (`POST /api/workers/report`) with link measurements. The view-only port (`SHERPA_VIEW_PORT`, 127.0.0.1) serves only the live page and its data, for a Cloudflare tunnel behind Access. Never add write routes or catalog data to it. Setup: `docs/remote-status.md`.
-- `docs/mac-app-mockup.html`: the clickable Mac app mock-up (made-up data). `mac-app/mockup-viewer/build.sh` wraps it in a small Mac app, "CC Video Sherpa (mock-up)", in `~/Applications`. The app carries its own copy, so rerun the build after changing the mock-up.
+  - **Edits:** the **Videos** view queues one `edit` job per variant (`POST /api/edits`); the Mac worker makes them with `--edits-out <folder>` via `cli.cut_reel`. Variants of one video go out one at a time; the claim carries `earlier` (the moments finished variants used) so any Mac can avoid them. One worker per Mac (a lock in the cache). Install guide: `docs/install-weekend.md`. Background worker: `uv run campmemories service install|status|uninstall` (launchd agent, runs a copy in Application Support).
+  - **Live status** (`/live`, `GET /api/live`, `live.py`): the Mac worker reports every 30 s (`POST /api/workers/report`) with link measurements. The view-only port (`CAMPMEMORIES_VIEW_PORT`, 127.0.0.1) serves only the live page and its data, for a Cloudflare tunnel behind Access. Never add write routes or catalog data to it. Setup: `docs/remote-status.md`.
+- `docs/mac-app-mockup.html`: the clickable Mac app mock-up (made-up data). `mac-app/mockup-viewer/build.sh` wraps it in a small Mac app, "CC CampMemories.ai (mock-up)", in `~/Applications`. The app carries its own copy, so rerun the build after changing the mock-up.
 - Planned for later: the real Mac app in `mac-app/` (Swift 6 + SwiftUI).
 
 ## Prototype commands
@@ -49,10 +49,10 @@ Run all of these from `prototype/`:
 
 - `uv sync`: installs the core dependencies.
 - `uv sync --all-extras`: adds librosa for `--music`, mlx-whisper for transcription, and SigLIP (torch) for image embeddings. First use downloads about 1.6 GB (Whisper) and 0.8 GB (SigLIP).
-- `uv run sherpa search "rock climbing" --season trial`: finds moments by description.
-- `uv run sherpa ingest <folder> --season trial`: indexes clips into a season catalog at `~/Library/Caches/CCVideoSherpa/seasons/<season>.sqlite`. Use the `trial` season for experiments.
-- `uv run sherpa season-reel --season trial --length 60`: cuts a reel from the whole pool and records which moments it used.
-- `uv run sherpa reel <video> --length 60`: builds a reel from a single file. Output goes in `./out/` by default.
+- `uv run campmemories search "rock climbing" --season trial`: finds moments by description.
+- `uv run campmemories ingest <folder> --season trial`: indexes clips into a season catalog at `~/Library/Caches/CampMemories/seasons/<season>.sqlite`. Use the `trial` season for experiments.
+- `uv run campmemories season-reel --season trial --length 60`: cuts a reel from the whole pool and records which moments it used.
+- `uv run campmemories reel <video> --length 60`: builds a reel from a single file. Output goes in `./out/` by default.
 - Real test footage is listed in `CLAUDE.local.md` (not in git). It is read-only: never move or modify it.
 - `uv run pytest`: runs the tests. The integration test builds a synthetic clip with ffmpeg.
 - `scripts/make_test_clip.sh <out.mp4>`: makes a synthetic test clip. Use it only to test the pipeline's mechanics, never to judge edit quality.
@@ -68,8 +68,8 @@ Run all of these from `prototype/`:
 
 ## Conventions
 
-- Every pipeline stage caches its result in `~/Library/Caches/CCVideoSherpa/<fingerprint>/`. A stage reruns only when its version number changes.
+- Every pipeline stage caches its result in `~/Library/Caches/CampMemories/<fingerprint>/`. A stage reruns only when its version number changes.
 - An edit plan (EDL) is plain JSON (`edl.json`). Any planner, whether heuristic, local LLM or cloud, must produce the same format, and the renderer only ever reads that format.
 - Encode with ffmpeg's VideoToolbox encoders (`hevc_videotoolbox`, `h264_videotoolbox`).
-- Keep thresholds and weights in `prototype/src/sherpa/config.py`. Do not hard-code them inside stages.
+- Keep thresholds and weights in `prototype/src/campmemories/config.py`. Do not hard-code them inside stages.
 - This Mac's disk is nearly full (about 130 GB free), so keep proxies small (540p).

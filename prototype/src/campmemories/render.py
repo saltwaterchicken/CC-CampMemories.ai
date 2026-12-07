@@ -203,7 +203,7 @@ def to_fcpxml(edl: dict, project_name: str) -> str:
 {nl.join(assets)}
   </resources>
   <library>
-    <event name="CC Video Sherpa">
+    <event name="CampMemories.ai">
       <project name={quoteattr(project_name)}>
         <sequence format="r1" duration="{rt(offset, seq_num, seq_den)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
           <spine>

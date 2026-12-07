@@ -14,11 +14,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from . import sidecar
 from .media import fingerprint, probe
 from .settings import SKIP_DIRS, VIDEO_EXT, Settings
 from .store import Store
 
-log = logging.getLogger("sherpa.scan")
+log = logging.getLogger("campmemories.scan")
 PROBLEM_RETRY_S = 6 * 3600
 
 
@@ -41,8 +42,11 @@ def root_name(root: Path) -> str:
 
 
 def walk(root: Path):
-    """Video files under root, as (relative path, size, mtime). Skips NAS system folders and hidden files."""
+    """Video files under root, as (relative path, size, mtime). Skips NAS system folders and hidden files.
+    An old `.sherpa` folder met on the way is renamed to `.cc-index` (sidecar.rename_old; nothing else moves)."""
     for dirpath, dirnames, filenames in os.walk(root):
+        if sidecar.OLD_FOLDER in dirnames and sidecar.rename_old(Path(dirpath)):
+            log.info("renamed %s/%s to %s", dirpath, sidecar.OLD_FOLDER, sidecar.FOLDER)
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in filenames:
             if name.startswith(".") or Path(name).suffix.lower() not in VIDEO_EXT:
@@ -60,7 +64,7 @@ class Scanner:
                  on_new_path: Callable[[str, str, str, float], object] | None = None):
         self.store = store
         self.settings = settings
-        self.on_new_path = on_new_path  # (root, rel, fp, now) for each file indexed: reads its .sherpa folder
+        self.on_new_path = on_new_path  # (root, rel, fp, now) for each file indexed: reads its .cc-index folder
         # (root, rel) -> (size, mtime, first time we saw it like this)
         self.pending: dict[tuple[str, str], tuple[int, float, float]] = {}
 
@@ -156,6 +160,6 @@ class Scanner:
             try:
                 self.on_new_path(name, rel, fp, now)
             except Exception:  # noqa: BLE001
-                log.exception("%s: reading its .sherpa folder failed", rel)
+                log.exception("%s: reading its .cc-index folder failed", rel)
         rep.added += 1
         self.pending.pop((name, rel), None)

@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>CC Video Sherpa (mock-up)</string>
+	<string>CC CampMemories.ai (mock-up)</string>
 	<key>CFBundleDisplayName</key>
-	<string>CC Video Sherpa (mock-up)</string>
+	<string>CC CampMemories.ai (mock-up)</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.ccvideosherpa.mockup</string>
+	<string>ai.campmemories.mockup</string>
 	<key>CFBundleExecutable</key>
-	<string>SherpaMockup</string>
+	<string>CampMemoriesMockup</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>

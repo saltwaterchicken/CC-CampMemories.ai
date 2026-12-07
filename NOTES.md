@@ -5,6 +5,12 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+**Renamed 2026-12-07: CC Video Sherpa is now CampMemories.ai.** The Mac app will be "CC CampMemories.ai" in Applications. Older entries below use the old names.
+- The command is `campmemories`. The packages are `campmemories` (Mac) and `campmemories_server` (NAS). The settings are `CAMPMEMORIES_*`, and the old `SHERPA_*` names still work.
+- The hidden folder is now `.cc-index`. The server renames old `.sherpa` folders as it scans, and still reads them on read-only shares. Sidecar JSON says `cc_index`; files that say `sherpa` are still read.
+- On the Mac, the folders are `CampMemories` and the service is `ai.campmemories.worker`. `campmemories service install` removes the old worker and moves the old folders, so nothing is indexed again.
+- The GitHub repo is now `saltwaterchicken/CC-CampMemories.ai`.
+
 **Direction set 2026-12-02:** edit quality is parked. The user called the latest reel "the best so far, but nowhere near perfect". Prompts, suggestions, scoring, style mimicking, timing and mood will be redesigned later, closer to the end of the milestones, so don't tune them now.
 
 Work now goes to the basics:

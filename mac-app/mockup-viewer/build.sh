@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds "CC Video Sherpa (mock-up).app", a window for docs/mac-app-mockup.html that can live in the Dock.
+# Builds "CC CampMemories.ai (mock-up).app", a window for docs/mac-app-mockup.html that can live in the Dock.
 # The app carries its own copy of the mock-up (macOS won't let a new app read the Documents folder
 # without asking), so run this again whenever docs/mac-app-mockup.html changes. It takes a few seconds.
 #
@@ -9,7 +9,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 dest="${1:-$HOME/Applications}"
-app="$dest/CC Video Sherpa (mock-up).app"
+app="$dest/CC CampMemories.ai (mock-up).app"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -18,7 +18,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 echo "Compiling…"
-swiftc -O -o "$app/Contents/MacOS/SherpaMockup" "$here/main.swift" -framework Cocoa -framework WebKit
+swiftc -O -o "$app/Contents/MacOS/CampMemoriesMockup" "$here/main.swift" -framework Cocoa -framework WebKit
 
 echo "Drawing the icon…"
 swift "$here/icon.swift" "$work/icon.png"

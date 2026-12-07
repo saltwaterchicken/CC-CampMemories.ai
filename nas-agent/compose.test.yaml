@@ -1,22 +1,22 @@
 # The test NAS on a Mac: the same container as compose.yaml, run by scripts/test-nas.sh.
 # Differences from a real NAS: a published port instead of host networking (no Wake-on-LAN),
-# faster scans, and a choice of processor type. The footage folder is writable (for .sherpa folders)
+# faster scans, and a choice of processor type. The footage folder is writable (for .cc-index folders)
 # unless the script is started with --read-only.
 services:
-  sherpa-server:
+  campmemories-server:
     build: .
-    platform: ${SHERPA_TEST_PLATFORM:-linux/amd64}
-    container_name: cc-video-sherpa-test
+    platform: ${CAMPMEMORIES_TEST_PLATFORM:-linux/amd64}
+    container_name: campmemories-test
     restart: unless-stopped
     ports:
       - "8750:8750"
       - "127.0.0.1:8751:8751"     # the view-only live page, reachable only from this Mac
     environment:
-      TZ: ${SHERPA_TEST_TZ:-UTC}
-      SHERPA_SCAN_INTERVAL: "15"
-      SHERPA_SETTLE: "10"
-      SHERPA_VIEW_PORT: "8751"
-      SHERPA_VIEW_HOST: "0.0.0.0"   # inside the container; the published port above keeps it on this Mac
+      TZ: ${CAMPMEMORIES_TEST_TZ:-UTC}
+      CAMPMEMORIES_SCAN_INTERVAL: "15"
+      CAMPMEMORIES_SETTLE: "10"
+      CAMPMEMORIES_VIEW_PORT: "8751"
+      CAMPMEMORIES_VIEW_HOST: "0.0.0.0"   # inside the container; the published port above keeps it on this Mac
     volumes:
-      - "${SHERPA_TEST_FOOTAGE:?footage folder}:/footage/${SHERPA_TEST_SHARE:-Footage}${SHERPA_TEST_RO:-}"
-      - "${SHERPA_TEST_DATA:?data folder}:/data"
+      - "${CAMPMEMORIES_TEST_FOOTAGE:?footage folder}:/footage/${CAMPMEMORIES_TEST_SHARE:-Footage}${CAMPMEMORIES_TEST_RO:-}"
+      - "${CAMPMEMORIES_TEST_DATA:?data folder}:/data"

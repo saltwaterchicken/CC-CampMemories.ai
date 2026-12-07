@@ -15,6 +15,13 @@ SKIP_DIRS = {"@eaDir", "@Recycle", "#recycle", "#snapshot", "$RECYCLE.BIN", "los
              ".snapshots", ".@__thumb", "@Recently-Snapshot", ".DocumentRevisions-V100", ".Spotlight-V100"}
 
 
+def with_old_names(env) -> dict[str, str]:
+    """The settings were called SHERPA_* before the rename to CampMemories.ai. An existing compose.yaml keeps
+    working: each SHERPA_X counts as CAMPMEMORIES_X unless that is set too."""
+    old = {"CAMPMEMORIES_" + k[7:]: v for k, v in env.items() if k.startswith("SHERPA_")}
+    return {**old, **env}
+
+
 @dataclass
 class Settings:
     footage: list[Path] = field(default_factory=lambda: [Path("/footage")])
@@ -49,29 +56,29 @@ class Settings:
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
-        e = os.environ if env is None else env
+        e = with_old_names(os.environ if env is None else env)
         s = cls()
-        if e.get("SHERPA_FOOTAGE"):
-            s.footage = [Path(p.strip()) for p in re.split(r"[,:]", e["SHERPA_FOOTAGE"]) if p.strip()]
-        s.data = Path(e.get("SHERPA_DATA", str(s.data)))
-        s.port = int(e.get("SHERPA_PORT", s.port))
-        s.token = e.get("SHERPA_TOKEN", "").strip()
-        s.scan_interval_s = float(e.get("SHERPA_SCAN_INTERVAL", s.scan_interval_s))
-        s.settle_s = float(e.get("SHERPA_SETTLE", s.settle_s))
-        s.lease_s = float(e.get("SHERPA_LEASE", s.lease_s))
-        s.mac_address = e.get("SHERPA_MAC_ADDRESS", "").strip()
-        s.wake_at = e.get("SHERPA_WAKE_AT", "").strip()
-        s.wake_broadcast = e.get("SHERPA_WAKE_BROADCAST", s.wake_broadcast).strip()
-        s.view_port = int(e.get("SHERPA_VIEW_PORT") or 0)
-        s.view_host = e.get("SHERPA_VIEW_HOST", s.view_host).strip() or s.view_host
+        if e.get("CAMPMEMORIES_FOOTAGE"):
+            s.footage = [Path(p.strip()) for p in re.split(r"[,:]", e["CAMPMEMORIES_FOOTAGE"]) if p.strip()]
+        s.data = Path(e.get("CAMPMEMORIES_DATA", str(s.data)))
+        s.port = int(e.get("CAMPMEMORIES_PORT", s.port))
+        s.token = e.get("CAMPMEMORIES_TOKEN", "").strip()
+        s.scan_interval_s = float(e.get("CAMPMEMORIES_SCAN_INTERVAL", s.scan_interval_s))
+        s.settle_s = float(e.get("CAMPMEMORIES_SETTLE", s.settle_s))
+        s.lease_s = float(e.get("CAMPMEMORIES_LEASE", s.lease_s))
+        s.mac_address = e.get("CAMPMEMORIES_MAC_ADDRESS", "").strip()
+        s.wake_at = e.get("CAMPMEMORIES_WAKE_AT", "").strip()
+        s.wake_broadcast = e.get("CAMPMEMORIES_WAKE_BROADCAST", s.wake_broadcast).strip()
+        s.view_port = int(e.get("CAMPMEMORIES_VIEW_PORT") or 0)
+        s.view_host = e.get("CAMPMEMORIES_VIEW_HOST", s.view_host).strip() or s.view_host
         if s.view_port and s.view_port == s.port:
-            raise ValueError("SHERPA_VIEW_PORT must differ from SHERPA_PORT")
+            raise ValueError("CAMPMEMORIES_VIEW_PORT must differ from CAMPMEMORIES_PORT")
         if s.wake_at and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", s.wake_at):
-            raise ValueError(f"SHERPA_WAKE_AT must look like 23:00, not {s.wake_at!r}")
+            raise ValueError(f"CAMPMEMORIES_WAKE_AT must look like 23:00, not {s.wake_at!r}")
         return s
 
     def ensure_token(self) -> str:
-        """Use SHERPA_TOKEN if set; otherwise make one on first start and keep it in the data folder,
+        """Use CAMPMEMORIES_TOKEN if set; otherwise make one on first start and keep it in the data folder,
         so the user can copy it into the Mac app from the NAS's file browser."""
         if self.token:
             return self.token

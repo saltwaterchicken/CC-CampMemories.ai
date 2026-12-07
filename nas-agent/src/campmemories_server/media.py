@@ -13,7 +13,7 @@ CHUNK = 4 * 1024 * 1024
 
 def fingerprint(path: Path) -> str:
     """Content fingerprint: size plus three 4 MB samples. Survives renames and moves.
-    Must stay identical to the Mac's (prototype/src/sherpa/media.py), so both sides name a clip the same."""
+    Must stay identical to the Mac's (prototype/src/campmemories/media.py), so both sides name a clip the same."""
     size = path.stat().st_size
     h = hashlib.blake2b(digest_size=12)
     h.update(str(size).encode())

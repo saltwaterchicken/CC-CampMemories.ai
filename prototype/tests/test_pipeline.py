@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from sherpa.cli import main
+from campmemories.cli import main
 
 HERE = Path(__file__).parent
 

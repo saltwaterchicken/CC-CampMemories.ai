@@ -131,7 +131,35 @@ class ClipCache:
 
 
 def default_cache_root() -> Path:
-    return Path.home() / "Library" / "Caches" / "CCVideoSherpa"
+    return Path.home() / "Library" / "Caches" / "CampMemories"
+
+
+OLD_NAME = "CCVideoSherpa"            # the folders' name before the rename to CampMemories.ai
+OLD_LABEL = "com.ccvideosherpa.worker"
+
+
+def move_old_folders(home: Path | None = None) -> list[str]:
+    """Move this Mac's folders from the old name (CCVideoSherpa) to CampMemories, once, so the analysis cache,
+    season catalogs, log and saved token carry over with nothing indexed again. A folder is moved only if the new
+    one doesn't exist yet. Skipped while the old background worker is still installed: `campmemories service
+    install` removes it first and then calls this."""
+    home = home or Path.home()
+    lib = home / "Library"
+    if (lib / "LaunchAgents" / f"{OLD_LABEL}.plist").exists():
+        return []
+    moved = []
+    for kind in ("Caches", "Logs", "Application Support"):
+        old, new = lib / kind / OLD_NAME, lib / kind / "CampMemories"
+        if old.is_dir() and not new.exists():
+            old.rename(new)
+            moved.append(str(new))
+            # The worker's environment has its old location written into its scripts: drop it, and the next
+            # `campmemories service install` builds a fresh one.
+            env = new / "worker" / "venv"
+            if kind == "Application Support" and env.is_dir():
+                import shutil
+                shutil.rmtree(env)
+    return moved
 
 
 def probe_dict(p: Probe) -> dict:

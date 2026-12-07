@@ -1,15 +1,15 @@
 """Command line.
 
-  sherpa ingest <folder|files...> [--season 2026]     analyze new footage once, add it to the season
-  sherpa season-reel [--season 2026] [--length 60]    cut a reel from everything in the season so far
-  sherpa search "rock climbing" [--season 2026]       find moments by description
-  sherpa status [--season 2026]                       what's in the season: hours per day and camera
-  sherpa reel <video>                                 one file in, one reel out (no season needed)
-  sherpa analyze <video>                              list a single file's best moments
-  sherpa worker --server http://nas:8750 --share Footage=/Volumes/Footage [--edits-out "/Volumes/Sherpa Edits"]
+  campmemories ingest <folder|files...> [--season 2026]     analyze new footage once, add it to the season
+  campmemories season-reel [--season 2026] [--length 60]    cut a reel from everything in the season so far
+  campmemories search "rock climbing" [--season 2026]       find moments by description
+  campmemories status [--season 2026]                       what's in the season: hours per day and camera
+  campmemories reel <video>                                 one file in, one reel out (no season needed)
+  campmemories analyze <video>                              list a single file's best moments
+  campmemories worker --server http://nas:8750 --share Footage=/Volumes/Footage [--edits-out "/Volumes/CampMemories Edits"]
                                                       index the clips added to the pool on the server,
                                                       and make the queued edits
-  sherpa service install --server ... --token-file ... --share ... --edits-out ...
+  campmemories service install --server ... --token-file ... --share ... --edits-out ...
                                                       run the worker in the background, from login on
 """
 
@@ -32,7 +32,7 @@ from . import analyze as A
 from .catalog import Catalog
 from .config import Config
 from .ingest import ingest
-from .media import ClipCache, default_cache_root
+from .media import ClipCache, default_cache_root, move_old_folders
 from .moments import pool_scores
 from .music import analyze_track, choose_section, cut_slots, frame_lengths
 from .planner import make_edl, plan_pool
@@ -166,7 +166,7 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
     for c in edl["clips"]:
         picks_day[c["day"]] += 1
     lines = [
-        f"# Sherpa reel report", "",
+        f"# CampMemories.ai reel report", "",
         f"- Pool: **{stats['pool_clips']} clips, {stats['pool_hours']} h** over {stats['days']} day(s)",
         f"- Candidate moments: {stats['candidates']} usable of {len(rows)} "
         f"(the rest had nothing visible, were blown out, or were among the blurriest daylight moments for their camera)",
@@ -220,7 +220,7 @@ def cmd_ingest(args) -> int:
 def cmd_status(args) -> int:
     p = season_path(Path(args.cache), args.season)
     if not p.exists():
-        print(f"No season '{args.season}' yet. Run `sherpa ingest <folder> --season {args.season}`.")
+        print(f"No season '{args.season}' yet. Run `campmemories ingest <folder> --season {args.season}`.")
         return 1
     cat = Catalog(p)
     clips = cat.clips()
@@ -257,7 +257,7 @@ def cmd_search(args) -> int:
             if s > best.get(m["fp"], (-1.0, {}))[0]:
                 best[m["fp"]] = (s, m)
     if not best:
-        print("No embeddings in this season yet; run `sherpa ingest` again.")
+        print("No embeddings in this season yet; run `campmemories ingest` again.")
         return 1
     for s, m in sorted(best.values(), key=lambda x: -x[0])[: args.top]:
         c = clips[m["fp"]]
@@ -302,8 +302,8 @@ def _one_worker(cache: Path):
     except BlockingIOError:
         fh.seek(0)
         pid = fh.read().strip()
-        print(f"sherpa worker: another worker is already running on this Mac{f' (pid {pid})' if pid else ''}. "
-              "Stop it first (Ctrl-C in its window, or `sherpa service uninstall`).", file=sys.stderr)
+        print(f"campmemories worker: another worker is already running on this Mac{f' (pid {pid})' if pid else ''}. "
+              "Stop it first (Ctrl-C in its window, or `campmemories service uninstall`).", file=sys.stderr)
         fh.close()
         return None
     fh.seek(0)
@@ -315,11 +315,11 @@ def _one_worker(cache: Path):
 
 def cmd_worker(args) -> int:
     from .worker import Server, ServerError, work
-    token = args.token or os.environ.get("SHERPA_TOKEN", "")
+    token = args.token or os.environ.get("CAMPMEMORIES_TOKEN") or os.environ.get("SHERPA_TOKEN", "")
     if not token and args.token_file:
         token = Path(args.token_file).expanduser().read_text().strip()
     if not args.server or not token:
-        print("sherpa worker: needs --server (or SHERPA_SERVER) and a token (--token, --token-file or SHERPA_TOKEN)",
+        print("campmemories worker: needs --server (or CAMPMEMORIES_SERVER) and a token (--token, --token-file or CAMPMEMORIES_TOKEN)",
               file=sys.stderr)
         return 2
     shares = {}
@@ -327,12 +327,12 @@ def cmd_worker(args) -> int:
         name, sep, path = s.partition("=")
         # With --watch (the background service) a share may not be mounted yet: the worker waits for it.
         if not sep or not (args.watch or Path(path).expanduser().is_dir()):
-            print(f"sherpa worker: --share needs NAME=FOLDER with a folder that exists, not {s!r}", file=sys.stderr)
+            print(f"campmemories worker: --share needs NAME=FOLDER with a folder that exists, not {s!r}", file=sys.stderr)
             return 2
         shares[name] = Path(path).expanduser()
     edits_out = Path(args.edits_out).expanduser() if args.edits_out else None
     if edits_out and not args.watch and not edits_out.is_dir():
-        print(f"sherpa worker: --edits-out {edits_out} isn't a folder (is the share mounted?)", file=sys.stderr)
+        print(f"campmemories worker: --edits-out {edits_out} isn't a folder (is the share mounted?)", file=sys.stderr)
         return 2
     lock = _one_worker(Path(args.cache))
     if lock is None:
@@ -350,10 +350,10 @@ def cmd_worker(args) -> int:
         rep = work(Server(args.server, token), shares, cat, Path(args.cache), Config(), worker=args.name,
                    transcribe=not args.no_transcribe, watch=args.watch, limit=args.limit, edits_out=edits_out)
     except ServerError as e:
-        print(f"sherpa worker: {e}", file=sys.stderr)
+        print(f"campmemories worker: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("\nsherpa worker: stopped. A job it was working on goes back to the queue when its claim runs out.",
+        print("\ncampmemories worker: stopped. A job it was working on goes back to the queue when its claim runs out.",
               file=sys.stderr)
         return 130
     print(f"\nFinished {len(rep.done)} job(s) in {time.time() - t0:.0f}s"
@@ -362,7 +362,10 @@ def cmd_worker(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="sherpa", description="CC Video Sherpa prototype")
+    if argv is None:   # a real command line, not a test: carry this Mac's folders over from the old name, once
+        for moved in move_old_folders():
+            print(f"campmemories: moved to the new name: {moved}", file=sys.stderr)
+    p = argparse.ArgumentParser(prog="campmemories", description="CampMemories.ai prototype")
     sub = p.add_subparsers(dest="command", required=True)
 
     def common(sp):
@@ -419,9 +422,9 @@ def main(argv: list[str] | None = None) -> int:
     common(a)
     a.set_defaults(func=cmd_analyze)
 
-    w = sub.add_parser("worker", help="index the clips added to the pool on the Sherpa server")
-    w.add_argument("--server", default=os.environ.get("SHERPA_SERVER"), help="e.g. http://nas.local:8750")
-    w.add_argument("--token", help="the server's token (or set SHERPA_TOKEN)")
+    w = sub.add_parser("worker", help="index the clips added to the pool on the CampMemories.ai server")
+    w.add_argument("--server", default=os.environ.get("CAMPMEMORIES_SERVER") or os.environ.get("SHERPA_SERVER"), help="e.g. http://nas.local:8750")
+    w.add_argument("--token", help="the server's token (or set CAMPMEMORIES_TOKEN)")
     w.add_argument("--token-file", help="a file holding the token, e.g. the server's token.txt")
     w.add_argument("--share", action="append", metavar="NAME=FOLDER",
                    help="where a server share is mounted on this Mac, e.g. Footage=/Volumes/Footage (repeatable)")
@@ -442,22 +445,22 @@ def main(argv: list[str] | None = None) -> int:
     for attr in ("video",):
         v = getattr(args, attr, None)
         if v is not None and not Path(v).expanduser().is_file():
-            print(f"sherpa: can't find the video file: {v}\n"
+            print(f"campmemories: can't find the video file: {v}\n"
                   "Tip: drag the clip from Finder into the terminal to paste its full path.", file=sys.stderr)
             return 2
     music = getattr(args, "music", None)
     if music and not Path(music).expanduser().is_file():
-        print(f"sherpa: can't find the music file: {music}", file=sys.stderr)
+        print(f"campmemories: can't find the music file: {music}", file=sys.stderr)
         return 2
     for v in getattr(args, "paths", []) or []:
         if not Path(v).expanduser().exists():
-            print(f"sherpa: can't find: {v}", file=sys.stderr)
+            print(f"campmemories: can't find: {v}", file=sys.stderr)
             return 2
     try:
         return args.func(args)
     except subprocess.CalledProcessError as e:
         tool = Path(str(e.cmd[0])).name
-        print(f"sherpa: {tool} failed (exit {e.returncode}). Is every input a video file ffmpeg can read?",
+        print(f"campmemories: {tool} failed (exit {e.returncode}). Is every input a video file ffmpeg can read?",
               file=sys.stderr)
         return 1
 

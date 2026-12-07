@@ -2,12 +2,12 @@ from dataclasses import asdict
 
 import numpy as np
 
-from sherpa.catalog import Catalog
-from sherpa.config import Config
-from sherpa.media import Probe
-from sherpa.moments import pool_scores, rank, window_rows, windows
-from sherpa.planner import plan_pool
-from sherpa.render import snap, to_fcpxml
+from campmemories.catalog import Catalog
+from campmemories.config import Config
+from campmemories.media import Probe
+from campmemories.moments import pool_scores, rank, window_rows, windows
+from campmemories.planner import plan_pool
+from campmemories.render import snap, to_fcpxml
 
 
 def probe(fps_num=30000, fps_den=1001, tc=None, path="/Volumes/Footage/My Clip.mov"):
@@ -177,8 +177,8 @@ def test_night_shots_with_lights_are_kept():
 
 
 def test_same_scene_depends_on_day_and_pass():
-    from sherpa.embed import DIM
-    from sherpa.planner import _same_scene
+    from campmemories.embed import DIM
+    from campmemories.planner import _same_scene
     cfg = Config()
 
     def pair(sim):
@@ -226,3 +226,23 @@ def test_night_footage_gets_its_share():
     picks, stats = plan_pool(pool_scores(rows, cfg), clips, 30, cfg, lambda fp: f)
     assert stats["dark_quota"] >= 2
     assert sum(c["dark"] for c in picks) == stats["dark_picked"] >= stats["dark_quota"]
+
+
+def test_old_folders_move_to_the_new_name(tmp_path):
+    """Before the rename the Mac folders were called CCVideoSherpa: they move once, keeping the cache and token,
+    unless the old background worker is still installed (service install removes it first)."""
+    from campmemories.media import move_old_folders
+    lib = tmp_path / "Library"
+    (lib / "Caches" / "CCVideoSherpa" / "abc").mkdir(parents=True)
+    (lib / "Caches" / "CCVideoSherpa" / "abc" / "probe.json").write_text("{}")
+    (lib / "Application Support" / "CCVideoSherpa" / "worker" / "venv" / "bin").mkdir(parents=True)
+    (lib / "Application Support" / "CCVideoSherpa" / "worker" / "token").write_text("t")
+    (lib / "LaunchAgents").mkdir()
+    (lib / "LaunchAgents" / "com.ccvideosherpa.worker.plist").write_text("")
+    assert move_old_folders(tmp_path) == []                             # the old worker is still installed
+    (lib / "LaunchAgents" / "com.ccvideosherpa.worker.plist").unlink()
+    assert len(move_old_folders(tmp_path)) == 2
+    assert (lib / "Caches" / "CampMemories" / "abc" / "probe.json").read_text() == "{}"
+    assert (lib / "Application Support" / "CampMemories" / "worker" / "token").read_text() == "t"
+    assert not (lib / "Application Support" / "CampMemories" / "worker" / "venv").exists()   # rebuilt on install
+    assert not (lib / "Caches" / "CCVideoSherpa").exists() and move_old_folders(tmp_path) == []

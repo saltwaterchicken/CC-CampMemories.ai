@@ -1,4 +1,4 @@
-// CC Video Sherpa (mock-up): a small Mac app that shows docs/mac-app-mockup.html in its own window,
+// CC CampMemories.ai (mock-up): a small Mac app that shows docs/mac-app-mockup.html in its own window,
 // so the mock-up can sit in the Dock like a real app. It never goes online.
 //
 // The app carries its own copy of the mock-up: macOS doesn't let a new app read the Documents folder,
@@ -32,11 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "CC Video Sherpa (mock-up)"
+        window.title = "CC CampMemories.ai (mock-up)"
         window.minSize = NSSize(width: 960, height: 620)
         window.contentView = web
         window.center()
-        window.setFrameAutosaveName("SherpaMockupWindow")
+        window.setFrameAutosaveName("CampMemoriesMockupWindow")
         window.makeKeyAndOrderFront(nil)
         reload()
         NSApp.activate(ignoringOtherApps: true)
@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         guard let url = findPage() else {
             let alert = NSAlert()
             alert.messageText = "Can't find the mock-up"
-            alert.informativeText = "Run mac-app/mockup-viewer/build.sh again from the CC Video Sherpa folder."
+            alert.informativeText = "Run mac-app/mockup-viewer/build.sh again from the CampMemories.ai folder."
             alert.runModal()
             return
         }
@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     func buildMenu() {
-        let name = "CC Video Sherpa (mock-up)"
+        let name = "CC CampMemories.ai (mock-up)"
         let main = NSMenu()
 
         let app = NSMenu()

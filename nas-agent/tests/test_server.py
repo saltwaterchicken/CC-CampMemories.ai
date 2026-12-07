@@ -9,14 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from sherpa_server import sidecar
-from sherpa_server.api import App, make_server
-from sherpa_server.library import Library, LibraryError
-from sherpa_server.media import fingerprint
-from sherpa_server.scan import Scanner
-from sherpa_server.settings import Settings
-from sherpa_server.store import Store
-from sherpa_server.wake import magic_packet, next_wake
+from campmemories_server import sidecar
+from campmemories_server.api import App, make_server
+from campmemories_server.library import Library, LibraryError
+from campmemories_server.media import fingerprint
+from campmemories_server.scan import Scanner
+from campmemories_server.settings import Settings
+from campmemories_server.store import Store
+from campmemories_server.wake import magic_packet, next_wake
 
 
 def make_clip(path: Path, seconds: int = 2, color: str = "red") -> Path:
@@ -44,7 +44,7 @@ def settle(scan, t0=0.0):
 
 
 def test_fingerprint_matches_the_mac(tmp_path):
-    # Reference values from prototype/src/sherpa/media.py; both sides must name a clip the same way
+    # Reference values from prototype/src/campmemories/media.py; both sides must name a clip the same way
     for n, want in ((1000, "ddfbdc64394200be357d504a"), (9 * 1024 * 1024 + 7, "58f47874fa661126ddd7a2a7")):
         p = tmp_path / f"{n}.bin"
         p.write_bytes(bytes((i * 7 + 3) % 251 for i in range(n)))
@@ -150,12 +150,12 @@ def test_wake_packet_and_time():
 
 
 def test_settings_from_env(tmp_path):
-    s = Settings.from_env({"SHERPA_FOOTAGE": "/footage/a,/footage/b", "SHERPA_DATA": str(tmp_path), "SHERPA_WAKE_AT": "23:30"})
+    s = Settings.from_env({"CAMPMEMORIES_FOOTAGE": "/footage/a,/footage/b", "CAMPMEMORIES_DATA": str(tmp_path), "CAMPMEMORIES_WAKE_AT": "23:30"})
     assert [str(p) for p in s.footage] == ["/footage/a", "/footage/b"]
     token = s.ensure_token()
-    assert len(token) > 20 and Settings.from_env({"SHERPA_DATA": str(tmp_path)}).ensure_token() == token
+    assert len(token) > 20 and Settings.from_env({"CAMPMEMORIES_DATA": str(tmp_path)}).ensure_token() == token
     with pytest.raises(ValueError):
-        Settings.from_env({"SHERPA_WAKE_AT": "11pm"})
+        Settings.from_env({"CAMPMEMORIES_WAKE_AT": "11pm"})
 
 
 def test_http_api_end_to_end(env):
@@ -179,7 +179,7 @@ def test_http_api_end_to_end(env):
     try:
         assert call("GET", "/health", token="")[0] == 200
         with urllib.request.urlopen(base + "/") as r:                 # status page: no token, no data in it
-            assert r.status == 200 and b"Sherpa Server" in r.read()
+            assert r.status == 200 and b"CampMemories.ai Server" in r.read()
         assert call("GET", "/api/clips?order=newest")[1]["clips"][0]["paths"][0]["rel"] == "day1/x.mov"
         assert call("GET", "/api/status", token="wrong")[0] == 401
         assert call("GET", "/api/browse")[1]["roots"] == [{"name": "Footage", "found": True, "writable": True,
@@ -204,12 +204,12 @@ def test_http_api_end_to_end(env):
                                      headers={"Authorization": "Bearer secret"})
         with urllib.request.urlopen(req) as r:
             assert r.status == 200
-        assert (footage / "day1" / ".sherpa" / "x.mov.proxy.mp4").read_bytes() == b"proxy-bytes"
+        assert (footage / "day1" / ".cc-index" / "x.mov.proxy.mp4").read_bytes() == b"proxy-bytes"
         assert call("POST", f"/api/jobs/{job['id']}/complete", {"worker": "intruder"})[0] == 409
         code, done = call("POST", f"/api/jobs/{job['id']}/complete",
                           {"worker": "mac", "results": {"moments": {"version": "1", "data": {"n": 3}}}})
         assert code == 200 and done["sidecars_written"] == 1
-        side = json.loads((footage / "day1" / ".sherpa" / "x.mov.json").read_text())
+        side = json.loads((footage / "day1" / ".cc-index" / "x.mov.json").read_text())
         assert side["fp"] == job["fp"] and side["proxy"] == "x.mov.proxy.mp4"
         assert side["results"]["moments"]["data"] == {"n": 3}
         assert call("GET", "/api/browse?root=Footage&path=day1")[1]["files"][0]["state"] == "indexed"
@@ -223,10 +223,10 @@ def test_http_api_end_to_end(env):
         srv.shutdown()
 
 
-@pytest.mark.skipif(not os.environ.get("SHERPA_CONTAINER_URL"), reason="only against a running container")
+@pytest.mark.skipif(not os.environ.get("CAMPMEMORIES_CONTAINER_URL"), reason="only against a running container")
 def test_running_container():
     """CI starts the Docker image with a test clip mounted and points this test at it."""
-    url, token = os.environ["SHERPA_CONTAINER_URL"], os.environ["SHERPA_CONTAINER_TOKEN"]
+    url, token = os.environ["CAMPMEMORIES_CONTAINER_URL"], os.environ["CAMPMEMORIES_CONTAINER_TOKEN"]
     req = urllib.request.Request(url + "/api/status", headers={"Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(req) as r:
         st = json.loads(r.read())
@@ -236,16 +236,16 @@ def test_running_container():
 def test_every_mapped_share_is_watched(tmp_path):
     for name in ("Footage", "Camp2027", "@eaDir"):
         (tmp_path / "footage" / name).mkdir(parents=True)
-    s = Settings.from_env({"SHERPA_FOOTAGE": str(tmp_path / "footage" / "*"), "SHERPA_DATA": str(tmp_path / "d")})
+    s = Settings.from_env({"CAMPMEMORIES_FOOTAGE": str(tmp_path / "footage" / "*"), "CAMPMEMORIES_DATA": str(tmp_path / "d")})
     assert [p.name for p in s.roots()] == ["Camp2027", "Footage"]
 
 
-# --- the pool and the .sherpa folders ---------------------------------------------------------
+# --- the pool and the .cc-index folders ---------------------------------------------------------
 
 def originals(footage: Path) -> dict[str, bytes]:
-    """Every file outside .sherpa folders, with its full contents."""
+    """Every file outside .cc-index folders, with its full contents."""
     return {str(p.relative_to(footage)): p.read_bytes() for p in footage.rglob("*")
-            if p.is_file() and ".sherpa" not in p.parts}
+            if p.is_file() and ".cc-index" not in p.parts}
 
 
 def index(store, worker="mac", now=50.0, data=None):
@@ -284,7 +284,7 @@ def test_indexing_always_runs_before_edits(env):
     assert store.claim("mac", 100, 31)["id"] == edit
 
 
-def test_sherpa_folders_never_touch_the_originals(env):
+def test_cc_index_folders_never_touch_the_originals(env):
     footage, s, store, scan = env
     make_clip(footage / "day1" / "a.mov"); make_clip(footage / "day1" / "b.mov", color="blue")
     (footage / "day1" / "notes.txt").write_text("keep me")
@@ -295,33 +295,62 @@ def test_sherpa_folders_never_touch_the_originals(env):
         job = index(store)
         scan.lib.put_proxy(job["fp"], __import__("io").BytesIO(b"p" * 5000), 5000, 60.0)
         assert scan.lib.write_sidecars(job["fp"], 60.0) == 1
-    shutil.copytree(footage / "day1", footage / "copy", ignore=shutil.ignore_patterns(".sherpa"))
+    shutil.copytree(footage / "day1", footage / "copy", ignore=shutil.ignore_patterns(".cc-index"))
     settle(scan, 100.0)
     assert store.jobs("queued") == []                               # the copy is known: nothing to index
     scan.lib.add_to_pool("Footage", ["copy"], 120.0)                 # written from the catalog, no Mac needed
-    assert sorted(p.name for p in (footage / "copy" / ".sherpa").iterdir()) == \
+    assert sorted(p.name for p in (footage / "copy" / ".cc-index").iterdir()) == \
         ["a.mov.json", "a.mov.proxy.mp4", "b.mov.json", "b.mov.proxy.mp4"]
     after = originals(footage)
     assert {k: v for k, v in after.items() if not k.startswith("copy/")} == before
     new = {p.relative_to(footage) for p in footage.rglob("*") if p.is_file()} - {Path(k) for k in after}
-    assert new and all(p.parent.name == ".sherpa" for p in new)     # every file Sherpa made is in .sherpa
+    assert new and all(p.parent.name == ".cc-index" for p in new)     # every file CampMemories.ai made is in .cc-index
     assert not any(p.name.startswith(".tmp-") for p in footage.rglob("*"))
 
 
-def test_sidecar_writer_refuses_anything_outside_sherpa(tmp_path):
+def test_old_sherpa_folders_are_renamed_and_still_read(env, tmp_path):
+    """Before the rename to CampMemories.ai the hidden folder was `.sherpa`: the scan renames it, touching
+    nothing else, and its results are read as before. A read-only share keeps the old folder and still reads it."""
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "a.mov")
+    before = originals(footage)
+    settle(scan)
+    scan.lib.add_to_pool("Footage", ["day1"], 20.0)
+    job = index(store)
+    scan.lib.put_proxy(job["fp"], __import__("io").BytesIO(b"p" * 5000), 5000, 60.0)
+    assert scan.lib.write_sidecars(job["fp"], 60.0) == 1
+    side = footage / "day1" / ".cc-index"
+    data = json.loads((side / "a.mov.json").read_text())
+    data["sherpa"] = data.pop("cc_index")                        # as the old version wrote it
+    (side / "a.mov.json").write_text(json.dumps(data))
+    side.rename(footage / "day1" / ".sherpa")
+    assert sidecar.read_json(footage, "day1/a.mov") and sidecar.proxy_path(footage, "day1/a.mov")  # read-only case
+    settle(scan, 100.0)
+    assert not (footage / "day1" / ".sherpa").exists()
+    assert sorted(p.name for p in side.iterdir()) == ["a.mov.json", "a.mov.proxy.mp4"]
+    assert originals(footage) == before
+    assert sidecar.read_json(footage, "day1/a.mov")["fp"] == job["fp"]
+    (footage / "day1" / ".sherpa").mkdir()                       # both there: leave both alone
+    assert not sidecar.rename_old(footage / "day1") and side.is_dir()
+    old = Settings.from_env({"SHERPA_WAKE_AT": "22:15", "SHERPA_DATA": str(tmp_path), "CAMPMEMORIES_PORT": "9000",
+                             "SHERPA_PORT": "8000"})
+    assert old.wake_at == "22:15" and old.data == tmp_path and old.port == 9000   # an old compose.yaml still works
+
+
+def test_sidecar_writer_refuses_anything_outside_cc_index(tmp_path):
     root = tmp_path / "Footage"; (root / "day").mkdir(parents=True)
     (root / "day" / "a.mov").write_bytes(b"original")
     for bad in ("../a.mov", "/etc/passwd", "day/../../x.mov", "", "day/./a.mov"):
         with pytest.raises(sidecar.SidecarError):
             sidecar.write_json(root, bad, "f" * 24, {})
     outside = tmp_path / "elsewhere"; outside.mkdir()
-    (root / "day" / ".sherpa").symlink_to(outside)                   # a planted link must not be followed
+    (root / "day" / ".cc-index").symlink_to(outside)                   # a planted link must not be followed
     with pytest.raises(sidecar.SidecarError):
         sidecar.write_json(root, "day/a.mov", "f" * 24, {})
     assert list(outside.iterdir()) == [] and (root / "day" / "a.mov").read_bytes() == b"original"
 
 
-def test_new_catalog_reads_results_back_from_sherpa_folders(env, tmp_path):
+def test_new_catalog_reads_results_back_from_cc_index_folders(env, tmp_path):
     footage, s, store, scan = env
     make_clip(footage / "day1" / "a.mov")
     settle(scan)
@@ -345,13 +374,13 @@ def test_new_catalog_reads_results_back_from_sherpa_folders(env, tmp_path):
     lib3 = Library(store3, s3)
     settle(Scanner(store3, s3, lib3.adopt), 200.0)
     assert store3.is_indexed(store3.clips()[0]["fp"])
-    # ...and when the file was already listed before its .sherpa folder appeared (an upgraded catalog)
+    # ...and when the file was already listed before its .cc-index folder appeared (an upgraded catalog)
     s4 = Settings(footage=[footage], data=tmp_path / "data4", settle_s=10)
     store4 = Store(s4.db_path)
-    hidden = footage / "day1" / ".sherpa"
-    hidden.rename(footage / "day1" / ".sherpa-away")
-    settle(Scanner(store4, s4), 300.0)                              # listed, no .sherpa to read yet
-    (footage / "day1" / ".sherpa-away").rename(hidden)
+    hidden = footage / "day1" / ".cc-index"
+    hidden.rename(footage / "day1" / ".cc-index-away")
+    settle(Scanner(store4, s4), 300.0)                              # listed, no .cc-index to read yet
+    (footage / "day1" / ".cc-index-away").rename(hidden)
     lib4 = Library(store4, s4)
     lib4.add_to_pool("Footage", ["day1"], 400.0)
     assert store4.jobs() == [] and store4.is_indexed(store4.clips()[0]["fp"])
@@ -368,7 +397,7 @@ def test_read_only_share_keeps_results_in_the_catalog(env):
         assert scan.lib.write_sidecars(job["fp"], 60.0) == 0
         with pytest.raises(LibraryError):
             scan.lib.put_proxy(job["fp"], __import__("io").BytesIO(b"x"), 1, 60.0)
-        assert store.is_indexed(job["fp"]) and "can't write .sherpa" in store.problems()[0]["error"]
+        assert store.is_indexed(job["fp"]) and "can't write .cc-index" in store.problems()[0]["error"]
         assert scan.lib.browse("Footage", "")["writable"] is False
     finally:
         footage.chmod(0o755)
@@ -451,7 +480,7 @@ def test_live_status_reports_and_speed_test(env):
         # Both ports serve the live page; only the view port serves its data without a token.
         for url in (base + "/live", vbase + "/", vbase + "/live"):
             code, page = call("GET", url, token="")
-            assert code == 200 and b"Sherpa live" in page
+            assert code == 200 and b"CampMemories.ai Live" in page
         code, got = call("GET", vbase + "/api/live", token="")
         assert code == 200 and json.loads(got)["macs"][0]["name"] == "mac"
         # ...and nothing else: no catalog, no queue, no writes, no speed test, even with the token.
@@ -466,11 +495,11 @@ def test_live_status_reports_and_speed_test(env):
 
 
 def test_view_port_settings():
-    s = Settings.from_env({"SHERPA_VIEW_PORT": "8751"})
+    s = Settings.from_env({"CAMPMEMORIES_VIEW_PORT": "8751"})
     assert s.view_port == 8751 and s.view_host == "127.0.0.1"
     assert Settings.from_env({}).view_port == 0
     with pytest.raises(ValueError):
-        Settings.from_env({"SHERPA_VIEW_PORT": "8750"})
+        Settings.from_env({"CAMPMEMORIES_VIEW_PORT": "8750"})
 
 
 def test_old_link_samples_are_dropped(tmp_path):
@@ -570,7 +599,7 @@ def test_edit_queue_variants_music_and_outputs(env):
 
 
 def test_drone_clips_are_found_from_their_metadata(env):
-    from sherpa_server.media import is_drone
+    from campmemories_server.media import is_drone
     neo = {"format": {"tags": {"major_brand": "isom"}},
            "streams": [{"tags": {"encoder": "DJI NEO", "handler_name": "VideoHandler"}}, {"tags": {"handler_name": "DJI meta"}}]}
     osmo = {"format": {"tags": {}}, "streams": [{"tags": {"encoder": "DJI OsmoAction4"}}]}

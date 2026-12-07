@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sherpa Server</title>
+<title>CampMemories.ai Server</title>
 <style>
   :root {
     --bg: #f6f5f2; --card: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1db;
@@ -96,9 +96,9 @@
 <body>
 <main>
   <div id="login" class="card" hidden>
-    <h1>Sherpa Server</h1>
+    <h1>CampMemories.ai Server</h1>
     <p class="sub">Enter the server's token. It's in <code>token.txt</code> in the server's data folder, unless you set
-      <code>SHERPA_TOKEN</code> yourself. This browser remembers it.</p>
+      <code>CAMPMEMORIES_TOKEN</code> yourself. This browser remembers it.</p>
     <form id="login-form">
       <input id="token" type="password" autocomplete="off" placeholder="Token" aria-label="Token">
       <button type="submit">Open</button>
@@ -109,7 +109,7 @@
   <div id="app" hidden>
     <header>
       <div>
-        <h1>Sherpa Server</h1>
+        <h1>CampMemories.ai Server</h1>
         <div class="sub" id="subtitle"></div>
       </div>
       <div style="display:flex; gap:8px">
@@ -222,9 +222,9 @@
 <script>
 (function () {
   "use strict";
-  var KEY = "sherpa-token";
+  var KEY = "campmemories-token";
   var token = null;
-  try { token = localStorage.getItem(KEY); } catch (e) { token = null; }
+  try { token = localStorage.getItem(KEY) || localStorage.getItem("sherpa-token"); } catch (e) { token = null; }
   var $ = function (id) { return document.getElementById(id); };
 
   function api(path, method, body) {

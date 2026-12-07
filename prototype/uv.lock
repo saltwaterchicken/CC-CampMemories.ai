@@ -34,6 +34,54 @@ wheels = [
 ]
 
 [[package]]
+name = "campmemories"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "numpy" },
+    { name = "opencv-python-headless" },
+    { name = "scenedetect" },
+]
+
+[package.optional-dependencies]
+music = [
+    { name = "librosa" },
+]
+speech = [
+    { name = "mlx-whisper" },
+]
+vision = [
+    { name = "pillow" },
+    { name = "protobuf" },
+    { name = "sentencepiece" },
+    { name = "torch" },
+    { name = "transformers" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "librosa", marker = "extra == 'music'", specifier = ">=0.11" },
+    { name = "mlx-whisper", marker = "extra == 'speech'", specifier = ">=0.4" },
+    { name = "numpy", specifier = ">=2.0" },
+    { name = "opencv-python-headless", specifier = ">=4.10" },
+    { name = "pillow", marker = "extra == 'vision'", specifier = ">=13.0.0" },
+    { name = "protobuf", marker = "extra == 'vision'", specifier = ">=7.36.2" },
+    { name = "scenedetect", specifier = ">=0.6.4" },
+    { name = "sentencepiece", marker = "extra == 'vision'", specifier = ">=0.2.3" },
+    { name = "torch", marker = "extra == 'vision'", specifier = ">=2.15.0" },
+    { name = "transformers", marker = "extra == 'vision'", specifier = ">=5.25.0" },
+]
+provides-extras = ["speech", "music", "vision"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8" }]
+
+[[package]]
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -1160,54 +1208,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/58/15/8b3609fd3830ef7b2
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e0/f9/0595336914c5619e5f28a1fb793285925a8cd4b432c9da0a987836c7f822/shellingham-1.5.4-py2.py3-none-any.whl", hash = "sha256:7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686", size = 9755, upload-time = "2023-10-24T04:13:38.866Z" },
 ]
-
-[[package]]
-name = "sherpa"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "numpy" },
-    { name = "opencv-python-headless" },
-    { name = "scenedetect" },
-]
-
-[package.optional-dependencies]
-music = [
-    { name = "librosa" },
-]
-speech = [
-    { name = "mlx-whisper" },
-]
-vision = [
-    { name = "pillow" },
-    { name = "protobuf" },
-    { name = "sentencepiece" },
-    { name = "torch" },
-    { name = "transformers" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "librosa", marker = "extra == 'music'", specifier = ">=0.11" },
-    { name = "mlx-whisper", marker = "extra == 'speech'", specifier = ">=0.4" },
-    { name = "numpy", specifier = ">=2.0" },
-    { name = "opencv-python-headless", specifier = ">=4.10" },
-    { name = "pillow", marker = "extra == 'vision'", specifier = ">=13.0.0" },
-    { name = "protobuf", marker = "extra == 'vision'", specifier = ">=7.36.2" },
-    { name = "scenedetect", specifier = ">=0.6.4" },
-    { name = "sentencepiece", marker = "extra == 'vision'", specifier = ">=0.2.3" },
-    { name = "torch", marker = "extra == 'vision'", specifier = ">=2.15.0" },
-    { name = "transformers", marker = "extra == 'vision'", specifier = ">=5.25.0" },
-]
-provides-extras = ["speech", "music", "vision"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "soundfile"

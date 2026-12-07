@@ -93,7 +93,7 @@ Changes this drives:
 
 ## What the first real run taught us (Week 2 stringout, 5.2 h → 60 s)
 
-- **Spoken cues were too strong.** "Let's go" and "oh my god" are shouted constantly (174 cues in 5 h). They stacked onto the same moments and every pick came in through a cue. *Fixed:* cues no longer stack, "excitement" is now a small nudge, and only a spoken "Sherpa, mark that" can rescue a blurry shot.
+- **Spoken cues were too strong.** "Let's go" and "oh my god" are shouted constantly (174 cues in 5 h). They stacked onto the same moments and every pick came in through a cue. *Fixed:* cues no longer stack, "excitement" is now a small nudge, and only a spoken "CampMemories.ai, mark that" can rescue a blurry shot.
 - **Picks bunched together** (four within 7 minutes). *Fixed:* a spread rule spaces picks across the pool.
 - **Very short shots made sub-second flash cuts.** *Fixed:* clips are now at least 1.5 s.
 - After the fixes, the 60 s reel covers six days of camp across about 19 different activities. That's a reasonable rough first pass with no AI planner yet.

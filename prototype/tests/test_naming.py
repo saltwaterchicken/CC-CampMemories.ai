@@ -1,4 +1,4 @@
-from sherpa.naming import local_from_utc, parse_name
+from campmemories.naming import local_from_utc, parse_name
 
 
 def test_shooter_convention():

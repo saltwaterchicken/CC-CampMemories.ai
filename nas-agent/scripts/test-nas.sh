@@ -10,22 +10,22 @@
 #   scripts/test-nas.sh stop                             stop it (keeps the catalog)
 #   scripts/test-nas.sh delete                           remove the Linux machine (keeps the catalog)
 #
-# Sherpa writes only inside hidden .sherpa folders in the footage folder. Use a folder of COPIES, not your
+# CampMemories.ai writes only inside hidden .cc-index folders in the footage folder. Use a folder of COPIES, not your
 # originals. --read-only mounts it read-only twice over (into Linux, and into the container).
 # Needs: brew install colima docker docker-compose docker-buildx
 set -euo pipefail
 
-PROFILE=sherpa-nas
+PROFILE=campmemories-nas
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-DATA="${SHERPA_TEST_DATA:-$HOME/Library/Application Support/CCVideoSherpa/test-nas}"
+DATA="${CAMPMEMORIES_TEST_DATA:-$HOME/Library/Application Support/CampMemories/test-nas}"
 STATE="$DATA/.footage"
 export DOCKER_CONTEXT="colima-$PROFILE"
 
 compose() {
   local folder; folder="$(cut -d'|' -f1 "$STATE")"
-  SHERPA_TEST_FOOTAGE="$folder" SHERPA_TEST_SHARE="$(basename "$folder")" SHERPA_TEST_DATA="$DATA" \
-  SHERPA_TEST_TZ="$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')" \
-    docker compose -f "$HERE/compose.test.yaml" -p sherpa-test "$@"
+  CAMPMEMORIES_TEST_FOOTAGE="$folder" CAMPMEMORIES_TEST_SHARE="$(basename "$folder")" CAMPMEMORIES_TEST_DATA="$DATA" \
+  CAMPMEMORIES_TEST_TZ="$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')" \
+    docker compose -f "$HERE/compose.test.yaml" -p campmemories-test "$@"
 }
 
 need() { command -v "$1" >/dev/null || { echo "Needs $1: brew install colima docker docker-compose docker-buildx" >&2; exit 1; }; }
@@ -56,9 +56,9 @@ case "${1:-status}" in
       colima start -p "$PROFILE" --vm-type vz --vz-rosetta --cpu 2 --memory 4 --disk 20 \
         --mount "$FMOUNT" --mount "$DATA:w"
     fi
-    SHERPA_TEST_PLATFORM="$PLATFORM" SHERPA_TEST_RO="$RO" compose up -d --build
+    CAMPMEMORIES_TEST_PLATFORM="$PLATFORM" CAMPMEMORIES_TEST_RO="$RO" compose up -d --build
     echo
-    echo "Test NAS is running ($PLATFORM), watching: $FOOTAGE ($([ "$MODE" = w ] && echo 'writes .sherpa folders' || echo read-only))"
+    echo "Test NAS is running ($PLATFORM), watching: $FOOTAGE ($([ "$MODE" = w ] && echo 'writes .cc-index folders' || echo read-only))"
     echo "Status page: http://localhost:8750   Token: $(cat "$DATA/token.txt" 2>/dev/null || echo 'run: scripts/test-nas.sh token')"
     ;;
   status)

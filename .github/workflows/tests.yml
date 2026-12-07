@@ -37,15 +37,15 @@ jobs:
         run: docker buildx build --platform linux/amd64,linux/arm64 .
       - name: Run the container as a NAS would, with a read-only footage share
         run: |
-          docker buildx build --load -t sherpa-server:test .
-          mkdir -p /tmp/share/Footage /tmp/sherpa-data
+          docker buildx build --load -t campmemories-server:test .
+          mkdir -p /tmp/share/Footage /tmp/cm-data
           ffmpeg -v error -f lavfi -i color=c=red:s=320x180:d=2 -c:v mpeg4 /tmp/share/Footage/A001.MP4
-          docker run -d --name sherpa -p 8750:8750 -e SHERPA_TOKEN=ci-token -e SHERPA_SETTLE=1 -e SHERPA_SCAN_INTERVAL=2 \
-            -v /tmp/share/Footage:/footage/Footage:ro -v /tmp/sherpa-data:/data sherpa-server:test
+          docker run -d --name campmemories -p 8750:8750 -e CAMPMEMORIES_TOKEN=ci-token -e CAMPMEMORIES_SETTLE=1 -e CAMPMEMORIES_SCAN_INTERVAL=2 \
+            -v /tmp/share/Footage:/footage/Footage:ro -v /tmp/cm-data:/data campmemories-server:test
           for i in $(seq 1 30); do
             curl -sf -H "Authorization: Bearer ci-token" localhost:8750/api/status | grep -q '"clips": 1' && break
             sleep 2
           done
-          docker logs sherpa
-          SHERPA_CONTAINER_URL=http://localhost:8750 SHERPA_CONTAINER_TOKEN=ci-token uv run --no-sync pytest -q -k running_container
-          test "$(docker inspect -f '{{.State.Health.Status}}' sherpa)" != unhealthy
+          docker logs campmemories
+          CAMPMEMORIES_CONTAINER_URL=http://localhost:8750 CAMPMEMORIES_CONTAINER_TOKEN=ci-token uv run --no-sync pytest -q -k running_container
+          test "$(docker inspect -f '{{.State.Health.Status}}' campmemories)" != unhealthy

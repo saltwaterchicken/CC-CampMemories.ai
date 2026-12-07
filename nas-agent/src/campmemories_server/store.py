@@ -293,7 +293,7 @@ class Store:
     # --- analysis results ------------------------------------------------------------
 
     def put_results(self, fp: str, results: dict, now: float) -> None:
-        """Several layers at once, e.g. read back from a clip's .sherpa folder."""
+        """Several layers at once, e.g. read back from a clip's .cc-index folder."""
         with self.write() as db:
             if db.execute("SELECT 1 FROM clips WHERE fp=?", (fp,)).fetchone() is None:
                 raise KeyError(fp)

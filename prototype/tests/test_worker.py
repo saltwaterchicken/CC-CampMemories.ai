@@ -1,4 +1,4 @@
-"""The Mac worker against a stand-in for the Sherpa server: claim, analyze, upload the proxy, complete."""
+"""The Mac worker against a stand-in for the CampMemories.ai server: claim, analyze, upload the proxy, complete."""
 
 import json
 import subprocess
@@ -9,10 +9,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sherpa.catalog import Catalog
-from sherpa.config import Config
-from sherpa.media import fingerprint
-from sherpa.worker import Reporter, Server, ServerError, decode_rows, encode_rows, work
+from campmemories.catalog import Catalog
+from campmemories.config import Config
+from campmemories.media import fingerprint
+from campmemories.worker import Reporter, Server, ServerError, decode_rows, encode_rows, work
 
 HERE = Path(__file__).parent
 
@@ -117,7 +117,7 @@ def test_worker_indexes_a_pooled_clip(share, tmp_path):
 
 
 def test_worker_says_when_the_server_is_unreachable(tmp_path):
-    from sherpa.worker import ServerError
+    from campmemories.worker import ServerError
     with pytest.raises(ServerError, match="can't reach"):
         work(Server("http://127.0.0.1:9", "t", timeout=2), {}, Catalog(tmp_path / "s.sqlite"), tmp_path, Config())
 
@@ -171,7 +171,7 @@ def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
     edit_b = {**edit, "id": 3, "params": {**edit["params"], "variant": "B", "seed": 1234}}
     lost = {**edit, "id": 4, "clips": [{"fp": "0" * 24, "paths": [{"root": "Footage", "rel": "gone.mp4"}]}]}
     fake = FakeServer([index, edit, edit_b, lost])
-    out = tmp_path / "Sherpa Edits"
+    out = tmp_path / "CampMemories Edits"
     out.mkdir()
     orig = fake.srv.RequestHandlerClass.do_POST
 
@@ -242,7 +242,7 @@ def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
 
 
 def test_worker_waits_for_unmounted_shares(tmp_path):
-    from sherpa.worker import shares_missing
+    from campmemories.worker import shares_missing
     empty = tmp_path / "Footage"
     empty.mkdir()
     full = tmp_path / "Edits"
@@ -255,19 +255,19 @@ def test_service_plist_runs_the_installed_copy(tmp_path):
     import argparse
     import plistlib
 
-    from sherpa import service
-    args = argparse.Namespace(server="http://nas:8750", share=["Footage=/Volumes/Footage"], edits_out="/Volumes/Sherpa Edits",
+    from campmemories import service
+    args = argparse.Namespace(server="http://nas:8750", share=["Footage=/Volumes/Footage"], edits_out="/Volumes/CampMemories Edits",
                               season="2026", name=None, no_transcribe=False)
     p = plistlib.loads(plistlib.dumps(service.plist(args)))
     prog = p["ProgramArguments"]
-    assert prog[0].endswith("CCVideoSherpa/worker/venv/bin/sherpa") and "Documents" not in prog[0]
-    assert prog[1:3] == ["worker", "--watch"] and "--edits-out" in prog and "/Volumes/Sherpa Edits" in prog
+    assert prog[0].endswith("CampMemories/worker/venv/bin/campmemories") and "Documents" not in prog[0]
+    assert prog[1:3] == ["worker", "--watch"] and "--edits-out" in prog and "/Volumes/CampMemories Edits" in prog
     assert prog[prog.index("--token-file") + 1] == str(service.TOKEN)     # never the token itself
     assert p["KeepAlive"] and p["RunAtLoad"] and "/opt/homebrew/bin" in p["EnvironmentVariables"]["PATH"]
 
 
 def test_only_one_worker_per_mac(tmp_path, capsys):
-    from sherpa.cli import _one_worker
+    from campmemories.cli import _one_worker
     first = _one_worker(tmp_path)
     assert first is not None
     assert _one_worker(tmp_path) is None

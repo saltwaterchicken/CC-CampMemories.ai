@@ -5,9 +5,9 @@ import wave
 import numpy as np
 import pytest
 
-from sherpa.cli import main
-from sherpa.config import Config
-from sherpa.music import Track, analyze_track, choose_section, cut_slots, frame_lengths
+from campmemories.cli import main
+from campmemories.config import Config
+from campmemories.music import Track, analyze_track, choose_section, cut_slots, frame_lengths
 
 
 def track(n=200, beat=0.5):

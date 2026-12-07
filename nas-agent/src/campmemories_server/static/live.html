@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sherpa live</title>
+<title>CampMemories.ai Live</title>
 <style>
   :root {
     --bg: #f6f5f2; --card: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1db; --grid: #efede8;
@@ -76,7 +76,7 @@
 <body>
 <main>
   <div id="login" class="card" hidden>
-    <h1>Sherpa live</h1>
+    <h1>CampMemories.ai Live</h1>
     <p class="sub">Enter the server's token (in <code>token.txt</code> in the server's data folder). This browser
       remembers it. Through the team link you won't be asked for it.</p>
     <form id="login-form">
@@ -88,7 +88,7 @@
   <div id="app" hidden>
     <header>
       <div>
-        <h1>Sherpa live</h1>
+        <h1>CampMemories.ai Live</h1>
         <div class="sub" id="updated">Loading…</div>
       </div>
       <div class="head-right">
@@ -110,7 +110,7 @@
         <div style="overflow-x:auto"><table><thead><tr><th>When</th><th>Job</th><th>Result</th></tr></thead>
           <tbody id="recent"></tbody></table></div>
       </div>
-      <p class="sub" style="margin-top:14px">If this page doesn't load at all, the NAS or the Sherpa container is down
+      <p class="sub" style="margin-top:14px">If this page doesn't load at all, the NAS or the CampMemories.ai container is down
         (or the tunnel is). <span id="admin-link"></span></p>
     </div>
   </div>
@@ -118,9 +118,9 @@
 <script>
 (function () {
   "use strict";
-  var KEY = "sherpa-token";
+  var KEY = "campmemories-token";
   var token = null, last = null, lastOk = 0, timer = null;
-  try { token = localStorage.getItem(KEY); } catch (e) { token = null; }
+  try { token = localStorage.getItem(KEY) || localStorage.getItem("sherpa-token"); } catch (e) { token = null; }
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }

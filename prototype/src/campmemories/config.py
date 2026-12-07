@@ -56,7 +56,7 @@ class Config:
 
     # Spoken cue phrases (lowercase regex). Order matters only for labels.
     cue_patterns: dict[str, str] = field(default_factory=lambda: {
-        "bookmark": r"\bsherpa,? mark (that|it)\b",
+        "bookmark": r"\b(camp ?memories|sherpa),? mark (that|it)\b",
         "praise": r"\b(use that( one)?|that was (amazing|awesome|incredible|sick)|nailed it|so good)\b",
         "first": r"\bfirst time\b",
         "excitement": r"\b(let'?s go+|wo+w+|yes+!|oh my (god|gosh)|whoa+)\b",

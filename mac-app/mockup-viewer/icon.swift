@@ -1,4 +1,4 @@
-// Draws the mock-up app's icon (1024 px PNG): mountains on a Sherpa-green tile, over a film strip.
+// Draws the mock-up app's icon (1024 px PNG): mountains on a camp-green tile, over a film strip.
 // Usage: swift icon.swift <out.png>
 
 import AppKit

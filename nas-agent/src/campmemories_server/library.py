@@ -1,10 +1,10 @@
 """The footage as people see it: browsing the shares, adding to the pool, and keeping each clip's
-`.sherpa` folder in step with the catalog.
+`.cc-index` folder in step with the catalog.
 
-The catalog and the `.sherpa` folders hold the same results and cover for each other:
-- a clip the catalog has no results for, whose `.sherpa` file has them (a new server, a restored share,
+The catalog and the `.cc-index` folders hold the same results and cover for each other:
+- a clip the catalog has no results for, whose `.cc-index` file has them (a new server, a restored share,
   an old catalog), takes them from there, so it is never indexed again;
-- a pooled clip the catalog already knows (a copy, a moved folder) gets its `.sherpa` file written from
+- a pooled clip the catalog already knows (a copy, a moved folder) gets its `.cc-index` file written from
   the catalog, without the Mac doing anything.
 """
 
@@ -20,7 +20,7 @@ from .scan import root_name
 from .settings import SKIP_DIRS, VIDEO_EXT, Settings
 from .store import INDEX_LAYER, Store
 
-log = logging.getLogger("sherpa.library")
+log = logging.getLogger("campmemories.library")
 
 
 class LibraryError(Exception):
@@ -115,9 +115,9 @@ class Library:
             clean.append(c)
         if not clean:
             raise LibraryError(400, "nothing selected")
-        self.adopt_all(now)  # results already in .sherpa folders are taken, not queued
+        self.adopt_all(now)  # results already in .cc-index folders are taken, not queued
         queued = self.store.pool_add(root_label, clean, now)
-        written = self.fill_sidecars(now)  # clips already indexed elsewhere get their .sherpa file right away
+        written = self.fill_sidecars(now)  # clips already indexed elsewhere get their .cc-index file right away
         return {"added": len(clean), "queued": queued, "sidecars_written": written}
 
     def remove_from_pool(self, root_label: str, rels: list[str], now: float) -> dict:
@@ -125,10 +125,10 @@ class Library:
         dropped = self.store.pool_remove(root_label, [self._clean(r) for r in rels], now)
         return {"jobs_dropped": dropped}
 
-    # --- .sherpa folders ----------------------------------------------------------------------
+    # --- .cc-index folders ----------------------------------------------------------------------
 
     def adopt(self, root_label: str, rel: str, fp: str, now: float) -> bool:
-        """A file just found: if its clip isn't indexed yet but its .sherpa file has results, take them."""
+        """A file just found: if its clip isn't indexed yet but its .cc-index file has results, take them."""
         if self.store.is_indexed(fp):
             return False
         root = self.roots().get(root_label)
@@ -136,11 +136,11 @@ class Library:
         if not data or data.get("fp") != fp or INDEX_LAYER not in (data.get("results") or {}):
             return False
         self.store.put_results(fp, data["results"], now)
-        log.info("%s: results read from its .sherpa folder; not indexing again", rel)
+        log.info("%s: results read from its .cc-index folder; not indexing again", rel)
         return True
 
     def adopt_all(self, now: float) -> int:
-        """Every listed clip without results whose .sherpa file has them. Run when the server starts (an
+        """Every listed clip without results whose .cc-index file has them. Run when the server starts (an
         older or rebuilt catalog) and before queuing, so nothing already indexed is sent to the Mac again."""
         roots, n = self.roots(), 0
         for p in self.store.unindexed_paths():
@@ -150,7 +150,7 @@ class Library:
         return n
 
     def write_sidecars(self, fp: str, now: float) -> int:
-        """Write a clip's .sherpa file beside every pooled copy. Returns how many were written."""
+        """Write a clip's .cc-index file beside every pooled copy. Returns how many were written."""
         results = self.store.results_for(fp)
         if INDEX_LAYER not in results:
             return 0
@@ -168,12 +168,12 @@ class Library:
                 sidecar.write_json(root, p["rel"], fp, results)
                 n += 1
             except (OSError, sidecar.SidecarError) as e:
-                self.store.note_problem(p["root"], p["rel"], f"can't write .sherpa: {e}", now)
-                log.warning("%s: can't write .sherpa: %s", p["rel"], e)
+                self.store.note_problem(p["root"], p["rel"], f"can't write .cc-index: {e}", now)
+                log.warning("%s: can't write .cc-index: %s", p["rel"], e)
         return n
 
     def fill_sidecars(self, now: float) -> int:
-        """Pooled, indexed clips with no .sherpa file beside them yet (a copy, a moved folder, a file
+        """Pooled, indexed clips with no .cc-index file beside them yet (a copy, a moved folder, a file
         someone deleted). Checked after every scan; it only looks whether the file exists."""
         roots, n = self.roots(), 0
         for fp in self.store.pooled_indexed():
@@ -189,10 +189,10 @@ class Library:
 
     def _failed_recently(self, p: dict, now: float) -> bool:
         prob = self.store.problem(p["root"], p["rel"])
-        return prob is not None and prob["error"].startswith("can't write .sherpa") and now - prob["at"] < 6 * 3600
+        return prob is not None and prob["error"].startswith("can't write .cc-index") and now - prob["at"] < 6 * 3600
 
     def put_proxy(self, fp: str, src: BinaryIO, length: int, now: float) -> dict:
-        """The Mac's 540p proxy for a clip, saved in the .sherpa folder beside each pooled copy."""
+        """The Mac's 540p proxy for a clip, saved in the .cc-index folder beside each pooled copy."""
         roots = self.roots()
         paths = [p for p in self.store.pooled_paths(fp) if p["root"] in roots] or \
                 [p for p in (self.store.clip(fp) or {}).get("paths", []) if p["root"] in roots]
@@ -209,6 +209,6 @@ class Library:
                     sidecar.copy_proxy(first, root, p["rel"])
             except (OSError, sidecar.SidecarError) as e:
                 if first is None:
-                    raise LibraryError(409, f"can't write .sherpa beside {p['rel']}: {e}") from None
+                    raise LibraryError(409, f"can't write .cc-index beside {p['rel']}: {e}") from None
                 log.warning("%s: can't copy proxy: %s", p["rel"], e)
         return {"ok": True, "saved": len(paths)}

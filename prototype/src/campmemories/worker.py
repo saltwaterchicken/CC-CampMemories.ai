@@ -1,12 +1,12 @@
-"""The Mac's side of the overnight queue: take index jobs from the Sherpa server on the NAS, analyze each clip
+"""The Mac's side of the overnight queue: take index jobs from the CampMemories.ai server on the NAS, analyze each clip
 here, and send the results back.
 
 For each job:
   1. find the clip on the share as the Mac has it mounted, and check its fingerprint matches;
-  2. analyze it with the same engine as `sherpa ingest` (proxy, shots, visual, audio, speech, moments),
+  2. analyze it with the same engine as `campmemories ingest` (proxy, shots, visual, audio, speech, moments),
      and add it to this Mac's season catalog so reels can use it;
   3. upload the 540p proxy, then the results. The server keeps them in its catalog and writes both into
-     the hidden .sherpa folder beside the clip. The original file is only ever read.
+     the hidden .cc-index folder beside the clip. The original file is only ever read.
 
 With an edits folder (--edits-out, usually a NAS share mounted on the Mac), it also takes edit jobs once the
 indexing is done: it cuts the queued video from the clips the server names, renders it, and writes the MP4,
@@ -399,7 +399,7 @@ def run_job(job: dict, server: Server, worker: str, shares: dict[str, Path], cat
         report.working(job["id"], name, "sending results")
         reply = server.call("POST", f"/api/jobs/{job['id']}/complete",
                             {"worker": worker, "results": results_for(clip, rows, cache)})
-    A.log(f"sent to the server ({reply.get('sidecars_written', 0)} .sherpa folder(s) written)")
+    A.log(f"sent to the server ({reply.get('sidecars_written', 0)} .cc-index folder(s) written)")
     return src.name
 
 
@@ -507,7 +507,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                 made = cut_reel(catalog, clips, cfg, cache_root, out_dir, used=[], same_as=same_as, **kw)
             except SameCut as e:
                 # A copy of an earlier variant is no use to anyone: say so instead of saving it.
-                # Remove what the first, shorter try wrote (only Sherpa's own files), and the folder if empty.
+                # Remove what the first, shorter try wrote (only CampMemories.ai's own files), and the folder if empty.
                 for f in ("edl.json", "report.md", f"{kw['name']}.mp4", f"{kw['name']}.fcpxml"):
                     (out_dir / f).unlink(missing_ok=True)
                 if out_dir.is_dir() and not any(out_dir.iterdir()):

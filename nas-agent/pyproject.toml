@@ -1,13 +1,13 @@
 [project]
-name = "sherpa-server"
+name = "campmemories-server"
 version = "0.1.0"
-description = "CC Video Sherpa server app: watches the footage shares, keeps the season catalog and the overnight job queue."
+description = "CampMemories.ai server app: watches the footage shares, keeps the season catalog and the overnight job queue."
 requires-python = ">=3.12"
 # Standard library only, so the image stays small and installs the same on any NAS.
 dependencies = []
 
 [project.scripts]
-sherpa-server = "sherpa_server.__main__:main"
+campmemories-server = "campmemories_server.__main__:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -17,7 +17,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sherpa_server"]
+packages = ["src/campmemories_server"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

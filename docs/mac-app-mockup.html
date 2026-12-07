@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CC Video Sherpa: Mac app mock-up</title>
+<title>CampMemories.ai: Mac app mock-up</title>
 <!--
   A clickable mock-up of the Mac app's look and feel, with made-up clips. Nothing here talks to the server.
   Two panels: Ingest (browse the server, add to the pool; indexing runs first) and Edits (cuts drawn from the
-  whole pool, run after indexing). The real app will be SwiftUI against the Sherpa server's API.
+  whole pool, run after indexing). The real app will be SwiftUI against the CampMemories.ai server's API.
 -->
 <style>
 :root{
@@ -278,7 +278,7 @@ textarea{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6
 <div class="win" id="win">
   <div class="tb">
     <div class="lights"><i></i><i></i><i></i></div>
-    <div class="title">CC Video Sherpa</div>
+    <div class="title">CampMemories.ai</div>
     <div class="tabs" role="tablist">
       <button id="tab-dash" class="on" role="tab" onclick="setView('dash')">▦ Dashboard</button>
       <button id="tab-ingest" role="tab" onclick="setView('ingest')">＋ Add footage <span class="tb-badge" id="newBadge"></span></button>
@@ -287,7 +287,7 @@ textarea{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6
     <button class="tbtn" onclick="openSettings()" title="Local models, online model, spending caps">⚙ Settings</button>
     <button class="tbtn" id="pauseBtn" onclick="togglePause()" title="Hold tonight's work; nothing is lost">Pause</button>
     <button class="tbtn" id="fastBtn" onclick="toggleFast()" title="Mock-up only: run the night faster">Fast-forward the night</button>
-    <span class="pill"><span class="dot"></span>Sherpa server · DS420+</span>
+    <span class="pill"><span class="dot"></span>CampMemories.ai server · DS420+</span>
   </div>
   <div class="body dashview" id="body">
     <nav class="side" id="side"></nav>
@@ -588,7 +588,7 @@ function renderLocalModels() {
 }
 function download(id, isUpdate = false) {
   const o = Object.values(MODELS).flatMap(m => m.options).find(x => x.id === id);
-  if (!isUpdate && o.disk > DISK_FREE - (modelsOnDisk() - diskBase) - 20) return toast(`Not enough room: ${o.disk} GB needed, and Sherpa keeps 20 GB free`);
+  if (!isUpdate && o.disk > DISK_FREE - (modelsOnDisk() - diskBase) - 20) return toast(`Not enough room: ${o.disk} GB needed, and CampMemories.ai keeps 20 GB free`);
   downloads[id] = 0; renderLocalModels();
   const t = setInterval(() => {
     downloads[id] = Math.min(1, downloads[id] + (fast ? 0.2 : 0.05) * (8 / Math.max(2, o.disk)));
@@ -697,7 +697,7 @@ function renderMain() {
       <div class="seg"><button class="${onlyNew ? '' : 'on'}" onclick="onlyNew=false; render()">All</button><button class="${onlyNew ? 'on' : ''}" onclick="onlyNew=true; sel.clear(); render()">Not in pool</button></div>
       <div class="seg"><button class="${layout === 'list' ? 'on' : ''}" onclick="layout='list'; renderMain()" title="List">☰</button><button class="${layout === 'grid' ? 'on' : ''}" onclick="layout='grid'; renderMain()" title="Thumbnails">▦</button></div>
     </div>
-    ${ro && !message ? `<div class="msg ro">🔒 <span><b>Archive is read-only.</b> Sherpa can still index it, but can't write .sherpa folders here, so results stay in the server's catalog.</span></div>` : ''}
+    ${ro && !message ? `<div class="msg ro">🔒 <span><b>Archive is read-only.</b> CampMemories.ai can still index it, but can't write .cc-index folders here, so results stay in the server's catalog.</span></div>` : ''}
     ${message ? `<div class="msg">✓ <span>${message}</span><button onclick="message=null; renderMain()">✕</button></div>` : ''}
     <div class="list" id="list" tabindex="0"></div>
     <div class="actions" id="actions"></div>`;
@@ -751,7 +751,7 @@ function renderInsp() {
   if (view !== 'ingest') return;
   const its = selected(), el = $('insp');
   const where = share.writable
-    ? '<dd>✓ writable: proxies and results go in a hidden <code>.sherpa</code> folder beside the clips</dd>'
+    ? '<dd>✓ writable: proxies and results go in a hidden <code>.cc-index</code> folder beside the clips</dd>'
     : '<dd>🔒 read-only: results stay in the server catalog</dd>';
   if (its.length === 0 || its.length > 1) {
     const s = its.length ? null : summary(node());
@@ -765,7 +765,7 @@ function renderInsp() {
          <div class="sect tip">Adding them queues only the clips not indexed yet. Clips already indexed somewhere else on the server (copies) are recognised by fingerprint and aren't indexed twice.</div>`
       : `<div style="font-size:44px">📁</div><h3>${esc(node().name)}</h3>
          <dl class="kv"><dt>Clips</dt><dd>${s.clips} (${mmss(s.dur)})</dd><dt>Indexed</dt><dd>${s.indexed}</dd><dt>In the queue</dt><dd>${s.queued + s.indexing}</dd><dt>Not in pool</dt><dd>${s.none}</dd>
-         <dt>Size</dt><dd>${gb(s.size)}</dd><dt>.sherpa</dt>${where}</dl>
+         <dt>Size</dt><dd>${gb(s.size)}</dd><dt>.cc-index</dt>${where}</dl>
          <div class="sect"><h5>How this works</h5><div class="tip">Pick clips or whole folders and press <b>Add to pool</b>. Tonight the Mac indexes them first (proxy, shots, faces, sound, speech), before it makes any edits. The video files themselves are never changed.</div></div>`);
     return;
   }
@@ -773,7 +773,7 @@ function renderInsp() {
   if (it.kind === 'dir') {
     const s = it.s;
     setHTML(el, `<div style="font-size:44px">📁</div><h3>${esc(it.node.name)}</h3>${folderChip(s)}
-      <dl class="kv"><dt>Clips</dt><dd>${s.clips} (${mmss(s.dur)})</dd><dt>Indexed</dt><dd>${s.indexed}</dd><dt>In the queue</dt><dd>${s.queued + s.indexing}</dd><dt>Not in pool</dt><dd>${s.none}</dd><dt>Size</dt><dd>${gb(s.size)}</dd><dt>.sherpa</dt>${where}</dl>
+      <dl class="kv"><dt>Clips</dt><dd>${s.clips} (${mmss(s.dur)})</dd><dt>Indexed</dt><dd>${s.indexed}</dd><dt>In the queue</dt><dd>${s.queued + s.indexing}</dd><dt>Not in pool</dt><dd>${s.none}</dd><dt>Size</dt><dd>${gb(s.size)}</dd><dt>.cc-index</dt>${where}</dl>
       <div class="sect tip">${it.node.pooled ? 'The whole folder is in the pool. Clips copied into it later are indexed on their own.' : 'Adding a folder also takes any clips copied into it later.'}</div>`);
     return;
   }
@@ -782,8 +782,8 @@ function renderInsp() {
     <h3>${esc(c.name)}</h3>${chip(c)}
     ${c.problem ? `<div class="msg ro" style="margin:8px 0 0">⚠︎ <span>${esc(c.problem)}<br><a href="#" onclick="retry(${c.id});return false">Try again tonight</a></span></div>` : ''}
     <dl class="kv"><dt>Camera</dt><dd>${esc(c.cam)}</dd><dt>Length</dt><dd>${mmss(c.dur)}</dd><dt>Size</dt><dd>${gb(c.size)}</dd><dt>Folder</dt><dd>${esc(c.folder)}</dd>
-      <dt>Proxy</dt><dd>${done ? (c.share.writable ? '✓ in .sherpa (540p)' : '✓ on the Mac that indexed it') : '–'}</dd>
-      <dt>Results</dt><dd>${done ? (c.share.writable ? '✓ in .sherpa and the catalog' : '✓ in the catalog') : '–'}</dd></dl>
+      <dt>Proxy</dt><dd>${done ? (c.share.writable ? '✓ in .cc-index (540p)' : '✓ on the Mac that indexed it') : '–'}</dd>
+      <dt>Results</dt><dd>${done ? (c.share.writable ? '✓ in .cc-index and the catalog' : '✓ in the catalog') : '–'}</dd></dl>
     ${done ? `<div class="sect"><h5>Found ${c.moments} moments</h5><div class="tags">${c.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>
       <div class="sect"><h5>Heard</h5><div class="quote">${esc(HEARD[c.scene])}</div></div>`
       : c.state === 'queued' ? `<div class="sect tip">#${indexQ.indexOf(c.id) + 1} in tonight's queue.</div>`
@@ -925,7 +925,7 @@ function renderConn() {
   const pace = cur ? cur.dur / clipSec(cur) : 0;
   const perHour = cur ? Math.round(3600 / (indexSec() / indexQ.length || 1)) : 0;
   setHTML(el, `<div class="ph"><h3>Connection</h3><span class="meta">${fmtClock(clock)}</span></div>
-    <div class="linked ${working ? '' : 'paused'}"><div class="dev"><b>🖥</b>Studio Mac<br>M4 Max</div><div class="linkline"></div><div class="dev"><b>🗄</b>Sherpa server<br>DS420+</div></div>
+    <div class="linked ${working ? '' : 'paused'}"><div class="dev"><b>🖥</b>Studio Mac<br>M4 Max</div><div class="linkline"></div><div class="dev"><b>🗄</b>CampMemories.ai server<br>DS420+</div></div>
     <div style="margin-top:8px;font-size:12px"><span class="dot"></span> <b>Linked</b> · 1 Gb Ethernet · 2 ms · ${paused ? 'paused' : working ? 'working' : 'idle'}</div>
     <div class="tiles">
       <div class="tile"><span>Reading footage</span><b>${mbs ? mbs.toFixed(0) : '–'}</b> <small>MB/s</small></div>
@@ -1035,7 +1035,7 @@ function fillForm() {
     <div class="sub" style="margin-top:4px">${draft.ai === 'online' ? `Planned online with ${esc(ai.provider)}, about ${money(onlineCost(draft))} a variant.` : draft.ai === 'both' ? 'Alternates: A on this Mac, B online, C on this Mac…' : `Planned on this Mac with ${esc(model('planner').name)}.`}${ai.allowOnline ? '' : ' Online is off. <a href="#" onclick="openSettings(); return false">Open Settings</a>'}</div>
     <label class="fl">Prompts <span style="font-weight:400">(one per line)</span></label><textarea rows="3" placeholder="big laughs at the talent show&#10;slow-motion dock jumps&#10;end on the sunset" oninput="draft.prompts=this.value">${esc(draft.prompts)}</textarea>
     <label class="fl">Audio track</label>${dropZone('audio', '♫', 'Choose or drop a song', 'The cut follows its beat. Leave empty for natural sound.')}
-    <label class="fl">Reference video</label>${dropZone('ref', '🎞', 'Choose or drop a reference video', 'Sherpa copies its pacing and style. It never goes in the cut.')}
+    <label class="fl">Reference video</label>${dropZone('ref', '🎞', 'Choose or drop a reference video', 'CampMemories.ai copies its pacing and style. It never goes in the cut.')}
     <label class="fl">Which footage to use</label><textarea rows="2" placeholder="e.g. only the Week 6 lake days, no drone shots. Leave empty for the whole pool." oninput="draft.source=this.value; updateMatch()">${esc(draft.source)}</textarea>
     <div class="quick">${['today only', 'week 6', 'campfire and night', 'last year\'s archive', 'no drone shots'].map(q => `<span class="dchip" onclick="addSource('${q.replace(/'/g, "\\'")}')">${esc(q)}</span>`).join('')}</div>
     <div class="match" id="match"></div>
@@ -1095,7 +1095,7 @@ function openCut(i) {
     <div class="mb"><div class="player"><div class="screen" id="screen"></div>
       <div class="tl" id="tl">${c.shots.map((s, k) => `<div onclick="showShot(${i}, ${k})" style="background:${sceneURI(byId[s.id])} center/cover"></div>`).join('')}</div>
       <div style="display:flex;gap:8px;align-items:center"><button class="btn" id="playBtn" onclick="togglePlay(${i})">▶︎ Play</button>
-        <span class="sub">The real app plays the 540p proxies from the .sherpa folders, so review works on any Mac.</span></div></div>
+        <span class="sub">The real app plays the 540p proxies from the .cc-index folders, so review works on any Mac.</span></div></div>
       <div class="shots" id="shots">${c.shots.map((s, k) => { const x = byId[s.id];
         return `<div class="shot" onclick="showShot(${i}, ${k})">${thumb(x)}<div><b>${esc(x.name)}</b><span class="sub">${esc(x.folder)} · ${mmss(s.start)}–${mmss(s.start + s.len)}</span></div></div>`; }).join('')}</div></div>
     <div class="mf"><span class="sub">${c.shots.length} shots from ${new Set(c.shots.map(s => byId[s.id].folder)).size} shoot days. Originals untouched; exports go to the Outputs folder.</span><span class="spacer"></span>

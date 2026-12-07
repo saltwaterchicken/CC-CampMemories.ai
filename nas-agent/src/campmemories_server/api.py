@@ -12,7 +12,7 @@ GET  /api/clips?since=&limit=&offset=     catalog, oldest first (since = first_s
 GET  /api/clips/<fp>                      one clip, its paths and which analysis layers it has
 GET  /api/clips/<fp>/results/<layer>      one analysis layer
 PUT  /api/clips/<fp>/results/<layer>      {"version": "...", "data": ...}
-PUT  /api/clips/<fp>/proxy                the Mac's 540p proxy, raw video bytes; saved in .sherpa beside the clip
+PUT  /api/clips/<fp>/proxy                the Mac's 540p proxy, raw video bytes; saved in .cc-index beside the clip
 GET  /api/browse?root=&path=[&pooled=1]   no root: the shares; else one folder's folders and clips, with their state
                                           (pooled=1: only what's in the pool, for choosing a video's sources)
 GET  /api/pool                            what has been added to the pool
@@ -23,7 +23,7 @@ POST /api/jobs                            {"kind": "edit", "params": {...}}  edi
 POST /api/jobs/claim                      {"worker": "studio-mac", "kinds": ["index"]} -> job or null
 POST /api/jobs/<id>/heartbeat             {"worker": ...}  keeps the claim while working
 POST /api/jobs/<id>/complete              {"worker": ..., "results": {"<layer>": {"version": ..., "data": ...}}}
-                                          index jobs: the results are also written to .sherpa beside the clip
+                                          index jobs: the results are also written to .cc-index beside the clip
 POST /api/jobs/<id>/fail                  {"worker": ..., "error": "..."}  retried once, then "review"
 POST /api/jobs/<id>/retry                 puts a "review" or "done" job back in the queue
 POST /api/jobs/<id>/cancel                takes a waiting (or held) job out of the queue
@@ -42,8 +42,8 @@ GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
 POST /api/wake                            send Wake-on-LAN to the Mac now
 
-The view-only port (SHERPA_VIEW_PORT, off unless set) serves only /, /live, /health and /api/live, with no
-token, and listens on 127.0.0.1 unless SHERPA_VIEW_HOST says otherwise. It is for a Cloudflare tunnel on the
+The view-only port (CAMPMEMORIES_VIEW_PORT, off unless set) serves only /, /live, /health and /api/live, with no
+token, and listens on 127.0.0.1 unless CAMPMEMORIES_VIEW_HOST says otherwise. It is for a Cloudflare tunnel on the
 same NAS, published behind Cloudflare Access. Never publish it without Access in front.
 """
 
@@ -66,7 +66,7 @@ from .library import LibraryError
 from .live import live_view
 from .store import SPEED_KINDS, now
 
-log = logging.getLogger("sherpa.api")
+log = logging.getLogger("campmemories.api")
 MAX_BODY = 256 * 1024 * 1024
 MAX_PROXY = 16 * 1024 ** 3
 STATUS_PAGE = (Path(__file__).parent / "static" / "index.html").read_bytes()
@@ -223,7 +223,7 @@ class App:
         if job is not None:
             job["clip"] = self.store.clip(job["fp"]) if job["fp"] else None
             job["params"] = json.loads(job["params"]) if job.get("params") else {}
-            # Pooled copies first: those are the ones someone chose, and where .sherpa gets written.
+            # Pooled copies first: those are the ones someone chose, and where .cc-index gets written.
             if job["clip"]:
                 pooled = self.store.pooled_paths(job["fp"])
                 job["paths"] = pooled + [p for p in job["clip"]["paths"] if p not in pooled]
@@ -411,7 +411,7 @@ class App:
 
     def wake(self, query, body):
         if self.waker is None:
-            raise ApiError(400, "set SHERPA_MAC_ADDRESS to use Wake-on-LAN")
+            raise ApiError(400, "set CAMPMEMORIES_MAC_ADDRESS to use Wake-on-LAN")
         self.waker()
         return {"ok": True}
 
@@ -422,7 +422,7 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
     with no token: for a tunnel behind Cloudflare Access."""
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = f"SherpaServer/{__version__}"
+        server_version = f"CampMemoriesServer/{__version__}"
 
         def log_message(self, fmt, *args):
             log.debug("%s %s", self.address_string(), fmt % args)
@@ -495,7 +495,7 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                 return None
             proxy = PROXY_ROUTE.fullmatch(url.path)
             if method == "PUT" and proxy:
-                # A video upload: streamed straight into .sherpa, never held in memory.
+                # A video upload: streamed straight into .cc-index, never held in memory.
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                     if not 0 < length <= MAX_PROXY:

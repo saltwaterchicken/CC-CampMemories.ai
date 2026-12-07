@@ -13,11 +13,11 @@ from .api import App, make_server
 from .hardware import capabilities
 from .library import Library
 from .scan import Scanner
-from .settings import Settings
+from .settings import Settings, with_old_names
 from .store import Store, now
 from .wake import next_wake, send_wake
 
-log = logging.getLogger("sherpa")
+log = logging.getLogger("campmemories")
 
 
 class Service:
@@ -62,14 +62,14 @@ class Service:
                 if first:
                     adopted = self.library.adopt_all(now())
                     if adopted:
-                        log.info(".sherpa: took results for %d clip(s) from their .sherpa folders", adopted)
+                        log.info(".cc-index: took results for %d clip(s) from their .cc-index folders", adopted)
                     first = False
                 queued = self.store.queue_pooled(now())
                 if queued:
                     log.info("pool: %d clip(s) queued for indexing", queued)
                 filled = self.library.fill_sidecars(now())
                 if filled:
-                    log.info(".sherpa: wrote %d missing file(s) from the catalog", filled)
+                    log.info(".cc-index: wrote %d missing file(s) from the catalog", filled)
             except Exception:  # noqa: BLE001 - keep scanning on the next tick
                 log.exception("scan failed")
             self.scan_now.wait(self.settings.scan_interval_s)
@@ -104,9 +104,9 @@ class Service:
                      self.settings.view_host, self.settings.view_port)
         for t in threads:
             t.start()
-        log.info("CC Video Sherpa server %s on port %d, watching %s", __version__, self.settings.port,
+        log.info("CampMemories.ai server %s on port %d, watching %s", __version__, self.settings.port,
                  ", ".join(str(p) for p in self.settings.roots()) or "nothing yet")
-        if not os.environ.get("SHERPA_TOKEN"):
+        if not os.environ.get("CAMPMEMORIES_TOKEN"):
             log.info("access token: in %s", self.settings.data / "token.txt")
 
         def shutdown(*_):
@@ -122,7 +122,8 @@ class Service:
 
 
 def main() -> None:
-    logging.basicConfig(level=os.environ.get("SHERPA_LOG", "INFO").upper(),
+    os.environ.update(with_old_names(dict(os.environ)))   # an older compose.yaml's SHERPA_* settings
+    logging.basicConfig(level=os.environ.get("CAMPMEMORIES_LOG", "INFO").upper(),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     Service(Settings.from_env()).run()
 

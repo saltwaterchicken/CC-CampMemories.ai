@@ -1,7 +1,7 @@
 """Run the worker in the background on a headless Mac: a launchd agent that starts at login, restarts it if it
-stops, and logs to ~/Library/Logs/CCVideoSherpa/worker.log.
+stops, and logs to ~/Library/Logs/CampMemories/worker.log.
 
-`sherpa service install` copies the worker into its own environment in Application Support (from this
+`campmemories service install` copies the worker into its own environment in Application Support (from this
 checkout, with the locked dependencies), so the background job never reads the Documents folder, which macOS
 guards. Run install again after pulling new code. The token is copied into a private file there too.
 """
@@ -16,13 +16,15 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-LABEL = "com.ccvideosherpa.worker"
+from .media import OLD_LABEL, move_old_folders
+
+LABEL = "ai.campmemories.worker"
 HOME = Path.home()
-APP_DIR = HOME / "Library" / "Application Support" / "CCVideoSherpa" / "worker"
+APP_DIR = HOME / "Library" / "Application Support" / "CampMemories" / "worker"
 VENV = APP_DIR / "venv"
 TOKEN = APP_DIR / "token"
 PLIST = HOME / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-LOG = HOME / "Library" / "Logs" / "CCVideoSherpa" / "worker.log"
+LOG = HOME / "Library" / "Logs" / "CampMemories" / "worker.log"
 PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 PROJECT = Path(__file__).resolve().parents[2]  # the prototype folder of this checkout
 
@@ -51,7 +53,7 @@ def worker_args(args) -> list[str]:
 def plist(args) -> dict:
     return {
         "Label": LABEL,
-        "ProgramArguments": [str(VENV / "bin" / "sherpa"), *worker_args(args)],
+        "ProgramArguments": [str(VENV / "bin" / "campmemories"), *worker_args(args)],
         "RunAtLoad": True,
         "KeepAlive": True,          # restarted if it stops or crashes
         "ThrottleInterval": 30,     # at most one restart every 30 s
@@ -64,24 +66,30 @@ def plist(args) -> dict:
 
 def install(args) -> int:
     if not shutil.which("ffmpeg", path=PATH):
-        print("sherpa service: ffmpeg isn't installed (brew install ffmpeg)", file=sys.stderr)
+        print("campmemories service: ffmpeg isn't installed (brew install ffmpeg)", file=sys.stderr)
         return 2
     uv = shutil.which("uv") or shutil.which("uv", path=PATH)
     if not uv:
-        print("sherpa service: needs uv (brew install uv)", file=sys.stderr)
+        print("campmemories service: needs uv (brew install uv)", file=sys.stderr)
         return 2
+    # Before the rename to CampMemories.ai the worker was com.ccvideosherpa.worker in CCVideoSherpa folders:
+    # stop and remove that one, then move its folders (cache, catalogs, log, saved token) to the new names.
+    _launchctl("bootout", f"{_domain()}/{OLD_LABEL}")
+    (PLIST.parent / f"{OLD_LABEL}.plist").unlink(missing_ok=True)
+    for moved in move_old_folders():
+        print(f"  moved to the new name: {moved}")
     token = ""
     if args.token_file:
         token = Path(args.token_file).expanduser().read_text().strip()
     elif TOKEN.exists():
         token = TOKEN.read_text().strip()  # reinstalling: keep the token already saved
     if not token:
-        print("sherpa service: needs --token-file (the server's token.txt, or a file holding it)", file=sys.stderr)
+        print("campmemories service: needs --token-file (the server's token.txt, or a file holding it)", file=sys.stderr)
         return 2
     for s in args.share:
         name, sep, path = s.partition("=")
         if not sep:
-            print(f"sherpa service: --share needs NAME=FOLDER, not {s!r}", file=sys.stderr)
+            print(f"campmemories service: --share needs NAME=FOLDER, not {s!r}", file=sys.stderr)
             return 2
         if not Path(path).expanduser().is_dir():
             print(f"  note: {path} isn't mounted right now; the worker waits for it")
@@ -99,7 +107,7 @@ def install(args) -> int:
     r = subprocess.run([uv, "sync", "--locked", "--no-dev", "--no-editable", *extras, "--project", str(PROJECT)],
                        env=env)
     if r.returncode:
-        print("sherpa service: installing the worker failed (see above)", file=sys.stderr)
+        print("campmemories service: installing the worker failed (see above)", file=sys.stderr)
         return 1
 
     _launchctl("bootout", f"{_domain()}/{LABEL}")  # an older copy, if loaded
@@ -110,12 +118,12 @@ def install(args) -> int:
         fh.write(f"\n--- installed {datetime.now().isoformat(timespec='seconds')} ---\n")
     r = _launchctl("bootstrap", _domain(), str(PLIST))
     if r.returncode:
-        print(f"sherpa service: launchctl couldn't start it: {r.stderr.strip()}", file=sys.stderr)
+        print(f"campmemories service: launchctl couldn't start it: {r.stderr.strip()}", file=sys.stderr)
         return 1
     print(f"\nThe worker runs in the background now, and again at every login.\n"
           f"  Log:     {LOG}\n"
-          f"  Status:  sherpa service status\n"
-          f"  Stop:    sherpa service uninstall\n"
+          f"  Status:  campmemories service status\n"
+          f"  Stop:    campmemories service uninstall\n"
           f"After pulling new code, run the same install command again (the token is kept).")
     return 0
 
@@ -131,7 +139,7 @@ def uninstall(args) -> int:
 def status(args) -> int:
     r = _launchctl("print", f"{_domain()}/{LABEL}")
     if r.returncode:
-        print("Not installed (or not loaded). Install it with `sherpa service install ...`.")
+        print("Not installed (or not loaded). Install it with `campmemories service install ...`.")
     else:
         info = {k.strip(): v.strip() for k, _, v in (line.partition(" = ") for line in r.stdout.splitlines()) if v}
         print(f"Installed. State: {info.get('state', '?')}"
@@ -155,7 +163,7 @@ def add_parser(sub, common) -> None:
     i.add_argument("--token-file", help="the server's token.txt (or a file holding the token); kept on reinstall")
     i.add_argument("--share", action="append", default=[], required=True, metavar="NAME=FOLDER",
                    help="where a server share is mounted on this Mac, e.g. Footage=/Volumes/Footage (repeatable)")
-    i.add_argument("--edits-out", help="make the queued edits into this folder, e.g. \"/Volumes/Sherpa Edits\"")
+    i.add_argument("--edits-out", help="make the queued edits into this folder, e.g. \"/Volumes/CampMemories Edits\"")
     i.add_argument("--season", default=str(_dt.now().year))
     i.add_argument("--name", help="this Mac's name on the server (default: its host name)")
     i.add_argument("--no-transcribe", action="store_true", help="skip speech-to-text")
