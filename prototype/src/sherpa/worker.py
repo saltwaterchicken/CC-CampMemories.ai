@@ -244,6 +244,12 @@ class Reporter:
             since = self.job["since"] if self.job and self.job["id"] == job_id and self.job["stage"] == stage else time.time()
             self.job = {"id": job_id, "clip": clip, "stage": stage, "since": since}
 
+    def progress(self, job_id: int, fraction: float) -> None:
+        """How far along the current step is (rendering), shown on the live page."""
+        with self.lock:
+            if self.job and self.job["id"] == job_id:
+                self.job["progress"] = round(fraction, 3)
+
     def idle(self) -> None:
         with self.lock:
             self.status, self.job = "idle", None
@@ -330,6 +336,7 @@ class Reporter:
 
 class _NoReport:
     def working(self, *a, **k): pass
+    def progress(self, *a): pass
     def idle(self): pass
     def waiting(self, why): pass
     def measured(self, *a): pass
@@ -432,7 +439,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
     p = job["params"]
     title, variant = p.get("title") or f"Edit {job['id']}", p.get("variant") or "A"
     label = f"{title} {variant}"
-    report.working(job["id"], label, "gathering clips", "editing")
+    report.working(job["id"], label, "gathering clips", "exporting")
     print(f"  {label}: {len(job.get('clips') or [])} clip(s) to draw from", flush=True)
     with Heartbeat(server, job["id"], worker, max(10.0, min(lease_s / 3, 300.0))):
         clips, missing, restored = {}, [], 0
@@ -448,7 +455,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                 restored += 1
             elif have["path"] != str(src):
                 catalog.update_path(c["fp"], str(src))
-            clips[c["fp"]] = catalog.clip(c["fp"])
+            clips[c["fp"]] = {**catalog.clip(c["fp"]), "drone": bool(c.get("drone"))}  # the server reads drone tags
         if restored:
             A.log(f"rebuilt {restored} clip(s) from the server's analysis")
         if missing:
@@ -458,7 +465,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                                     + (f" (not found: {', '.join(missing[:5])})" if missing else ""))
         music = None
         if p.get("music"):
-            report.working(job["id"], label, "fetching the music", "editing")
+            report.working(job["id"], label, "fetching the music", "exporting")
             d = cache_root / "music"
             d.mkdir(parents=True, exist_ok=True)
             music = d / p["music"]
@@ -467,12 +474,18 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
         when = datetime.fromtimestamp(job.get("created") or time.time()).strftime("%Y-%m-%d")
         folder = Path(f"{when} {safe_name(title)}") / safe_name(label)
         out_dir = out_root / folder
-        report.working(job["id"], label, "cutting and rendering", "editing")
+        report.working(job["id"], label, "planning and rendering", "exporting")
         group = p.get("group") or f"job{job['id']}"
-        used = catalog.uses_for_group(group)
+        if "earlier" in job:
+            # The server's record of this video's finished variants, whichever Mac made them
+            earlier_cuts = [(f"{title} {e['variant']}", [tuple(u) for u in e["uses"]]) for e in job["earlier"]]
+        else:  # an older server: only what this Mac made itself
+            earlier_cuts = catalog.cuts_for_group(group)
+        used = [u for _, uses in earlier_cuts for u in uses]
         kw = dict(length=float(p.get("length") or 60), label=label, music=str(music) if music else None,
                   camp_sound=p.get("camp_sound") or "duck", crop=False, seed=int(p.get("seed") or 0),
-                  name=safe_name(label), log=lambda m: print(f"  {m}", flush=True))
+                  name=safe_name(label), drone_max=p.get("drone_max"),
+                  progress=lambda f: report.progress(job["id"], f), log=lambda m: print(f"  {m}", flush=True))
         reused = False
         try:
             made = cut_reel(catalog, clips, cfg, cache_root, out_dir, used=used, **kw)
@@ -484,7 +497,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
             reused = True  # the earlier variants took every usable moment; share them rather than fail
         if reused:
             print("  too few unused moments; sharing the earlier variants' moments", flush=True)
-            earlier = [(n, _cut_key(u)) for n, u in catalog.cuts_for_group(group)]
+            earlier = [(n, _cut_key(u)) for n, u in earlier_cuts]
 
             def same_as(picks):
                 key = _cut_key([(c["fp"], c["src_in"], c["src_out"]) for c in picks])
@@ -530,12 +543,13 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
             brief += ["", "## Prompt (saved; it doesn't steer the cut yet)", "", p["prompt"]]
         rp = out_dir / "report.md"
         rp.write_text("\n".join(brief) + "\n\n" + rp.read_text())
-        report.working(job["id"], label, "sending results", "editing")
+        report.working(job["id"], label, "sending results", "exporting")
         server.call("POST", f"/api/jobs/{job['id']}/complete", {"worker": worker, "results": {"edit": {
             "version": EDIT_RESULT_VERSION,
             "data": {"folder": str(folder), "files": made["files"], "length": made["length"],
                      "clips": len(made["clips"]), "sources": made["sources"], "missing": len(missing),
-                     "restored": restored, "reused": reused}}}})
+                     "restored": restored, "reused": reused,
+                     "uses": [[c["fp"], round(c["src_in"], 3), round(c["src_out"], 3)] for c in made["clips"]]}}}})
     A.log(f"edit saved in {out_dir}")
     return label
 

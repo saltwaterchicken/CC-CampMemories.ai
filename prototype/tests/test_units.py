@@ -94,6 +94,30 @@ def test_pool_planner_balances_days_and_skips_used():
     assert not any(c["fp"] == u[0] and c["src_in"] < u[2] and c["src_out"] > u[1] for c in again for u in used)
 
 
+def test_drone_footage_is_capped():
+    cfg = Config()
+    clips = {f"c{i}": _clip(f"c{i}", f"2026-07-0{1 + i % 3}") for i in range(6)}
+    for fp in ("c0", "c1", "c2"):
+        clips[fp]["drone"] = True
+    rng = np.random.default_rng(1)
+    # Drone clips score highest, so without a cap they would fill most of the reel
+    rows = [_row(fp, k * 5, motion=rng.random() + (2 if clips[fp].get("drone") else 0), sharp=rng.random() + 1,
+                 loud=-20 + rng.random(), day=clips[fp]["day"]) for fp in clips for k in range(20)]
+    scored = pool_scores(rows, cfg)
+    f = _features()
+
+    def drone_s(picks):
+        return sum(c["src_out"] - c["src_in"] for c in picks if clips[c["fp"]].get("drone"))
+
+    free, st = plan_pool(scored, clips, 30, cfg, lambda fp: f)
+    assert drone_s(free) > 9 and st["drone_cap_s"] is None
+    capped, st = plan_pool(scored, clips, 30, cfg, lambda fp: f, drone_cap_s=6)
+    assert drone_s(capped) <= 6 + 1e-6 and st["drone_s"] <= 6 and st["skipped"].get("drone limit")
+    assert sum(c["src_out"] - c["src_in"] for c in capped) >= 28      # the rest comes from other cameras
+    none, _ = plan_pool(scored, clips, 30, cfg, lambda fp: f, drone_cap_s=0)
+    assert drone_s(none) == 0
+
+
 def test_near_duplicates_are_skipped():
     cfg = Config()
     clips = {"a": _clip("a", "2026-07-01"), "b": _clip("b", "2026-07-01")}

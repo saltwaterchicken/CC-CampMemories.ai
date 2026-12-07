@@ -67,7 +67,7 @@ class SameCut(ReelError):
 def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: Path, out_dir: Path, *,
              length: float, label: str, music: str | None = None, camp_sound: str = "duck", crop: bool = False,
              used: list | None = None, seed: int = 0, name: str = "reel", record: dict | None = None,
-             same_as=None, log=print) -> dict:
+             same_as=None, drone_max: dict | None = None, progress=None, log=print) -> dict:
     """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
     A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
     brief. With `record` (the edit's params), the moments used are saved in the catalog. `same_as(picks)` may
@@ -85,8 +85,11 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         track = analyze_track(str(Path(music).expanduser().resolve()))
         slots = cut_slots(track, *choose_section(track, length), cfg)
         log(f"Music: {track.tempo:.0f} BPM, {len(slots)} cuts from {slots[0][0]:.1f}s")
+    drone_cap = None
+    if drone_max:
+        drone_cap = (length * drone_max["value"] / 100 if drone_max["unit"] == "pct" else drone_max["value"] * 60)
     edl_clips, stats = plan_pool(scored, clips, length, cfg, feature_loader(cache_root), used or [],
-                                 [b - a for a, b in slots] if slots else None)
+                                 [b - a for a, b in slots] if slots else None, drone_cap_s=drone_cap)
     if not edl_clips:
         raise ReelError("No usable moments found (everything was too dark, blurry or already used).")
     earlier = same_as(edl_clips) if same_as else None
@@ -107,7 +110,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     o = edl["output"]
     log(f"Rendering {len(edl_clips)} clips from {len(edl['sources'])} file(s), {edl['length']:.1f}s "
         f"at {o['width']}x{o['height']}")
-    render(edl, out_dir / f"{name}.mp4", cfg)
+    render(edl, out_dir / f"{name}.mp4", cfg, progress=progress)
     (out_dir / "report.md").write_text(report(edl, stats, clips, rows, crop, cfg))
     if record is not None:
         catalog.record_edit(label, edl["length"], str(out_dir), record, edl_clips)
@@ -170,6 +173,10 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
         f"- **Dark footage:** {sum(r['luma'] < cfg.night_luma for r in rows)} dark moments, "
         f"{stats['dark_candidates']} usable; the reel uses {stats['dark_picked']} "
         f"(at least {stats['dark_quota']} guaranteed)",
+        f"- **Drone footage:** " + (
+            f"{stats['drone_clips']} drone clip(s) in the sources; the reel uses {stats['drone_s']:.1f}s"
+            + (f" (limit {stats['drone_cap_s']:.1f}s)" if stats.get("drone_cap_s") is not None else " (no limit)")
+            if stats.get("drone_clips") else "none in the sources"),
         f"- Excluded as used in recent edits: {stats['excluded_as_recently_used']}",
         f"- Skipped for variety: " + (", ".join(f"{v} {k}" for k, v in stats["skipped"].items()) or "none"),
         f"- Reel: {len(edl['clips'])} clips, {edl['length']:.1f}s, "
@@ -193,7 +200,8 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
                      f"{sum(c['popup'] for c in edl['clips'])} camp-sound pop-up(s)")
     lines += ["", "## Picks", "", "| # | Day | Camera | File | In | Out | Score | Why |", "|---|---|---|---|---|---|---|---|"]
     for i, c in enumerate(edl["clips"], 1):
-        lines.append(f"| {i} | {c['day']} | {c['camera']} | {c['name']} | {c['src_in']:.2f} | {c['src_out']:.2f} "
+        cam = c["camera"] + (" (drone)" if clips.get(c.get("fp"), {}).get("drone") else "")
+        lines.append(f"| {i} | {c['day']} | {cam} | {c['name']} | {c['src_in']:.2f} | {c['src_out']:.2f} "
                      f"| {c['score']:.2f} | {c['reason']} |")
     return "\n".join(lines) + "\n"
 
@@ -283,6 +291,28 @@ def cmd_analyze(args) -> int:
     return 0
 
 
+def _one_worker(cache: Path):
+    """Take this Mac's worker lock, or say who holds it. Two workers on one Mac share one catalog and one
+    name on the server, and their variants of a video can't see each other. The lock goes with the process."""
+    import fcntl
+    cache.mkdir(parents=True, exist_ok=True)
+    fh = open(cache / "worker.lock", "a+")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.seek(0)
+        pid = fh.read().strip()
+        print(f"sherpa worker: another worker is already running on this Mac{f' (pid {pid})' if pid else ''}. "
+              "Stop it first (Ctrl-C in its window, or `sherpa service uninstall`).", file=sys.stderr)
+        fh.close()
+        return None
+    fh.seek(0)
+    fh.truncate()
+    fh.write(str(os.getpid()))
+    fh.flush()
+    return fh
+
+
 def cmd_worker(args) -> int:
     from .worker import Server, ServerError, work
     token = args.token or os.environ.get("SHERPA_TOKEN", "")
@@ -303,6 +333,9 @@ def cmd_worker(args) -> int:
     edits_out = Path(args.edits_out).expanduser() if args.edits_out else None
     if edits_out and not args.watch and not edits_out.is_dir():
         print(f"sherpa worker: --edits-out {edits_out} isn't a folder (is the share mounted?)", file=sys.stderr)
+        return 2
+    lock = _one_worker(Path(args.cache))
+    if lock is None:
         return 2
     cat = Catalog(season_path(Path(args.cache), args.season))
     t0 = time.time()

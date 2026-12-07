@@ -81,9 +81,9 @@ If `sherpa service status` shows "Operation not permitted":
 
 ## 3. The first real test
 
-1. **Pool one folder first.** On the server page (`:8750`), open the share, tick one day's folder, and click **Add to pool**.
+1. **Pool one folder first.** On the server page (`:8750`), under **Add footage**, open the share with its arrow and tick one day's folder. It's added to the pool right away, subfolders included.
 2. **Watch it index** on `/live`, which shows the clip, step and speeds. Note how long one long 4K clip takes. Long clips haven't been through the worker before.
-3. **Queue a video** under **Tonight's videos**:
+3. **Queue a video** under **Videos**. Tick its source folders in the tree (or "The whole pool"); the most drone footage it may use starts at the saved default (20% until you change it):
    - a title;
    - 1 minute long;
    - 2 variants;

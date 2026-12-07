@@ -62,10 +62,12 @@ def plan_pool(
     features: Callable[[str], tuple[dict, dict]],
     used: list[tuple[str, float, float]] | None = None,
     slots: list[float] | None = None,
+    drone_cap_s: float | None = None,
 ) -> tuple[list[dict], dict]:
     """Pick moments from the whole pool. Returns (edl clips in capture order, stats for the report).
     With `slots` (seconds per clip, from the music) it picks one moment per slot; the nth pick in
-    capture order fills the nth slot, so every pick must be able to fill the longest one."""
+    capture order fills the nth slot, so every pick must be able to fill the longest one.
+    `drone_cap_s` caps the seconds taken from clips flagged as drone footage (clip["drone"]), in every pass."""
     slot_max = max(slots) if slots else 0.0
     if slots:
         target = sum(slots)
@@ -88,6 +90,7 @@ def plan_pool(
     per_day: Counter = Counter()
     per_shot: Counter = Counter()
     total = 0.0
+    drone_total = 0.0
     skipped = Counter()
     ranked = sorted(fresh, key=lambda m: m["score"], reverse=True)
 
@@ -136,7 +139,12 @@ def plan_pool(
                 continue  # flash cuts from very short shots read as glitches
             if _overlaps(a, b, [(p["src_in"], p["src_out"]) for p in picked if p["fp"] == fp], gap):
                 continue
+            if drone_cap_s is not None and clip.get("drone") and drone_total + (b - a) > drone_cap_s + 1e-6:
+                skipped["drone limit"] += 1
+                continue
             picked.append({"fp": fp, "src_in": a, "src_out": b, "_m": m})
+            if clip.get("drone"):
+                drone_total += b - a
             per_clip[fp] += 1
             per_day[clip["day"]] += 1
             per_shot[(fp, m["shot"])] += 1
@@ -161,6 +169,8 @@ def plan_pool(
         "excluded_as_recently_used": len(scored) - len(fresh), "skipped": dict(skipped),
         "dark_candidates": sum(m.get("dark", False) for m in fresh), "dark_quota": night_quota,
         "dark_picked": sum(p["_m"].get("dark", False) for p in picked),
+        "drone_clips": sum(bool(c.get("drone")) for c in clips.values()), "drone_cap_s": drone_cap_s,
+        "drone_s": round(sum(p["src_out"] - p["src_in"] for p in picked if clips[p["fp"]].get("drone")), 1),
     }
     return out, stats
 

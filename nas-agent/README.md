@@ -4,7 +4,7 @@ The part of Sherpa that lives on the NAS. It's one small Docker container that:
 
 - **watches** the footage shares for new clips, waiting until a copy has finished;
 - **fingerprints** each clip and reads its details with ffprobe, so a moved, renamed or copied file is never analyzed twice;
-- **lets you choose what goes in the pool**: browse the shares, tick folders or clips, and click Add to pool;
+- **lets you choose what goes in the pool**: a folder tree like Finder's list view, where a tick adds a folder (and everything in it) to the pool;
 - **keeps the season catalog** and the Mac's analysis results, and a copy of them in a hidden `.sherpa` folder beside the clips;
 - **runs the overnight job queue** the Mac works through, indexing first and edits second. A job retries once, then waits for review;
 - **wakes the Mac** at a set time when there's work waiting;
@@ -46,7 +46,7 @@ Check it from the Mac with `curl http://<nas-address>:8750/health`. It should an
 
 Open `http://<nas-address>:8750` in any browser. It asks once for the token, then shows:
 - clips and hours found, the pool, and the job queue;
-- **a browser for the shares**: open folders, tick folders or clips, and click **Add to pool** (or Remove from pool). Each clip shows its state: not in pool, queued, indexing, indexed, or needs review. This stands in for the Mac app's browser until that's built;
+- **a folder tree for the shares** (the **Add footage** view): open folders with their arrows; tick a folder or clip to add it to the pool, untick to take it out (unticking something inside a ticked folder keeps the rest of that folder). Each folder shows its clips, hours and how many are indexed; each clip its state. This stands in for the Mac app's browser until that's built;
 - each footage folder and the last scan;
 - the newest clips and which analysis each has;
 - files it couldn't read, the wake-up schedule, and the NAS's hardware.

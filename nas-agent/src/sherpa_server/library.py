@@ -60,10 +60,14 @@ class Library:
 
     # --- browsing --------------------------------------------------------------------------
 
-    def browse(self, root_label: str | None, rel: str | None) -> dict:
+    def browse(self, root_label: str | None, rel: str | None, pooled_only: bool = False) -> dict:
+        """One folder's folders and clips with their state. With pooled_only (choosing a video's sources), only
+        what's in the pool: folders holding pooled clips, and pooled clips."""
         if not root_label:
             out = []
             for name, root in self.roots().items():
+                if pooled_only and not self.store.folder_summary(name, "")["pooled_clips"]:
+                    continue
                 out.append({"name": name, "found": root.is_dir(), "writable": root.is_dir() and sidecar.writable(root),
                             "pooled": self.store.is_pooled(name, ""), **self.store.folder_summary(name, "")})
             return {"roots": out}
@@ -79,8 +83,11 @@ class Library:
                     continue
                 sub = f"{rel}/{e.name}" if rel else e.name
                 if e.is_dir(follow_symlinks=False):
+                    summary = self.store.folder_summary(root_label, sub)
+                    if pooled_only and not summary["pooled_clips"]:
+                        continue
                     dirs.append({"name": e.name, "path": sub, "pooled": self.store.is_pooled(root_label, sub),
-                                 **self.store.folder_summary(root_label, sub)})
+                                 **summary})
                 elif e.is_file() and Path(e.name).suffix.lower() in VIDEO_EXT:
                     files.append((e.name, sub, e.stat().st_size))
         states = self.store.file_states(root_label, [f[1] for f in files])
@@ -91,6 +98,8 @@ class Library:
             if st is None:
                 st = {"fp": None, "state": "can't read" if sub in problems else "waiting",
                       "pooled": self.store.is_pooled(root_label, sub), "duration": None}
+            if pooled_only and not st.get("pooled"):
+                continue
             out_files.append({"name": name, "path": sub, "size": size, **st})
         return {"root": root_label, "path": rel, "writable": sidecar.writable(root),
                 "pooled": self.store.is_pooled(root_label, rel), "folders": dirs, "files": out_files}

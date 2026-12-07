@@ -41,6 +41,10 @@
   .problem.bad { border-left-color: var(--critical); }
   .problem b { flex: none; }
   .meter { height: 8px; border-radius: 4px; background: var(--grid); overflow: hidden; margin: 6px 0 2px; }
+  .back { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px;
+    border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 14px; font-weight: 600; }
+  .back:hover { background: var(--grid); }
+  .head-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .meter i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
   .job { border-top: 1px solid var(--line); padding: 8px 0 2px; font-size: 14px; }
   .job:first-child { border-top: 0; }
@@ -87,7 +91,10 @@
         <h1>Sherpa live</h1>
         <div class="sub" id="updated">Loading…</div>
       </div>
-      <span id="overall" class="status off"><span class="dot"></span><span>…</span></span>
+      <div class="head-right">
+        <span id="overall" class="status off"><span class="dot"></span><span>…</span></span>
+        <a class="back" id="back" href="/" hidden>&larr; Server page</a>
+      </div>
     </header>
     <div class="problems" id="problems"></div>
     <div id="body">
@@ -95,7 +102,7 @@
         <div class="card"><h2>Mac</h2><div id="macs"></div></div>
         <div class="card"><h2>Mac ↔ server link</h2><div id="link"></div></div>
         <div class="card"><h2>Ingest</h2><div id="ingest"></div></div>
-        <div class="card"><h2>Edits and renders</h2><div id="edits"></div></div>
+        <div class="card"><h2>Exports (edits)</h2><div id="edits"></div></div>
         <div class="card"><h2>Server (Docker)</h2><div id="server"></div></div>
       </div>
       <div class="card" style="margin-top:12px">
@@ -202,8 +209,9 @@
       var h = '<div class="row" style="align-items:center"><span style="color:var(--ink);font-weight:600">' + esc(m.name) +
         "</span>" + st + "</div>";
       if (m.job && m.online) {
-        h += row("Working on", esc(base(m.job.clip) || m.job.title || "job " + m.job.id));
+        h += row(m.status === "exporting" ? "Exporting" : "Working on", esc(base(m.job.clip) || m.job.title || "job " + m.job.id));
         if (m.job.stage) { h += row("Step", esc(m.job.stage) + (m.job.since ? " · " + ago(now - m.job.since) : "")); }
+        if (m.job.progress != null) { h += meter(m.job.progress, "rendered"); }
       }
       h += row("Last check-in", ago(m.ago_s) + " ago");
       if (m.mac.disk_free_gb != null) { h += row("Mac disk free", num(m.mac.disk_free_gb, "GB")); }
@@ -234,8 +242,15 @@
       jobs(ing.running, now, "Nothing indexing right now.");
 
     var ed = d.edits;
-    $("edits").innerHTML = row("Waiting", ed.queued) + row("Making now", ed.running.length) +
-      jobs(ed.running, now, "No edit running right now. Edits start after all indexing is done.");
+    var made = d.recent.filter(function (j) { return j.kind === "edit"; });
+    $("edits").innerHTML = row("Waiting to export", ed.queued) + row("Exporting now", ed.running.length) +
+      jobs(ed.running, now, ed.queued ? "Waiting: edits start after all indexing is done." : "Nothing exporting right now.") +
+      (made.length ? '<div class="sub" style="margin-top:10px">Last finished</div>' + made.slice(0, 4).map(function (j) {
+        return '<div class="job"><div class="name">' + esc(j.title || "Edit " + j.id) + '</div><div class="sub">' +
+          (j.state !== "done" ? "✕ needs a look" : j.same_as ? "not saved: same as " + esc(j.same_as)
+           : "✓ " + esc(j.folder || "done") + (j.length ? " · " + Math.round(j.length) + " s" : "")) +
+          " · " + when(j.updated) + "</div></div>";
+      }).join("") : "");
 
     var s = d.server;
     var sh = row("Container", status("good", "Running")) + row("Up for", ago(s.uptime_s)) + row("Version", esc(s.version)) +
@@ -255,12 +270,19 @@
     }).join("") : '<tr><td colspan="3" class="empty">Nothing finished yet.</td></tr>';
   }
 
+  function meter(f, what) {
+    var pct = Math.round(f * 100);
+    return '<div class="meter" role="img" aria-label="' + pct + "% " + what + '"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="sub">' + pct + "% " + what + "</div>";
+  }
+
   function jobs(list, now, empty) {
     if (!list.length) { return '<div class="empty" style="margin-top:8px">' + esc(empty) + "</div>"; }
     return '<div style="margin-top:8px">' + list.map(function (j) {
       return '<div class="job"><div class="name">' + esc(j.kind === "edit" ? (j.title || "Edit " + j.id) : base(j.clip)) +
         '</div><div class="sub">' + esc(j.worker || "") + (j.stage ? " · " + esc(j.stage) : "") +
-        (j.stage_since ? " · " + ago(now - j.stage_since) : "") + "</div></div>";
+        (j.stage_since ? " · " + ago(now - j.stage_since) : "") + "</div>" +
+        (j.progress != null ? meter(j.progress, "rendered") : "") + "</div>";
     }).join("") + "</div>";
   }
 
@@ -275,6 +297,7 @@
       last = d; lastOk = Date.now();
       $("login").hidden = true; $("app").hidden = false; $("body").classList.remove("stale");
       render(d); tick();
+      $("back").hidden = !!d.view_only;     // the tunnel's view-only page has no server page to go back to
     }).catch(function (e) {
       if (e.message === "token") { showLogin(); return; }
       $("body").classList.add("stale");
@@ -301,7 +324,6 @@
     try { localStorage.setItem(KEY, token); } catch (e) { /* not remembered */ }
     $("token").value = ""; start();
   });
-  if (token) { $("admin-link").innerHTML = '<a href="/">Back to the server page</a>'; }
   start();
 })();
 </script>

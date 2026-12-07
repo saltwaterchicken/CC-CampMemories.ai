@@ -183,7 +183,8 @@ def test_http_api_end_to_end(env):
         assert call("GET", "/api/clips?order=newest")[1]["clips"][0]["paths"][0]["rel"] == "day1/x.mov"
         assert call("GET", "/api/status", token="wrong")[0] == 401
         assert call("GET", "/api/browse")[1]["roots"] == [{"name": "Footage", "found": True, "writable": True,
-                                                           "pooled": False, "clips": 1, "pooled_clips": 0, "indexed": 0}]
+                                                           "pooled": False, "clips": 1, "pooled_clips": 0, "indexed": 0,
+                                                           "ready": 0, "seconds": 2}]
         top = call("GET", "/api/browse?root=Footage")[1]
         assert top["folders"][0]["name"] == "day1" and top["folders"][0]["clips"] == 1
         files = call("GET", "/api/browse?root=Footage&path=day1")[1]["files"]
@@ -530,6 +531,7 @@ def test_edit_queue_variants_music_and_outputs(env):
             p = job["params"]
             order.append(p["title"] + p["variant"])
             names = sorted(c["paths"][0]["rel"] for c in job["clips"])
+            assert all(c["drone"] is False for c in job["clips"])      # the Mac hears which clips are drone footage
             assert names == (["day1/a.mov"] if p["title"] == "Week" else ["day1/a.mov", "day2/b.mov"])
             if p["title"] == "Week":
                 assert p["music"] == m["id"] and p["length"] == 45
@@ -552,5 +554,84 @@ def test_edit_queue_variants_music_and_outputs(env):
         assert len(call("GET", "/api/edits")[1]["edits"][0]["variants"]) == 1
         assert call("POST", f"/api/jobs/{week_v[0]['id']}/cancel")[0] == 404      # finished: nothing to cancel
         assert store.results_for(store.clips()[0]["fp"]).get("edit") is None        # edits never land on a clip
+
+        # Two Macs: B waits until A is finished, then hears which moments A used.
+        call("POST", "/api/edits", {"title": "Lake", "variants": 2})
+        a = call("POST", "/api/jobs/claim", {"worker": "mac1", "kinds": ["edit"]})[1]["job"]
+        assert a["params"]["variant"] == "A" and a["earlier"] == []
+        assert call("POST", "/api/jobs/claim", {"worker": "mac2", "kinds": ["edit"]})[1]["job"] is None
+        uses = [["f" * 24, 1.5, 3.0], ["f" * 24, 9.0, 11.25]]
+        call("POST", f"/api/jobs/{a['id']}/complete", {"worker": "mac1", "results": {"edit": {"version": "1",
+             "data": {"folder": "Lake A", "clips": 2, "length": 3.75, "uses": uses}}}})
+        b = call("POST", "/api/jobs/claim", {"worker": "mac2", "kinds": ["edit"]})[1]["job"]
+        assert b["params"]["variant"] == "B" and b["earlier"] == [{"variant": "A", "uses": uses}]
     finally:
         srv.shutdown()
+
+
+def test_drone_clips_are_found_from_their_metadata(env):
+    from sherpa_server.media import is_drone
+    neo = {"format": {"tags": {"major_brand": "isom"}},
+           "streams": [{"tags": {"encoder": "DJI NEO", "handler_name": "VideoHandler"}}, {"tags": {"handler_name": "DJI meta"}}]}
+    osmo = {"format": {"tags": {}}, "streams": [{"tags": {"encoder": "DJI OsmoAction4"}}]}
+    gopro = {"format": {"tags": {}}, "streams": [{"tags": {"encoder": "GoPro H.265 encoder"}}]}
+    assert is_drone(neo) and not is_drone(osmo) and not is_drone(gopro)
+
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "a.mov")
+    p = footage / "air" / "renamed_2026-07-09-ES_0001.mp4"   # renamed: only the metadata says it's a drone
+    p.parent.mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=320x180:d=2", "-c:v", "mpeg4",
+                    "-metadata:s:v", "encoder=DJI NEO", "-metadata:s:v", "handler_name=DJI meta", str(p)], check=True)
+    settle(scan)
+    fps = {c["paths"][0]["rel"]: c["fp"] for c in store.clips()}
+    assert store.drone_fps(list(fps.values())) == {fps["air/renamed_2026-07-09-ES_0001.mp4"]}
+
+    # Clips found before drone detection existed are read again at the next scan
+    with store.write() as db:
+        db.execute("UPDATE clips SET probe=json_remove(probe, '$.drone')")
+    assert len(store.probes_missing("drone", 10)) == 2
+    scan.scan_all(20.0)
+    assert store.probes_missing("drone", 10) == [] and len(store.drone_fps(list(fps.values()))) == 1
+
+
+def test_drone_limit_default_and_claim(env):
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "a.mov")
+    settle(scan)
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    store.pool_add("Footage", [""], 0.0)
+    assert app.settings_get({}, {}) == {"drone_default": {"unit": "pct", "value": 20.0}}
+    app.add_edit({}, {"title": "Default", "length": 30})
+    assert app.settings_set({}, {"drone_default": {"unit": "min", "value": 1.5}})["drone_default"]["unit"] == "min"
+    app.add_edit({}, {"title": "Saved default", "length": 30})
+    app.add_edit({}, {"title": "No limit", "length": 30, "drone_max": None})
+    for bad in ({"unit": "pct", "value": 140}, {"unit": "hours", "value": 1}, {"unit": "min", "value": "x"}):
+        with pytest.raises(Exception):
+            app.add_edit({}, {"title": "Bad", "drone_max": bad})
+    got = {j["params"]["title"]: j["params"]["drone_max"] for j in
+           (dict(r, params=json.loads(r["params"])) for r in store.edit_jobs())}
+    assert got == {"Default": {"unit": "pct", "value": 20.0}, "Saved default": {"unit": "min", "value": 1.5},
+                   "No limit": None}
+
+
+def test_video_sources_show_and_use_only_pooled_footage(env):
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "a.mov")
+    make_clip(footage / "day1" / "b.mov", color="blue")
+    make_clip(footage / "day2" / "c.mov", color="green")
+    settle(scan)
+    lib = scan.lib
+    lib.add_to_pool("Footage", ["day1/a.mov"], 20.0)
+    assert [r["name"] for r in lib.browse(None, None, pooled_only=True)["roots"]] == ["Footage"]
+    top = lib.browse("Footage", "", pooled_only=True)
+    assert [f["name"] for f in top["folders"]] == ["day1"]                     # day2 has nothing pooled
+    assert top["folders"][0]["pooled_clips"] == 1 and top["folders"][0]["ready"] == 0
+    assert [f["name"] for f in lib.browse("Footage", "day1", pooled_only=True)["files"]] == ["a.mov"]
+    assert len(lib.browse("Footage", "day1")["files"]) == 2                   # Add footage still shows everything
+
+    for fp in [c["fp"] for c in store.clips()]:                               # all three indexed
+        store.put_results(fp, {"moments": {"version": "1", "data": []}}, 30.0)
+    assert lib.browse("Footage", "", pooled_only=True)["folders"][0]["ready"] == 1
+    used = store.indexed_clips_under([{"root": "Footage", "path": "day1"}, {"root": "Footage", "path": "day2"}])
+    assert [p[0]["rel"] for p in used.values()] == ["day1/a.mov"]            # indexed but not pooled: left out

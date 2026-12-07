@@ -50,6 +50,34 @@ The week of 2026-12-07, at the main office, the user starts installing the three
     - The real tunnel and Access setup. It needs a domain on Cloudflare.
     - The worker doesn't run as a Mac service yet (launchd), so after a reboot it must be started by hand.
     - Edits show only once edit jobs exist.
+- **Page and drone changes: 2026-12-06 night (the user's notes after the wired run).**
+  - **Folder tree** (Finder list view) for the pool and for each video's sources. Ticks include subfolders; unticking inside a ticked folder replaces it with its siblings, level by level. Folder rows show clips, hours and indexed counts (`folder_summary` gained `seconds`).
+  - **Switch at the top** of the server page: Add footage | Videos (the old switch was in the Mac mock-up).
+  - **Drone cap:**
+    - per video, as % or minutes, with a saved default (20% to start);
+    - the NAS reads drone tags from metadata, because renamed files hide `DJI_` names (the survey of the real share found 19 clips with `encoder=DJI NEO`, 25 GoPro);
+    - existing clips are re-probed 200 per scan.
+  - **Live page:**
+    - a "Server page" button (hidden on the tunnel's view-only port);
+    - the Mac shows "exporting" with a render % bar (ffmpeg `-progress`);
+    - the Exports card lists the last finished exports with their folders.
+  - **Checked:** on a local test server with copies (a fake DJI-tagged clip). A 0% cap used no drone; no cap used 2.8 s of it.
+  - **Not done:** prompt steering (the user asked; SigLIP text matching is the quick option); parallel indexing as a setting.
+
+- **First wired run on the DS420+: 2026-12-06 evening.** The DS420+ is connected over two 1 Gb SMB links.
+  - **Indexing:** 105 new clips (96 min of footage) took 17.5 min, with two worker processes running by accident. Each process ran about 3x real time on 4K HEVC and 4x on 1080p; together about 5.5x.
+    - The proxy step is 80% of the time. One process doesn't fill the link, so two at once nearly doubled the speed.
+    - Rough projection for one process: 100 h of 4K takes about 33 h. Parallel indexing on one Mac is worth adding as a setting.
+  - **"The Woods":** 5 variants of 61.7 s against 60 asked, 24 clips each. The FCPXML is valid XML but hasn't been opened in an editor yet.
+  - **Problems found:**
+    - it drew from the whole pool because the folder picker was unreadable (checkboxes inherited `width:100%`);
+    - variants made at the same moment by the two workers shared moments: A/B shared 11 of 24, C/D shared 4;
+    - prompt and description don't steer the cut. The user asked whether that's because there's no AI model yet.
+  - **Fixed:**
+    - the picker is a clear list that requires a choice, with "The whole pool" as an explicit option;
+    - the server hands out one variant of a video at a time, and on claim sends `earlier`, the moments finished variants used (reported by the Mac as `uses`);
+    - only one worker per Mac (`worker.lock` in the cache).
+
 - **First install on the DS420+: 2026-12-06.**
   - **What worked:** the server built and ran in Container Manager, listed a clip, and the Mac worker (run by hand over Wi-Fi) indexed it and made a 3-variant edit into the edits share.
   - **Setup slips, now in the guide:**

@@ -13,7 +13,8 @@ GET  /api/clips/<fp>                      one clip, its paths and which analysis
 GET  /api/clips/<fp>/results/<layer>      one analysis layer
 PUT  /api/clips/<fp>/results/<layer>      {"version": "...", "data": ...}
 PUT  /api/clips/<fp>/proxy                the Mac's 540p proxy, raw video bytes; saved in .sherpa beside the clip
-GET  /api/browse?root=&path=              no root: the shares; else one folder's folders and clips, with their state
+GET  /api/browse?root=&path=[&pooled=1]   no root: the shares; else one folder's folders and clips, with their state
+                                          (pooled=1: only what's in the pool, for choosing a video's sources)
 GET  /api/pool                            what has been added to the pool
 POST /api/pool                            {"root": "Footage", "paths": ["2026-07-09", "x/A001.MP4"]} add and queue
 POST /api/pool/remove                     {"root": ..., "paths": [...]}  stop including; results are kept
@@ -28,8 +29,13 @@ POST /api/jobs/<id>/retry                 puts a "review" or "done" job back in 
 POST /api/jobs/<id>/cancel                takes a waiting (or held) job out of the queue
 GET  /api/edits                           tonight's videos and their variants, newest first
 POST /api/edits                           {"title", "description", "prompt", "length", "sources": [{"root", "path"}],
-                                           "variants": 1-5, "music": id or null, "camp_sound"}  one job per variant;
-                                           every video's A runs before any B. Claimed edit jobs carry their clips.
+                                           "variants": 1-5, "music": id or null, "camp_sound",
+                                           "drone_max": {"unit": "pct"|"min", "value"} or null; left out = the default}
+                                           one job per variant; every video's A runs before any B, and one variant
+                                           of a video at a time. Claimed edit jobs carry their clips (with a drone
+                                           flag) and "earlier": the moments finished variants used.
+GET  /api/settings                        {"drone_default"}
+POST /api/settings                        {"drone_default": {"unit", "value"} or null}
 PUT  /api/music?name=song.mp3             a music track for edits, raw bytes (up to 300 MB) -> {"id"}
 GET  /api/music/<id>                      the track, for the Mac
 GET  /api/problems                        files that couldn't be read
@@ -75,6 +81,7 @@ MUSIC_ROUTE = re.compile(rf"/api/music/({MUSIC_ID.pattern})")
 MAX_MUSIC = 300 * 1024 * 1024
 VARIANTS = "ABCDE"
 CAMP_SOUND = ("duck", "low", "mute")
+DRONE_DEFAULT = {"unit": "pct", "value": 20.0}  # until someone saves their own default
 
 
 # Random bytes, so nothing along the way can compress the speed test and flatter the result.
@@ -119,6 +126,8 @@ class App:
             ("POST", re.compile(r"/api/scan"), self.scan),
             ("POST", re.compile(r"/api/wake"), self.wake),
             ("GET", re.compile(r"/api/live"), self.live),
+            ("GET", re.compile(r"/api/settings"), self.settings_get),
+            ("POST", re.compile(r"/api/settings"), self.settings_set),
             ("POST", re.compile(r"/api/workers/report"), self.report),
         ]
 
@@ -174,7 +183,7 @@ class App:
             raise ApiError(e.status, str(e)) from None
 
     def browse(self, query, body):
-        return self.library.browse(query.get("root"), query.get("path"))
+        return self.library.browse(query.get("root"), query.get("path"), pooled_only=query.get("pooled") == "1")
 
     def pool(self, query, body):
         return {"pool": self.store.pool_entries()}
@@ -220,7 +229,10 @@ class App:
                 job["paths"] = pooled + [p for p in job["clip"]["paths"] if p not in pooled]
             if job["kind"] == "edit":
                 found = self.store.indexed_clips_under(job["params"].get("sources") or [])
-                job["clips"] = [{"fp": fp, "paths": paths} for fp, paths in found.items()]
+                drones = self.store.drone_fps(list(found))
+                job["clips"] = [{"fp": fp, "paths": paths, "drone": fp in drones} for fp, paths in found.items()]
+                # What the finished variants of this video used, whichever Mac made them
+                job["earlier"] = self.store.earlier_variants({**job, "params": json.dumps(job["params"])})
         return {"job": job, "lease_s": self.settings.lease_s}
 
     def _job_call(self, fn, job_id):
@@ -262,6 +274,27 @@ class App:
 
     # --- edits -------------------------------------------------------------------------
 
+    @staticmethod
+    def _drone_max(v):
+        """{"unit": "pct" | "min", "value": n}, or None for no limit."""
+        if v in (None, "", {}):
+            return None
+        try:
+            unit, value = v["unit"], float(v["value"])
+        except (TypeError, KeyError, ValueError):
+            raise ApiError(400, 'drone_max is {"unit": "pct" or "min", "value": number}') from None
+        if unit not in ("pct", "min") or value < 0 or (unit == "pct" and value > 100) or (unit == "min" and value > 30):
+            raise ApiError(400, "drone_max: 0 to 100 %, or 0 to 30 minutes")
+        return {"unit": unit, "value": value}
+
+    def settings_get(self, query, body):
+        return {"drone_default": self.store.get_meta("drone_default", DRONE_DEFAULT)}
+
+    def settings_set(self, query, body):
+        if "drone_default" in body:
+            self.store.set_meta("drone_default", self._drone_max(body["drone_default"]))
+        return self.settings_get(query, {})
+
     def add_edit(self, query, body):
         """One video for tonight: one edit job per variant. Variant A of every video runs before any B."""
         title = str(body.get("title") or "").strip()
@@ -291,11 +324,13 @@ class App:
         camp = body.get("camp_sound") or "duck"
         if camp not in CAMP_SOUND:
             raise ApiError(400, f"camp_sound must be one of {', '.join(CAMP_SOUND)}")
+        drone = (self._drone_max(body["drone_max"]) if "drone_max" in body
+                 else self.store.get_meta("drone_default", DRONE_DEFAULT))
         group = secrets.token_hex(4)
         shared = {"group": group, "title": title[:120], "description": str(body.get("description") or "")[:4000],
                   "prompt": str(body.get("prompt") or "")[:4000], "length": length, "sources": sources,
                   "variants": variants, "music": music, "music_name": str(body.get("music_name") or "")[:200] or None,
-                  "camp_sound": camp}
+                  "camp_sound": camp, "drone_max": drone}
         ids = []
         for i in range(variants):
             seed = 0 if i == 0 else secrets.randbelow(2 ** 31)
@@ -310,7 +345,8 @@ class App:
             g = groups.setdefault(p.get("group") or f"job{j['id']}", {
                 "group": p.get("group"), "title": p.get("title"), "description": p.get("description"),
                 "prompt": p.get("prompt"), "length": p.get("length"), "sources": p.get("sources") or [],
-                "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"), "created": j["created"],
+                "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"), "drone_max": p.get("drone_max"),
+                "created": j["created"],
                 "variants": []})
             g["created"] = min(g["created"], j["created"])
             g["variants"].append({"id": j["id"], "variant": p.get("variant"), "seed": p.get("seed"), "state": j["state"],
@@ -419,7 +455,7 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                     return self._send_page(LIVE_PAGE)
                 if url.path == "/api/live":
                     try:
-                        return self._send(200, app.live({}, {}))
+                        return self._send(200, {**app.live({}, {}), "view_only": True})
                     except Exception:  # noqa: BLE001
                         log.exception("live view failed")
                         return self._send(500, {"error": "internal error"})

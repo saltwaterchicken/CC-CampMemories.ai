@@ -221,13 +221,20 @@ def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
         long_report = next(out.glob("* Long/Long A/report.md")).read_text()
         assert long_report.split("\n")[2].startswith("**Shorter than asked:") and "of 120 s" in long_report
 
-        # Another Mac (a new catalog and cache) makes the next variant from the server's copy of the analysis.
-        fake.jobs = [{**edit_b, "id": 5, "params": {**edit_b["params"], "group": "g2", "variant": "C"}}]
+        assert data["uses"] and all(len(u) == 3 for u in data["uses"])     # the server keeps A's moments
+
+        # Another Mac (a new catalog and cache) makes the next variant from the server's copy of the analysis,
+        # and steers clear of A's moments because the server says which they were.
+        fake.jobs = [{**edit_b, "id": 5, "params": {**edit_b["params"], "variant": "C"},
+                      "earlier": [{"variant": "A", "uses": data["uses"]}]}]
         rep = work(Server(fake.url, "t"), {"Footage": share}, Catalog(tmp_path / "other.sqlite"), tmp_path / "cache2",
                    Config(), worker="other-mac", transcribe=False, edits_out=out, report_every=0)
         assert rep.done == ["Week 2: Lake/Dock C"], rep.failed
         (done,) = [b for p, b in fake.calls if p == "/api/jobs/5/complete"]
-        assert done["results"]["edit"]["data"]["restored"] == 1
+        c = done["results"]["edit"]["data"]
+        assert c["restored"] == 1
+        shared = {(u[0], round(u[1], 1)) for u in c["uses"]} & {(u[0], round(u[1], 1)) for u in data["uses"]}
+        assert c["reused"] or not shared
         assert not (tmp_path / "cache2" / fp / "proxy.mp4").exists()        # rebuilt, not analyzed again
     finally:
         fake.srv.shutdown()
@@ -257,3 +264,13 @@ def test_service_plist_runs_the_installed_copy(tmp_path):
     assert prog[1:3] == ["worker", "--watch"] and "--edits-out" in prog and "/Volumes/Sherpa Edits" in prog
     assert prog[prog.index("--token-file") + 1] == str(service.TOKEN)     # never the token itself
     assert p["KeepAlive"] and p["RunAtLoad"] and "/opt/homebrew/bin" in p["EnvironmentVariables"]["PATH"]
+
+
+def test_only_one_worker_per_mac(tmp_path, capsys):
+    from sherpa.cli import _one_worker
+    first = _one_worker(tmp_path)
+    assert first is not None
+    assert _one_worker(tmp_path) is None
+    assert "already running on this Mac" in capsys.readouterr().err
+    first.close()                       # the first worker stops: the next one may start
+    assert _one_worker(tmp_path) is not None

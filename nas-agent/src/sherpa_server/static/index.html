@@ -60,8 +60,28 @@
   .eform input, .eform select, .eform textarea { flex: none; width: 100%; padding: 9px 11px; border-radius: 8px;
     border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
   .eform textarea { min-height: 64px; resize: vertical; }
-  .sources { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; color: var(--ink); }
-  .sources label { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 14px; }
+  /* the folder tree: Finder-style list with arrows and ticks */
+  .tree { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); max-height: 560px; overflow-y: auto; }
+  .trow { display: grid; grid-template-columns: 22px 22px minmax(0, 1fr) auto; align-items: center; gap: 4px;
+    padding: 5px 12px 5px 8px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink); }
+  .trow:first-child { border-top: 0; }
+  .trow:hover { background: var(--chip); }
+  .trow.off { opacity: .45; }
+  .trow .twist { background: none; border: 0; padding: 0; width: 22px; color: var(--muted); font-size: 13px; cursor: pointer; }
+  .trow .twist.none { visibility: hidden; }
+  .eform .trow input, .trow input { width: 16px; height: 16px; margin: 0; padding: 0; flex: none; }
+  .trow .tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+  .trow .tname.dir { cursor: pointer; font-weight: 500; }
+  .trow .tmeta { color: var(--muted); font-size: 12px; white-space: nowrap; display: flex; gap: 8px; align-items: center; }
+  .whole { display: flex; flex-direction: row !important; align-items: center; gap: 10px; color: var(--ink) !important;
+    font-size: 14px !important; font-weight: 600; margin: 0 0 8px; }
+  .eform .whole input { width: 16px; height: 16px; margin: 0; padding: 0; }
+  .tabs { display: inline-flex; gap: 2px; margin-top: 16px; padding: 3px; border-radius: 10px; background: var(--chip); }
+  .tab { background: transparent; color: var(--muted); padding: 7px 16px; border-radius: 8px; font-weight: 600; }
+  .tab.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .pair { display: flex; gap: 6px; }
+  .eform .pair input { width: 90px; flex: none; }
+  .eform .pair select { flex: 1; }
   .edit { border-top: 1px solid var(--line); padding: 12px 0; }
   .edit:first-child { border-top: 0; }
   .edit h3 { font-size: 15px; margin: 0; }
@@ -98,6 +118,10 @@
         <button class="quiet" id="sign-out">Forget token</button>
       </div>
     </header>
+    <nav class="tabs" role="tablist">
+      <button class="tab on" id="tab-pool" role="tab" type="button">Add footage</button>
+      <button class="tab" id="tab-videos" role="tab" type="button">Videos</button>
+    </nav>
 
     <div class="grid">
       <div class="card"><h2>Clips</h2><div class="big" id="clips">–</div><div class="sub" id="clips-sub"></div></div>
@@ -112,6 +136,7 @@
       <div class="card"><h2>Wake the Mac</h2><div id="wake"></div></div>
     </div>
 
+    <div id="view-videos" hidden>
     <section class="card" id="edits-card">
       <h2>Tonight's videos</h2>
       <form class="eform" id="edit-form">
@@ -126,8 +151,18 @@
         <label class="wide">Description<textarea id="e-desc" maxlength="4000" placeholder="Who it's for and what it should feel like"></textarea></label>
         <label class="wide">Prompt<textarea id="e-prompt" maxlength="4000" placeholder="e.g. start on the lake at sunrise, end at the campfire"></textarea>
           <span class="note" style="margin:0">Saved with the edit for later. It doesn't steer the cut yet: the cut is chosen by the current engine (best moments, every day, night shots kept).</span></label>
-        <div class="wide"><div class="note" style="margin:0 0 6px">Source footage (folders in the pool). None ticked = the whole pool.</div>
-          <div class="sources" id="e-sources"></div></div>
+        <div class="wide"><div class="note" style="margin:0 0 6px">Source footage: tick the folders this video should use
+          (subfolders included), or the whole pool. Only pooled footage is shown; add more under Add footage.
+          Clips are used once they're indexed ("ready").</div>
+          <label class="whole"><input type="checkbox" id="e-all"> The whole pool</label>
+          <div class="tree" id="src-tree" style="max-height:380px"></div>
+          <div class="sub" id="e-src-sum" style="margin-top:6px"></div></div>
+        <label>Most drone footage
+          <span class="pair"><input id="e-drone" type="number" min="0" step="1" value="20" aria-label="Drone amount">
+            <select id="e-drone-unit" aria-label="Drone unit"><option value="pct">% of the video</option>
+              <option value="min">minutes</option><option value="none">no limit</option></select></span>
+          <span class="note" style="margin:0">Drone clips are found from their camera metadata.
+            <button type="button" class="linkbtn" id="e-drone-save">Make this the default</button></span></label>
         <label>Music (optional)<input id="e-music" type="file" accept=".mp3,.m4a,.aac,.wav,.aif,.aiff,.flac,audio/*"></label>
         <label>Camp sound under music
           <select id="e-camp"><option value="duck">Low, spoken cues pop up</option><option value="low">Low</option>
@@ -139,21 +174,16 @@
       <p class="note">Edits run after all indexing is done. Each video's variant A is made before any B, so a short night
         still gives one version of everything. Finished edits land in the Mac's edits folder.</p>
     </section>
+    </div>
+
+    <div id="view-pool">
 
     <section class="card" id="browse-card">
       <h2>Add footage to the pool</h2>
-      <div class="bar">
-        <div class="crumbs" id="crumbs"></div>
-        <div class="actions">
-          <span class="sub" id="picked"></span>
-          <button class="quiet" id="pool-remove" disabled>Remove from pool</button>
-          <button id="pool-add" disabled>Add to pool</button>
-        </div>
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th></th><th>Name</th><th>Clips</th><th>Length / size</th><th>State</th></tr></thead>
-        <tbody id="browse"></tbody>
-      </table></div>
+      <p class="note" style="margin:0 0 10px">Open folders with the arrows. Tick a folder to add it, and everything in it,
+        to the pool; untick to take it out. A folder in the pool also takes clips copied into it later. Analysis
+        already done is kept either way.</p>
+      <div class="tree" id="pool-tree"><div class="sub" style="padding:8px 12px">Loading…</div></div>
       <p class="note" id="browse-note"></p>
     </section>
 
@@ -185,6 +215,7 @@
       <h2>This NAS</h2>
       <div id="nas" class="sub"></div>
     </section>
+    </div>
   </div>
 </main>
 
@@ -333,35 +364,12 @@
       "never transcodes or runs AI"].filter(Boolean).join(" · ");
   }
 
-  // --- browsing and the pool ---------------------------------------------------------------
-  var here = { root: null, path: "" };
-  var picked = {};            // path -> true, within the current folder
-  var message = "";           // the last Add/Remove result, kept until the folder changes
-
-  function crumbs() {
-    var el = $("crumbs");
-    el.textContent = "";
-    function link(label, root, path) {
-      var a = document.createElement("a");
-      a.textContent = label;
-      a.addEventListener("click", function () { go(root, path); });
-      el.appendChild(a);
-    }
-    function sep() { var s = document.createElement("span"); s.className = "sub"; s.textContent = "/"; el.appendChild(s); }
-    link("Shares", null, "");
-    if (here.root) {
-      sep(); link(here.root, here.root, "");
-      var parts = here.path ? here.path.split("/") : [];
-      parts.forEach(function (part, i) { sep(); link(part, here.root, parts.slice(0, i + 1).join("/")); });
-    }
-  }
-
-  function stateChip(td, text, cls) {
-    var chip = document.createElement("span");
-    chip.className = "chip" + (cls ? " " + cls : "");
-    chip.textContent = text;
-    td.appendChild(chip);
-  }
+  // --- the folder tree: Add footage, and a video's sources ---------------------------------
+  // Folders open with the arrow and are read as they open. A tick covers the folder and everything inside it.
+  // "Entries" are the ticked {root, path} items: the pool's entries, or one video's sources.
+  function covers(e, root, path) { return e.root === root && (e.path === "" || e.path === path || path.indexOf(e.path + "/") === 0); }
+  function inside(e, root, path) { return e.root === root && e.path !== path && (path === "" || e.path.indexOf(path + "/") === 0); }
+  function fmtHours(s) { return !s ? "" : s >= 3600 ? (s / 3600).toFixed(1) + " h" : Math.max(1, Math.round(s / 60)) + " min"; }
 
   function folderState(f) {
     if (!f.clips) { return ["no clips yet", ""]; }
@@ -370,107 +378,189 @@
     return [f.indexed ? f.indexed + " indexed" : "not in pool", ""];
   }
 
-  function pickBox(tr, path, enabled) {
-    var td = cell(tr, "", "pick");
-    if (!enabled) { return; }
-    var box = document.createElement("input");
-    box.type = "checkbox";
-    box.checked = !!picked[path];
-    box.setAttribute("aria-label", "Select " + path);
-    box.addEventListener("change", function () {
-      if (box.checked) { picked[path] = true; } else { delete picked[path]; }
-      updatePicked();
-    });
-    td.appendChild(box);
-  }
-
-  function updatePicked() {
-    var n = Object.keys(picked).length;
-    $("picked").textContent = n ? n + " selected" : "";
-    $("pool-add").disabled = !n || !here.root;
-    $("pool-remove").disabled = !n || !here.root;
-  }
-
-  function renderBrowse(b) {
-    crumbs();
-    var rows = [];
-    if (!here.root) {
-      rows = b.roots.map(function (r) {
-        var tr = document.createElement("tr");
-        cell(tr, "", "pick");
-        var td = cell(tr, "", "name");
-        var a = document.createElement("a"); a.textContent = r.name;
-        a.addEventListener("click", function () { go(r.name, ""); });
-        td.appendChild(a);
-        cell(tr, r.clips);
-        cell(tr, r.writable ? "can write .sherpa" : "read-only", r.writable ? "" : "warn");
-        var st = folderState(r); stateChip(cell(tr, ""), st[0], st[1]);
-        return tr;
-      });
-      fill($("browse"), rows, 5, "No footage shares found.");
-      $("browse-note").textContent = "Open a share, tick folders or clips, then Add to pool. A folder in the pool " +
-        "also takes clips copied into it later.";
-      return;
+  function makeTree(el, o) {
+    var open = {}, lists = {}, roots = null, busy = false;
+    var extra = o.mode === "pick" ? "&pooled=1" : "";      // a video's sources: only what's in the pool
+    function key(root, path) { return root + "\n" + path; }
+    function list(root, path) {
+      var k = key(root, path);
+      if (lists[k]) { return Promise.resolve(lists[k]); }
+      return api("/api/browse?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(path) + extra)
+        .then(function (b) { lists[k] = b; return b; });
     }
-    b.folders.forEach(function (f) {
-      var tr = document.createElement("tr");
-      pickBox(tr, f.path, true);
-      var td = cell(tr, "", "name");
-      var a = document.createElement("a"); a.textContent = f.name + "/";
-      a.addEventListener("click", function () { go(here.root, f.path); });
-      td.appendChild(a);
-      cell(tr, f.clips);
-      cell(tr, "");
-      var st = folderState(f); stateChip(cell(tr, ""), (f.pooled ? "in pool · " : "") + st[0], st[1]);
-      rows.push(tr);
-    });
-    b.files.forEach(function (f) {
-      var tr = document.createElement("tr");
-      pickBox(tr, f.path, true);
-      cell(tr, f.name, "name");
-      cell(tr, "");
-      cell(tr, (f.duration ? fmtLen(f.duration) + " · " : "") + fmtBytes(f.size));
-      var cls = f.state === "indexed" ? "indexed" : f.state === "review" ? "review" : f.state === "can't read" ? "cant" : "";
-      stateChip(cell(tr, ""), f.state, cls);
-      rows.push(tr);
-    });
-    fill($("browse"), rows, 5, "No folders or clips here.");
-    $("browse-note").textContent = message || (b.pooled ? "This folder is in the pool." :
-      (b.writable ? "" : "This share is read-only: results stay in the server's catalog, with no .sherpa folders."));
+    function load() {            // read the shares and every open folder again, then draw once
+      return api("/api/browse" + (extra ? "?pooled=1" : "")).then(function (b) {
+        var keep = Object.keys(open).filter(function (k) { return open[k]; });
+        var fresh = {};
+        return Promise.all(keep.map(function (k) {
+          var p = k.split("\n");
+          return api("/api/browse?root=" + encodeURIComponent(p[0]) + "&path=" + encodeURIComponent(p[1]) + extra)
+            .then(function (x) { fresh[k] = x; }, function () { delete open[k]; });
+        })).then(function () { roots = b.roots; lists = fresh; draw(); });
+      });
+    }
+    function chip(parent, text, cls) {
+      var c = document.createElement("span"); c.className = "chip" + (cls ? " " + cls : ""); c.textContent = text;
+      parent.appendChild(c);
+    }
+    function row(frag, root, path, name, isDir, info, depth, entries, off) {
+      var k = key(root, path);
+      var div = document.createElement("div"); div.className = "trow" + (off ? " off" : "");
+      div.style.paddingLeft = (8 + depth * 20) + "px";
+      var tw = document.createElement("button"); tw.type = "button"; tw.className = "twist";
+      var canOpen = isDir && info.found !== false && info.clips !== 0;
+      if (canOpen) {
+        tw.textContent = open[k] ? "▾" : "▸";
+        tw.setAttribute("aria-label", (open[k] ? "Close " : "Open ") + name);
+        tw.addEventListener("click", function () { toggle(root, path); });
+      } else { tw.className += " none"; tw.tabIndex = -1; }
+      div.appendChild(tw);
+      var box = document.createElement("input"); box.type = "checkbox";
+      var on = entries.some(function (e) { return covers(e, root, path); });
+      box.checked = on;
+      box.indeterminate = !on && isDir && entries.some(function (e) { return inside(e, root, path); });
+      box.disabled = busy || off;
+      box.setAttribute("aria-label", "Tick " + name);
+      box.addEventListener("change", function () { tick(root, path, box.checked); });
+      div.appendChild(box);
+      var nm = document.createElement("span"); nm.className = "tname" + (canOpen ? " dir" : "");
+      nm.textContent = name; nm.title = root + (path ? " / " + path : "");
+      if (canOpen) { nm.addEventListener("click", function () { toggle(root, path); }); }
+      div.appendChild(nm);
+      var meta = document.createElement("span"); meta.className = "tmeta";
+      if (isDir && o.mode === "pick") {
+        meta.appendChild(document.createTextNode(info.pooled_clips + " clip" + (info.pooled_clips === 1 ? "" : "s") + " in the pool"));
+        chip(meta, info.ready + " ready", info.ready ? "indexed" : "");
+      } else if (isDir) {
+        var bits = [info.clips + " clip" + (info.clips === 1 ? "" : "s"), fmtHours(info.seconds)].filter(Boolean);
+        meta.appendChild(document.createTextNode(bits.join(" · ")));
+        var st = folderState(info);
+        chip(meta, st[0], st[1]);
+      } else {
+        meta.appendChild(document.createTextNode((info.duration ? fmtLen(info.duration) + " · " : "") + fmtBytes(info.size)));
+        var cls = info.state === "indexed" ? "indexed" : info.state === "review" ? "review" : info.state === "can't read" ? "cant" : "";
+        chip(meta, info.state, cls);
+      }
+      div.appendChild(meta);
+      frag.appendChild(div);
+      if (isDir && open[k]) {
+        var b = lists[k];
+        if (!b) {
+          var w = document.createElement("div"); w.className = "trow"; w.style.paddingLeft = (50 + depth * 20) + "px";
+          w.textContent = "Loading…"; frag.appendChild(w); return;
+        }
+        b.folders.forEach(function (f) { row(frag, root, f.path, f.name, true, f, depth + 1, entries, off); });
+        b.files.forEach(function (f) { row(frag, root, f.path, f.name, false, f, depth + 1, entries, off); });
+        if (!b.folders.length && !b.files.length) {
+          var e = document.createElement("div"); e.className = "trow sub"; e.style.paddingLeft = (50 + depth * 20) + "px";
+          e.textContent = "Empty"; frag.appendChild(e);
+        }
+      }
+    }
+    function draw() {
+      if (!roots) { return; }
+      var top = el.scrollTop, entries = o.entries(), off = !!(o.disabled && o.disabled());
+      var frag = document.createDocumentFragment();
+      roots.forEach(function (r) { row(frag, r.name, "", r.name, true, r, 0, entries, off); });
+      el.textContent = "";
+      if (!roots.length) {
+        el.innerHTML = '<div class="sub" style="padding:8px 12px">' + (o.mode === "pick"
+          ? "Nothing in the pool yet. Add footage under Add footage first." : "No footage shares found.") + "</div>";
+        return;
+      }
+      el.appendChild(frag);
+      el.scrollTop = top;
+    }
+    function toggle(root, path) {
+      var k = key(root, path);
+      open[k] = !open[k];
+      draw();
+      if (open[k]) { list(root, path).then(draw, function (e) { delete open[k]; draw(); if (o.message) { o.message("Can't open it: " + e.message); } }); }
+    }
+    function tick(root, path, on) {
+      var entries = o.entries(), plan;
+      var below = entries.filter(function (e) { return inside(e, root, path); });
+      if (on) {
+        plan = Promise.resolve({ add: [{ root: root, path: path }], remove: below });   // what was inside is now covered
+      } else {
+        // Unticking something inside a ticked folder: swap that folder for everything beside the path, level by level.
+        var above = entries.filter(function (e) { return covers(e, root, path) && e.path !== path; });
+        var self = entries.filter(function (e) { return e.root === root && e.path === path; });
+        var adds = [], chain = Promise.resolve();
+        var parts = path ? path.split("/") : [];
+        above.forEach(function (e) {
+          var start = e.path ? e.path.split("/").length : 0;
+          for (var i = start; i < parts.length; i++) {
+            (function (level, next) {
+              chain = chain.then(function () { return list(root, level); }).then(function (b) {
+                b.folders.concat(b.files).forEach(function (x) { if (x.path !== next) { adds.push({ root: root, path: x.path }); } });
+              });
+            })(parts.slice(0, i).join("/"), parts.slice(0, i + 1).join("/"));
+          }
+        });
+        plan = chain.then(function () { return { add: adds, remove: above.concat(self, below) }; });
+      }
+      busy = true; draw();
+      plan.then(function (ch) { return o.apply(ch.add, ch.remove, on); })
+        .catch(function (e) { if (o.message) { o.message("Didn't work: " + e.message); } })
+        .then(function () { busy = false; return load(); });
+    }
+    return { load: load, draw: draw };
   }
 
-  function loadBrowse() {
-    var q = here.root ? "/api/browse?root=" + encodeURIComponent(here.root) + "&path=" + encodeURIComponent(here.path)
-                      : "/api/browse";
-    return api(q).then(renderBrowse).catch(function (e) {
-      if (e.message === "token") { throw e; }
-      $("browse-note").textContent = "Can't open that folder: " + e.message;
-    });
+  // The pool: ticks are the server's pool, and every change is made right away.
+  var poolEntries = [];
+  function byRoot(items) {
+    var m = {};
+    items.forEach(function (e) { (m[e.root] = m[e.root] || []).push(e.path); });
+    return m;
   }
+  var poolTree = makeTree($("pool-tree"), {
+    mode: "pool",
+    entries: function () { return poolEntries; },
+    message: function (t) { $("browse-note").textContent = t; },
+    apply: function (adds, removes, on) {
+      var rm = byRoot(removes), ad = byRoot(adds), queued = 0, added = 0, dropped = 0;
+      var chain = Promise.resolve();
+      Object.keys(rm).forEach(function (r) {
+        chain = chain.then(function () { return api("/api/pool/remove", "POST", { root: r, paths: rm[r] }); })
+          .then(function (x) { dropped += x.jobs_dropped || 0; });
+      });
+      Object.keys(ad).forEach(function (r) {
+        chain = chain.then(function () { return api("/api/pool", "POST", { root: r, paths: ad[r] }); })
+          .then(function (x) { added += x.added; queued += x.queued; });
+      });
+      return chain.then(function () { return api("/api/pool"); }).then(function (x) {
+        poolEntries = x.pool.map(function (e) { return { root: e.root, path: e.rel }; });
+        $("browse-note").textContent = on
+          ? "Added. " + queued + " clip" + (queued === 1 ? "" : "s") + " queued for indexing."
+          : "Taken out of the pool. Waiting jobs for it are dropped; finished analysis is kept.";
+        refresh();
+      });
+    }
+  });
 
-  function go(root, path) {
-    here = { root: root, path: path || "" };
-    picked = {};
-    message = "";
-    updatePicked();
-    loadBrowse();
+  // A video's sources: ticks are kept on this page until the video is queued.
+  var srcEntries = [];
+  var srcTree = makeTree($("src-tree"), {
+    mode: "pick",
+    entries: function () { return srcEntries; },
+    disabled: function () { return $("e-all").checked; },
+    message: function (t) { $("e-msg").textContent = t; },
+    apply: function (adds, removes) {
+      srcEntries = srcEntries.filter(function (e) { return removes.indexOf(e) < 0; }).concat(adds);
+      srcSummary();
+      return Promise.resolve();
+    }
+  });
+  function srcSummary() {
+    $("e-src-sum").textContent = $("e-all").checked ? "Using every indexed clip in the pool."
+      : srcEntries.length ? srcEntries.length + " folder" + (srcEntries.length === 1 ? "" : "s") + " or clip" +
+        (srcEntries.length === 1 ? "" : "s") + " ticked: " +
+        srcEntries.slice(0, 3).map(function (e) { return e.path || e.root; }).join(", ") + (srcEntries.length > 3 ? ", …" : "")
+      : "Nothing ticked yet.";
   }
-
-  function poolAction(url, verb) {
-    var paths = Object.keys(picked);
-    if (!paths.length || !here.root) { return; }
-    $("pool-add").disabled = $("pool-remove").disabled = true;
-    api(url, "POST", { root: here.root, paths: paths }).then(function (r) {
-      message = verb === "add"
-        ? "Added " + r.added + ". " + r.queued + " clip" + (r.queued === 1 ? "" : "s") + " queued for indexing" +
-          (r.sidecars_written ? "; " + r.sidecars_written + " already indexed elsewhere." : ".")
-        : "Removed. " + r.jobs_dropped + " waiting job" + (r.jobs_dropped === 1 ? "" : "s") + " dropped; finished results are kept.";
-      $("browse-note").textContent = message;
-      picked = {};
-      updatePicked();
-      loadBrowse(); refresh();
-    }).catch(function (e) { $("browse-note").textContent = "Didn't work: " + e.message; updatePicked(); });
-  }
+  $("e-all").addEventListener("change", function () { srcTree.draw(); srcSummary(); });
 
   function fmtNext(iso) {
     var d = new Date(iso);
@@ -478,26 +568,6 @@
   }
 
   // --- tonight's videos --------------------------------------------------------------------
-  var sourcesKey = "";
-  function renderSources(pool) {
-    var key = JSON.stringify(pool);
-    if (key === sourcesKey) { return; }            // keep ticks while the page refreshes
-    var ticked = {};
-    Array.prototype.forEach.call(document.querySelectorAll("#e-sources input:checked"), function (b) { ticked[b.value] = true; });
-    sourcesKey = key;
-    var el = $("e-sources");
-    el.textContent = "";
-    if (!pool.length) { el.innerHTML = '<span class="sub">Nothing in the pool yet. Add footage below first.</span>'; return; }
-    pool.forEach(function (p) {
-      var v = JSON.stringify({ root: p.root, path: p.rel });
-      var lab = document.createElement("label");
-      var box = document.createElement("input"); box.type = "checkbox"; box.value = v; box.checked = !!ticked[v];
-      lab.appendChild(box);
-      lab.appendChild(document.createTextNode(p.root + (p.rel ? " / " + p.rel : " (whole share)")));
-      el.appendChild(lab);
-    });
-  }
-
   var STATE = { queued: "waiting", running: "making now", done: "done", review: "failed twice" };
   function renderEdits(list) {
     var el = $("edits");
@@ -508,7 +578,9 @@
       var h = document.createElement("h3"); h.textContent = g.title; box.appendChild(h);
       var meta = document.createElement("div"); meta.className = "sub";
       var src = g.sources.length ? g.sources.map(function (s) { return s.root + (s.path ? "/" + s.path : ""); }).join(", ") : "whole pool";
-      meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") + " · queued " + fmtWhen(g.created);
+      meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") +
+        (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
+        " · queued " + fmtWhen(g.created);
       box.appendChild(meta);
       var vs = document.createElement("div"); vs.className = "variants";
       g.variants.forEach(function (v) {
@@ -560,17 +632,27 @@
       $("e-msg").textContent = "Length: type seconds (45), minutes:seconds (1:30) or minutes (2m), from 5 s to 30 min.";
       return;
     }
-    var sources = Array.prototype.map.call(document.querySelectorAll("#e-sources input:checked"), function (b) { return JSON.parse(b.value); });
+    if (!$("e-all").checked && !srcEntries.length) {
+      $("e-msg").textContent = "Pick the source footage: tick one or more folders, or \u201cThe whole pool\u201d.";
+      return;
+    }
+    var sources = $("e-all").checked ? [] : srcEntries.map(function (e) { return { root: e.root, path: e.path }; });
+    var unit = $("e-drone-unit").value, amount = +$("e-drone").value;
+    if (unit !== "none" && !(amount >= 0 && amount <= (unit === "pct" ? 100 : 30))) {
+      $("e-msg").textContent = "Most drone footage: 0 to 100 %, or 0 to 30 minutes.";
+      return;
+    }
+    var drone = unit === "none" ? null : { unit: unit, value: amount };
     var file = $("e-music").files[0];
     $("e-submit").disabled = true;
     $("e-msg").textContent = file ? "Uploading the music…" : "";
     (file ? uploadMusic(file) : Promise.resolve(null)).then(function (m) {
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
-        music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value });
+        music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value, drone_max: drone });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
-      $("edit-form").reset(); sourcesKey = ""; refresh();
+      $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); srcTree.draw(); refresh();
     }).catch(function (e) { $("e-msg").textContent = "Didn't queue: " + e.message; })
       .then(function () { $("e-submit").disabled = false; });
   });
@@ -579,8 +661,11 @@
   function refresh() {
     Promise.all([api("/api/status"), api("/api/clips?order=newest&limit=25"), api("/api/problems"), api("/api/pool"),
                  api("/api/edits")])
-      .then(function (r) { render(r[0], r[1].clips, r[2].problems); renderSources(r[3].pool); renderEdits(r[4].edits);
-                           return loadBrowse(); })
+      .then(function (r) {
+        render(r[0], r[1].clips, r[2].problems); renderEdits(r[4].edits);
+        poolEntries = r[3].pool.map(function (e) { return { root: e.root, path: e.rel }; });
+        return view === "pool" ? poolTree.load() : null;
+      })
       .catch(function (e) {
         if (e.message === "token") { showLogin("That token didn't work."); }
         else { $("subtitle").textContent = "Can't reach the server (" + e.message + "). Retrying…"; }
@@ -589,6 +674,9 @@
 
   function showApp() {
     $("login").hidden = true; $("app").hidden = false;
+    setView(view);
+    loadSettings().catch(function () { /* the default stays 20 % */ });
+    srcSummary();
     refresh();
     clearInterval(timer);
     timer = setInterval(refresh, 10000);
@@ -616,8 +704,42 @@
     api("/api/scan", "POST").then(function () { setTimeout(refresh, 3000); });
   });
 
-  $("pool-add").addEventListener("click", function () { poolAction("/api/pool", "add"); });
-  $("pool-remove").addEventListener("click", function () { poolAction("/api/pool/remove", "remove"); });
+
+  // --- the switch at the top: Add footage | Videos --------------------------------------------
+  var view = location.hash === "#videos" ? "videos" : "pool";
+  function setView(v) {
+    view = v;
+    $("view-pool").hidden = v !== "pool"; $("view-videos").hidden = v !== "videos";
+    $("tab-pool").classList.toggle("on", v === "pool"); $("tab-videos").classList.toggle("on", v === "videos");
+    $("tab-pool").setAttribute("aria-selected", v === "pool"); $("tab-videos").setAttribute("aria-selected", v === "videos");
+    history.replaceState(null, "", v === "videos" ? "#videos" : "#footage");
+    if (token) { (v === "pool" ? poolTree : srcTree).load().catch(function () { /* shown on the next refresh */ }); }
+  }
+  $("tab-pool").addEventListener("click", function () { setView("pool"); });
+  $("tab-videos").addEventListener("click", function () { setView("videos"); });
+
+  // --- drone limit: each video's field starts from the saved default --------------------------
+  var droneDefault = { unit: "pct", value: 20 };
+  function showDrone(d) {
+    $("e-drone-unit").value = d ? d.unit : "none";
+    $("e-drone").value = d ? d.value : "";
+    $("e-drone").disabled = !d;
+  }
+  $("e-drone-unit").addEventListener("change", function () {
+    $("e-drone").disabled = this.value === "none";
+    if (this.value !== "none" && $("e-drone").value === "") { $("e-drone").value = this.value === "pct" ? 20 : 1; }
+  });
+  $("e-drone-save").addEventListener("click", function () {
+    var unit = $("e-drone-unit").value;
+    var d = unit === "none" ? null : { unit: unit, value: +$("e-drone").value };
+    api("/api/settings", "POST", { drone_default: d }).then(function (r) {
+      droneDefault = r.drone_default;
+      $("e-msg").textContent = "Saved: new videos start with " + (d ? d.value + (unit === "pct" ? " %" : " min") + " of drone footage at most." : "no drone limit.");
+    }).catch(function (e) { $("e-msg").textContent = "Didn't save: " + e.message; });
+  });
+  function loadSettings() {
+    return api("/api/settings").then(function (r) { droneDefault = r.drone_default; showDrone(droneDefault); });
+  }
 
   if (token) { showApp(); } else { showLogin(); }
 })();

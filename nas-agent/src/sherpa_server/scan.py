@@ -71,7 +71,27 @@ class Scanner:
         names = [root_name(r) for r in roots]
         if len(set(names)) != len(names):
             raise ValueError(f"two footage folders share a name: {names}; map each share to its own /footage/<name>")
-        return [self.scan_root(r, now) for r in roots]
+        reports = [self.scan_root(r, now) for r in roots]
+        self.backfill(dict(zip(names, roots)))
+        return reports
+
+    def backfill(self, roots: dict[str, Path], batch: int = 200) -> int:
+        """Clips found before the probe learned something new (drone or not) are read again, a batch per scan.
+        ffprobe only reads; nothing is re-indexed."""
+        done = 0
+        for c in self.store.probes_missing("drone", batch):
+            root = roots.get(c["root"] or "")
+            try:
+                if root is None:
+                    raise FileNotFoundError("its share isn't mapped")
+                self.store.update_probe(c["fp"], probe(root / c["rel"]))
+                done += 1
+            except Exception as e:  # noqa: BLE001 - leave it unknown rather than retry every scan
+                self.store.mark_probe_unknown(c["fp"], "drone")
+                log.warning("%s/%s: can't read it again: %s", c["root"], c["rel"], e)
+        if done:
+            log.info("read %d older clip(s) again for new details", done)
+        return done
 
     def scan_root(self, root: Path, now: float) -> ScanReport:
         name = root_name(root)

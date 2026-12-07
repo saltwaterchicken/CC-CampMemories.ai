@@ -248,12 +248,47 @@ class Store:
                                  "duration": json.loads(r["probe"]).get("duration")}
         return out
 
+    def get_meta(self, key: str, default=None):
+        row = self.read("SELECT value FROM meta WHERE key=?", (key,))
+        return json.loads(row[0]["value"]) if row else default
+
+    def set_meta(self, key: str, value) -> None:
+        with self.write() as db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, json.dumps(value)))
+
+    def drone_fps(self, fps: list[str]) -> set[str]:
+        out = set()
+        for i in range(0, len(fps), 500):
+            part = fps[i:i + 500]
+            out |= {r["fp"] for r in self.read(f"SELECT fp FROM clips WHERE fp IN ({','.join('?' * len(part))}) "
+                                               "AND json_extract(probe, '$.drone') = 1", tuple(part))}
+        return out
+
+    def probes_missing(self, key: str, limit: int) -> list[dict]:
+        """Present clips whose stored probe predates `key` (e.g. "drone"), with one path each, to read again."""
+        return [dict(r) for r in self.read(
+            "SELECT c.fp, (SELECT p.root FROM paths p WHERE p.fp=c.fp LIMIT 1) root, "
+            "(SELECT p.rel FROM paths p WHERE p.fp=c.fp LIMIT 1) rel FROM clips c "
+            f"WHERE c.missing=0 AND json_type(c.probe, '$.{key}') IS NULL LIMIT ?", (limit,))]
+
+    def mark_probe_unknown(self, fp: str, key: str) -> None:
+        """Couldn't read it again: store the key as null so the clip isn't retried every scan."""
+        with self.write() as db:
+            db.execute(f"UPDATE clips SET probe=json_set(probe, '$.{key}', json('null')) WHERE fp=?", (fp,))
+
+    def update_probe(self, fp: str, info: dict) -> None:
+        with self.write() as db:
+            db.execute("UPDATE clips SET probe=? WHERE fp=?", (json.dumps(info), fp))
+
     def folder_summary(self, root: str, rel: str) -> dict:
         """Clips in a folder and everything below it: how many, how many pooled and indexed."""
         where, args = ("p.root=?", [root]) if not rel else             ("p.root=? AND substr(p.rel, 1, length(?) + 1) = ? || '/'", [root, rel, rel])
-        r = self.read(f"SELECT COUNT(*) n, COALESCE(SUM({POOLED}),0) in_pool, COALESCE(SUM({INDEXED}),0) has_index "
-                      f"FROM paths p WHERE {where}", tuple(args))[0]
-        return {"clips": r["n"], "pooled_clips": r["in_pool"], "indexed": r["has_index"]}
+        r = self.read(f"SELECT COUNT(*) n, COALESCE(SUM({POOLED}),0) in_pool, COALESCE(SUM({INDEXED}),0) has_index, "
+                      f"COALESCE(SUM({POOLED} AND {INDEXED}),0) ready, "
+                      f"COALESCE(SUM(json_extract(c.probe,'$.duration')),0) secs "
+                      f"FROM paths p JOIN clips c ON c.fp=p.fp WHERE {where}", tuple(args))[0]
+        return {"clips": r["n"], "pooled_clips": r["in_pool"], "indexed": r["has_index"], "ready": r["ready"],
+                "seconds": round(r["secs"])}
 
     # --- analysis results ------------------------------------------------------------
 
@@ -288,10 +323,14 @@ class Store:
 
     def claim(self, worker: str, lease_s: float, now: float, kinds: list[str] | None = None) -> dict | None:
         """Hand the next waiting job to a worker: indexing before edits, then oldest first. A running job
-        whose lease ran out (the Mac slept or crashed) counts as waiting again."""
+        whose lease ran out (the Mac slept or crashed) counts as waiting again. Variants of one video go out
+        one at a time, so each can steer clear of the moments the ones before it used."""
         with self.write() as db:
-            q = "SELECT * FROM jobs WHERE (state='queued' OR (state='running' AND lease_until<?))"
-            args: list = [now]
+            q = ("SELECT * FROM jobs WHERE (state='queued' OR (state='running' AND lease_until<?)) "
+                 "AND NOT (kind='edit' AND EXISTS (SELECT 1 FROM jobs o WHERE o.kind='edit' AND o.id<>jobs.id "
+                 "AND o.state='running' AND o.lease_until>=? "
+                 "AND json_extract(o.params,'$.group')=json_extract(jobs.params,'$.group')))")
+            args: list = [now, now]
             if kinds:
                 q += f" AND kind IN ({','.join('?' * len(kinds))})"
                 args += kinds
@@ -301,6 +340,20 @@ class Store:
             db.execute("UPDATE jobs SET state='running', worker=?, lease_until=?, attempts=attempts+1, updated=? WHERE id=?",
                        (worker, now + lease_s, now, row["id"]))
         return self.job(row["id"])
+
+    def earlier_variants(self, job: dict) -> list[dict]:
+        """The finished variants of the same video as this edit job: their letter and the source ranges
+        they used, as the Mac reported them."""
+        group = json.loads(job["params"]).get("group") if job.get("params") else None
+        if not group:
+            return []
+        out = []
+        for r in self.read("SELECT params, output FROM jobs WHERE kind='edit' AND state='done' AND id<>? "
+                           "AND json_extract(params,'$.group')=? ORDER BY id", (job["id"], group)):
+            data = ((json.loads(r["output"] or "{}").get("edit") or {}).get("data") or {})
+            if data.get("uses"):
+                out.append({"variant": json.loads(r["params"]).get("variant"), "uses": data["uses"]})
+        return out
 
     def _own(self, db, job_id: int, worker: str):
         row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -355,16 +408,16 @@ class Store:
         return [dict(r) for r in self.read("SELECT * FROM jobs WHERE kind='edit' ORDER BY id DESC LIMIT ?", (limit,))]
 
     def indexed_clips_under(self, sources: list[dict]) -> dict[str, list[dict]]:
-        """Indexed, present clips in the given folders or files ({root, path}; path "" = the whole share),
-        or in the whole pool when sources is empty. Pooled copies of each clip come first."""
+        """Indexed, present, pooled clips in the given folders or files ({root, path}; path "" = the whole
+        share), or in the whole pool when sources is empty. Pooled copies of each clip come first."""
         base = (f"SELECT DISTINCT p.fp, p.root, p.rel, {POOLED} AS pooled FROM paths p JOIN clips c ON c.fp=p.fp "
                 f"WHERE c.missing=0 AND {INDEXED}")
         rows = []
         if not sources:
             rows = self.read(base + f" AND {POOLED}")
-        for src in sources:
+        for src in sources:  # only pooled copies: the pool is what edits are made from
             root, rel = src["root"], src.get("path", "").strip("/")
-            rows += self.read(base + " AND p.root=? AND (?='' OR p.rel=? OR substr(p.rel, 1, length(?) + 1) = ? || '/')",
+            rows += self.read(base + f" AND {POOLED} AND p.root=? AND (?='' OR p.rel=? OR substr(p.rel, 1, length(?) + 1) = ? || '/')",
                               (root, rel, rel, rel, rel))
         out: dict[str, list[dict]] = {}
         for r in sorted(rows, key=lambda r: -r["pooled"]):

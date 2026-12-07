@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import quote
 from xml.sax.saxutils import quoteattr
@@ -26,7 +27,8 @@ def frames_to_s(frames: int, info: Probe) -> float:
     return frames * info.fps_den / info.fps_num
 
 
-def render(edl: dict, out: Path, cfg: Config) -> None:
+def render(edl: dict, out: Path, cfg: Config, progress=None) -> None:
+    """Render the EDL with ffmpeg. `progress(fraction)` is called every few seconds while it runs."""
     clips = edl["clips"]
     if not clips:
         raise ValueError("EDL has no clips to render")
@@ -81,7 +83,24 @@ def render(edl: dict, out: Path, cfg: Config) -> None:
             "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
             "-c:v", cfg.video_codec, "-b:v", bitrate, "-tag:v", "hvc1" if "hevc" in cfg.video_codec else "avc1",
             "-movflags", "+faststart", str(out)]
-    subprocess.run(cmd, check=True)
+    if progress is None:
+        subprocess.run(cmd, check=True)
+        return
+    total = max(0.1, float(edl.get("length") or 0))
+    cmd[1:1] = ["-progress", "pipe:1", "-nostats"]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as p:
+        last = 0.0
+        for line in p.stdout:
+            if line.startswith("out_time_us="):
+                try:
+                    done = int(line.split("=", 1)[1]) / 1e6
+                except ValueError:
+                    continue
+                if time.monotonic() - last >= 3:
+                    last = time.monotonic()
+                    progress(min(1.0, done / total))
+    if p.returncode:
+        raise subprocess.CalledProcessError(p.returncode, cmd)
 
 
 def _music_mix(edl: dict, music_input: int, cfg: Config) -> list[str]:

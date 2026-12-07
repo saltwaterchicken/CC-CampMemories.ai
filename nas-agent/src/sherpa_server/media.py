@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -49,4 +50,21 @@ def probe(path: Path, timeout: float = 60.0) -> dict:
         "creation_time": tags.get("creation_time") or tags.get("com.apple.quicktime.creationdate"),
         "timecode": timecode,
         "model": (tags.get("com.apple.quicktime.model") or tags.get("model") or "").strip() or None,
+        "drone": is_drone(data),
     }
+
+
+# Drones name themselves in the file's metadata, which survives renaming: a DJI Neo writes "DJI NEO" as its
+# encoder and adds "DJI meta" streams. DJI's handheld cameras (Osmo, Pocket, Action) write DJI tags too, so
+# they are left out by name.
+DRONE = re.compile(r"\bDJI\b|mavic|phantom|inspire|autel|skydio|parrot anafi", re.I)
+NOT_DRONE = re.compile(r"osmo|pocket|action|ronin", re.I)
+DRONE_KEYS = ("encoder", "handler_name", "make", "model", "com.apple.quicktime.make", "com.apple.quicktime.model")
+
+
+def is_drone(data: dict) -> bool:
+    values = []
+    for tags in [data.get("format", {}).get("tags") or {}] + [s.get("tags") or {} for s in data.get("streams", [])]:
+        values += [str(v) for k, v in tags.items() if k.lower() in DRONE_KEYS]
+    text = " ".join(values)
+    return bool(DRONE.search(text)) and not NOT_DRONE.search(text)

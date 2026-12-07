@@ -37,10 +37,15 @@ def _job(store, j: dict, reports: dict) -> dict:
            "created": j["created"], "attempts": j["attempts"], "clip": store.clip_name(j["fp"]),
            "title": (f"{params['title']} ({params['variant']})" if params.get("title") and params.get("variant")
                      else params.get("title")), "error": (j["error"] or "")[:300] or None}
+    if j["kind"] == "edit" and j.get("output"):
+        data = (json.loads(j["output"]).get("edit") or {}).get("data") or {}
+        out["folder"] = data.get("folder")          # where the export landed, relative to the edits share
+        out["same_as"] = data.get("same_as")
+        out["length"] = data.get("length")
     rep = reports.get(j["worker"] or "", {})
     cur = rep.get("job") or {}
     if j["state"] == "running" and cur.get("id") == j["id"]:
-        out["stage"], out["stage_since"] = cur.get("stage"), cur.get("since")
+        out["stage"], out["stage_since"], out["progress"] = cur.get("stage"), cur.get("since"), cur.get("progress")
     return out
 
 
