@@ -5,6 +5,19 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+**Mac setup app: built 2026-12-07** (`mac-app/CampMemories/`, "CC CampMemories.ai").
+- A menu-bar app with a setup window: server and token, mounting the shares (NetFS, NAS login in the keychain), the edits folder, and the worker's install.
+  - It carries the worker's code and uv (copied from Homebrew's at build time), and builds the worker's environment in Application Support.
+  - Then it runs `campmemories service install --no-sync`, a new option.
+- The menu shows the state from `/api/live`. It has pause and resume, the server and live pages, and the log. It remounts dropped shares and starts at login (SMAppService).
+- A new app version reinstalls the worker when the worker's files changed (`.stamp`).
+- **Tested here:**
+  - the self-test passes (17 checks against the local test server, including a full install in a throwaway folder);
+  - the setup window draws, connects and lists the shares.
+- **Not tested yet:** clicking through it (no screen control this session), mounting a real NAS share, starting the real worker, and the menu bar. The studio Mac install is the first real test.
+- **Next:** a self-built ffmpeg (LGPL, VideoToolbox) inside the app, before it goes to anyone else.
+- `docs/install.md` replaces the weekend guide. It is written for a fresh start with the new names, and says how to remove the old Sherpa install.
+
 **Renamed 2026-12-07: CC Video Sherpa is now CampMemories.ai.** The Mac app will be "CC CampMemories.ai" in Applications. Older entries below use the old names.
 - The command is `campmemories`. The packages are `campmemories` (Mac) and `campmemories_server` (NAS). The settings are `CAMPMEMORIES_*`, and the old `SHERPA_*` names still work.
 - The hidden folder is now `.cc-index`. The server renames old `.sherpa` folders as it scans, and still reads them on read-only shares. Sidecar JSON says `cc_index`; files that say `sherpa` are still read.

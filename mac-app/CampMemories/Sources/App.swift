@@ -1,0 +1,87 @@
+// CC CampMemories.ai: the Mac's menu-bar app. It sets this Mac up as a CampMemories.ai worker (server, shares,
+// edits folder, background worker), keeps the shares mounted, and shows what the worker is doing.
+// Queuing videos happens on the server's page; "Open server page" goes there.
+
+import AppKit
+import SwiftUI
+
+@main
+struct CampMemoriesApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        MenuBarExtra {
+            MenuView(model: delegate.model, showSetup: delegate.showSetup)
+        } label: {
+            MenuIcon(model: delegate.model)
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel()
+    private var setupWindow: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        model.start()
+        if !model.config.isSetUp { showSetup() }
+    }
+
+    /// Opening the app again while it runs (from Applications or Spotlight) shows the setup window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSetup()
+        return false
+    }
+
+    func showSetup() {
+        if setupWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 760),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.title = "CC CampMemories.ai Setup"
+            w.isReleasedWhenClosed = false
+            w.contentView = NSHostingView(rootView: SetupView(model: model) { [weak w] in w?.close() })
+            w.center()
+            setupWindow = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        setupWindow?.makeKeyAndOrderFront(nil)
+    }
+}
+
+struct MenuIcon: View {
+    @ObservedObject var model: AppModel
+    var body: some View { Image(systemName: model.icon) }
+}
+
+struct MenuView: View {
+    @ObservedObject var model: AppModel
+    var showSetup: () -> Void
+
+    var body: some View {
+        Text(model.headline)
+        if let d = model.detail { Text(d) }
+        if model.config.isSetUp {
+            ForEach(model.problems.prefix(3), id: \.self) { Text("⚠︎ " + $0) }
+            Divider()
+            ForEach(model.config.shares) { s in
+                Text((model.missing.contains(s.name) ? "⚠︎ " : "✓ ") + s.name)
+            }
+            Text((model.missing.contains(model.config.edits.name) ? "⚠︎ " : "✓ ") + "Edits: " + model.config.edits.name)
+            Divider()
+            Button(model.config.paused ? "Resume the worker" : "Pause the worker") {
+                Task { await model.togglePause() }
+            }
+            .disabled(model.busy != nil)
+            Button("Open server page") { model.open("/") }
+            Button("Open live page") { model.open("/live") }
+            Button("Show the worker's log") { NSWorkspace.shared.open(Paths.log) }
+        }
+        Divider()
+        Button("Setup…", action: showSetup)
+        Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.setLoginItem($0) }))
+        Button("Licences") { NSWorkspace.shared.open(Paths.resources.appending(path: "licenses")) }
+        Divider()
+        Button(model.config.isSetUp ? "Quit (the worker keeps running)" : "Quit") { NSApp.terminate(nil) }
+    }
+}

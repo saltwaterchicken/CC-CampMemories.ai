@@ -48,12 +48,16 @@ Metadata creation time (converted from UTC) fills in what the name doesn't have.
 
 ### Server app (`nas-agent/`)
 
-A small Docker container for the NAS. It watches the footage shares, fingerprints new clips, and lets you choose what goes in the pool from a browser page. It keeps the season catalog and the overnight job queue, and wakes the Mac. Each clip's proxy and analysis are kept in the catalog and in a hidden `.cc-index` folder beside the clip; the video files themselves are never changed. It runs on Synology, UGREEN and Unraid. See [nas-agent/README.md](nas-agent/README.md). It hasn't been installed on a NAS yet.
+A small Docker container for the NAS. It watches the footage shares, fingerprints new clips, and lets you choose what goes in the pool from a browser page. It keeps the season catalog and the overnight job queue, and wakes the Mac. Each clip's proxy and analysis are kept in the catalog and in a hidden `.cc-index` folder beside the clip; the video files themselves are never changed. It runs on Synology, UGREEN and Unraid. See [nas-agent/README.md](nas-agent/README.md).
 
-On the Mac, `campmemories worker` takes the index jobs from the server, analyzes each clip, and sends the results back.
+On the Mac, `campmemories worker` takes the index and edit jobs from the server, analyzes each clip or makes the edit, and sends the results back.
+
+### Mac app (`mac-app/CampMemories/`)
+
+**CC CampMemories.ai** is a menu-bar app that sets a Mac up as the worker with no Terminal steps: server and token, mounting the footage and edits shares, and installing the worker in the background. It then shows what the worker is doing, keeps the shares mounted, and can pause it. Install guide for both parts: [docs/install.md](docs/install.md).
 
 ### Not built yet
 - Search by person.
 - Faces (Apple Vision), voice detection before Whisper, audio-event classifiers.
 - An LLM planner and style profiles.
-- The Mac side of the queue (taking jobs from the server and sending results back), and the Mac app.
+- The full Mac app from the mock-up (queuing and reviewing videos on the Mac).

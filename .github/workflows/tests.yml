@@ -17,6 +17,21 @@ jobs:
       - run: uv sync --locked --extra music
       - run: uv run --no-sync pytest -q
 
+  # The Mac app (CC CampMemories.ai): it must compile and pack uv and the worker. Download the zip from the run's
+  # page to try a build without Xcode.
+  mac-app:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install uv
+      - run: mac-app/CampMemories/build.sh --zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CC CampMemories.ai
+          path: mac-app/build/CC CampMemories.ai.zip
+          retention-days: 14
+
   server:
     runs-on: ubuntu-latest
     timeout-minutes: 30

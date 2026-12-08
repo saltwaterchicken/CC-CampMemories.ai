@@ -25,3 +25,6 @@ CLAUDE.local.md
 # Xcode (later)
 DerivedData/
 xcuserdata/
+
+# the Mac app build
+mac-app/build/

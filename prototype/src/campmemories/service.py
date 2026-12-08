@@ -1,6 +1,8 @@
 """Run the worker in the background on a headless Mac: a launchd agent that starts at login, restarts it if it
 stops, and logs to ~/Library/Logs/CampMemories/worker.log.
 
+The Mac app (CC CampMemories.ai) builds that environment itself from the copy of the worker it carries, then runs
+`campmemories service install --no-sync` from it. From a checkout,
 `campmemories service install` copies the worker into its own environment in Application Support (from this
 checkout, with the locked dependencies), so the background job never reads the Documents folder, which macOS
 guards. Run install again after pulling new code. The token is copied into a private file there too.
@@ -69,7 +71,7 @@ def install(args) -> int:
         print("campmemories service: ffmpeg isn't installed (brew install ffmpeg)", file=sys.stderr)
         return 2
     uv = shutil.which("uv") or shutil.which("uv", path=PATH)
-    if not uv:
+    if not uv and not args.no_sync:
         print("campmemories service: needs uv (brew install uv)", file=sys.stderr)
         return 2
     # Before the rename to CampMemories.ai the worker was com.ccvideosherpa.worker in CCVideoSherpa folders:
@@ -101,14 +103,18 @@ def install(args) -> int:
     TOKEN.write_text(token + "\n")
     TOKEN.chmod(0o600)
 
-    print("Installing the worker into Application Support (first time: a few minutes)…", flush=True)
-    extras = [] if args.core_only else ["--all-extras"]
-    env = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(VENV)}
-    r = subprocess.run([uv, "sync", "--locked", "--no-dev", "--no-editable", *extras, "--project", str(PROJECT)],
-                       env=env)
-    if r.returncode:
-        print("campmemories service: installing the worker failed (see above)", file=sys.stderr)
-        return 1
+    if not args.no_sync:
+        print("Installing the worker into Application Support (first time: a few minutes)…", flush=True)
+        extras = [] if args.core_only else ["--all-extras"]
+        env = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(VENV)}
+        r = subprocess.run([uv, "sync", "--locked", "--no-dev", "--no-editable", *extras, "--project", str(PROJECT)],
+                           env=env)
+        if r.returncode:
+            print("campmemories service: installing the worker failed (see above)", file=sys.stderr)
+            return 1
+    elif not (VENV / "bin" / "campmemories").exists():
+        print(f"campmemories service: --no-sync, but there's no worker environment in {VENV}", file=sys.stderr)
+        return 2
 
     _launchctl("bootout", f"{_domain()}/{LABEL}")  # an older copy, if loaded
     PLIST.parent.mkdir(parents=True, exist_ok=True)
@@ -150,7 +156,7 @@ def status(args) -> int:
         print(f"\nLast {len(lines)} line(s) of {LOG}:")
         print("\n".join("  " + x for x in lines))
         if any("Operation not permitted" in x for x in lines):
-            print("\nmacOS is blocking it from a folder. See 'Permissions' in docs/install-weekend.md.")
+            print("\nmacOS is blocking it from a folder. See 'If macOS blocks the worker' in docs/install.md.")
     return 0
 
 
@@ -168,6 +174,8 @@ def add_parser(sub, common) -> None:
     i.add_argument("--name", help="this Mac's name on the server (default: its host name)")
     i.add_argument("--no-transcribe", action="store_true", help="skip speech-to-text")
     i.add_argument("--core-only", action="store_true", help="skip the speech, music and vision extras")
+    i.add_argument("--no-sync", action="store_true",
+                   help="the environment in Application Support is already built (the Mac app does this)")
     i.set_defaults(func=install)
     u = ss.add_parser("uninstall", help="stop it and don't start it at login")
     u.set_defaults(func=uninstall)
