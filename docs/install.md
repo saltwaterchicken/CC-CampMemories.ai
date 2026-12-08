@@ -308,9 +308,11 @@ The prompt and description are saved with each video, but they don't steer the c
 
 - **Server:**
   1. Copy the new `nas-agent` files over the old ones in `docker/campmemories-server`. **Keep your `compose.yaml`**: don't copy that one over.
-  2. **Container Manager → Project → campmemories → Action → Build.**
+  2. **Container Manager → Project → campmemories → Action → Stop**, then **Action → Clean** (this removes only the container).
+  3. **Image:** select **campmemories-campmemories-server** and **Delete** it. Without this step, Build can restart the container on the old image and nothing changes.
+  4. **Project → campmemories → Action → Build.** It builds a new image from the files, which takes a minute or two, and starts it.
 
-  The catalog in `docker/campmemories` is kept.
+  The catalog, token and music in `docker/campmemories` are kept. To check it worked, the live page's **Server (Docker) → Up for** should show minutes, and new options should appear on the server page.
 - **Mac:** quit the app from its menu, replace it in Applications with the new one, and open it. It updates the worker by itself and keeps every setting.
 
 ## Removing it from a Mac
