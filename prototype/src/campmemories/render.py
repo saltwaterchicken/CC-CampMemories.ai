@@ -215,3 +215,160 @@ def to_fcpxml(edl: dict, project_name: str) -> str:
   </library>
 </fcpxml>
 """
+
+
+# --- Final Cut Pro 7 XML (xmeml), which Premiere Pro imports as an editable sequence -------------
+
+def placement(info: Probe, crop: dict, out_w: int, out_h: int, window: dict | None = None) -> dict:
+    """Where a source frame goes in the output: the part of the source shown, and how it is scaled.
+    `window` (source pixels: x, y, w, h) picks a part of the frame, e.g. a vertical crop; without it the
+    frame minus its burn-in bars is fitted inside the output (bars at the sides or top if shapes differ)."""
+    W, H = info.width, info.height
+    if window is None:
+        window = {"x": 0, "y": crop["top"], "w": W, "h": H - crop["top"] - crop["bottom"]}
+    x, y, w, h = window["x"], window["y"], window["w"], window["h"]
+    scale = min(out_w / w, out_h / h)
+    dx, dy = x + w / 2 - W / 2, y + h / 2 - H / 2   # the window's centre, from the frame's centre
+    return {
+        "window": {"x": x, "y": y, "w": w, "h": h},
+        "scale": scale,
+        "crop_pct": {"left": 100 * x / W, "right": 100 * (W - x - w) / W,
+                     "top": 100 * y / H, "bottom": 100 * (H - y - h) / H},
+        # FCP7 XML stores a clip's centre offset as a fraction of the CLIP's own size (checked in Premiere
+        # 2026: 1.0802 on a 3840-wide clip moved it 4148 sequence pixels).
+        "center": (-dx * scale / W, -dy * scale / H),
+    }
+
+
+def _rate(num: int, den: int) -> str:
+    ntsc = den == 1001
+    base = round(num / den)
+    return f"<rate><timebase>{base}</timebase><ntsc>{'TRUE' if ntsc else 'FALSE'}</ntsc></rate>"
+
+
+def _param(pid: str, name: str, value: str, extra: str = "") -> str:
+    return f"<parameter><parameterid>{pid}</parameterid><name>{name}</name>{extra}<value>{value}</value></parameter>"
+
+
+def _level(gain: float, keys: list[tuple[int, float]] | None = None) -> str:
+    kf = "".join(f"<keyframe><when>{t}</when><value>{v:.5f}</value></keyframe>" for t, v in keys or [])
+    return ("<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid>"
+            "<effectcategory>audiolevels</effectcategory><effecttype>audiolevels</effecttype>"
+            "<mediatype>audio</mediatype><parameter><parameterid>level</parameterid><name>Level</name>"
+            f"<valuemin>0</valuemin><valuemax>3.98109</valuemax><value>{gain:.5f}</value>{kf}</parameter>"
+            "</effect></filter>")
+
+
+def to_xmeml(edl: dict, project_name: str) -> str:
+    """Final Cut Pro 7 XML: one sequence at the output's size and rate, every cut pointing at the original
+    file, with its reframing (Crop and Basic Motion), the camp sound's level, and the music with its dips and
+    fade. Premiere Pro opens it with File > Import. Loudness normalisation is not carried over."""
+    o = edl["output"]
+    sn, sd = o["fps_num"], o["fps_den"]
+    out_w, out_h = o["width"], o["height"]
+    seq_rate = _rate(sn, sd)
+    music = edl.get("music")
+    files_done: set[str] = set()
+    vitems, aitems = [], []
+    t = 0
+    for i, c in enumerate(edl["clips"], 1):
+        s = edl["sources"][c["fp"]]
+        info = as_probe(s["probe"])
+        src_rate = _rate(info.fps_num, info.fps_den)
+        a = snap(c["src_in"], info)
+        if c.get("out_frames"):
+            dur = c["out_frames"]
+            src_len = round(dur * sd / sn * info.fps_num / info.fps_den)
+        else:
+            src_len = snap(c["src_out"], info) - a
+            dur = round(src_len * info.fps_den / info.fps_num * sn / sd)
+        fid = "file-" + c["fp"][:12]
+        total = snap(info.duration, info)
+        name = quoteattr(Path(info.path).name)[1:-1]
+        if fid in files_done:
+            file_el = f'<file id="{fid}"/>'
+        else:
+            files_done.add(fid)
+            tc0 = info.timecode_frames()
+            tc = info.timecode or "00:00:00:00"
+            audio = ("<audio><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate>"
+                     "</samplecharacteristics><channelcount>2</channelcount></audio>") if info.has_audio else ""
+            file_el = (
+                f'<file id="{fid}"><name>{name}</name>'
+                f"<pathurl>file://localhost{quote(str(Path(info.path).resolve()))}</pathurl>{src_rate}"
+                f"<duration>{total}</duration><timecode>{src_rate}<string>{tc}</string><frame>{tc0}</frame>"
+                f"<displayformat>{'DF' if info.drop_frame else 'NDF'}</displayformat></timecode>"
+                f"<media><video><samplecharacteristics>{src_rate}<width>{info.width}</width>"
+                f"<height>{info.height}</height><anamorphic>FALSE</anamorphic><pixelaspectratio>square"
+                f"</pixelaspectratio><fielddominance>none</fielddominance></samplecharacteristics></video>"
+                f"{audio}</media></file>")
+        p = placement(info, s["crop"], out_w, out_h, c.get("window"))
+        cp = p["crop_pct"]
+        filters = ""
+        if any(v > 0.001 for v in cp.values()):
+            filters += ("<filter><effect><name>Crop</name><effectid>crop</effectid><effectcategory>motion"
+                        "</effectcategory><effecttype>motion</effecttype><mediatype>video</mediatype>"
+                        + "".join(_param(k, k.title(), f"{v:.4f}", "<valuemin>0</valuemin><valuemax>100</valuemax>")
+                                  for k, v in cp.items())
+                        + "</effect></filter>")
+        cx, cy = p["center"]
+        filters += ("<filter><effect><name>Basic Motion</name><effectid>basic</effectid><effectcategory>motion"
+                    "</effectcategory><effecttype>motion</effecttype><mediatype>video</mediatype>"
+                    + _param("scale", "Scale", f"{100 * p['scale']:.4f}",
+                             "<valuemin>0</valuemin><valuemax>1000</valuemax>")
+                    + _param("center", "Center", f"<horiz>{cx:.6f}</horiz><vert>{cy:.6f}</vert>")
+                    + "</effect></filter>")
+        common = (f"<name>{name}</name><duration>{total}</duration>{src_rate}<start>{t}</start>"
+                  f"<end>{t + dur}</end><in>{a}</in><out>{a + src_len}</out>")
+        links = (f"<link><linkclipref>clipitem-v{i}</linkclipref><mediatype>video</mediatype>"
+                 f"<trackindex>1</trackindex><clipindex>{i}</clipindex></link>"
+                 + (f"<link><linkclipref>clipitem-a{i}</linkclipref><mediatype>audio</mediatype>"
+                    f"<trackindex>1</trackindex><clipindex>{i}</clipindex></link>" if info.has_audio else ""))
+        vitems.append(f'<clipitem id="clipitem-v{i}">{common}{file_el}{filters}{links}</clipitem>')
+        if info.has_audio:
+            gain = c.get("camp_gain", 1.0) if music else 1.0
+            aitems.append(f'<clipitem id="clipitem-a{i}">{common}<file id="{fid}"/>'
+                          f"<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>"
+                          f"{_level(gain)}{links}</clipitem>")
+        t += dur
+    tracks = [f"<track>{''.join(aitems)}</track>"]
+    if music:
+        mpath = Path(music["path"]).resolve()
+        fps = sn / sd
+        m_in = round(music["start"] * fps)
+        keys, at = [], 0
+        for c in edl["clips"]:  # the music dips under camp-sound pop-ups, with 0.15 s ramps
+            d = c.get("out_frames") or 0
+            if c.get("popup"):
+                r = max(1, round(0.15 * fps))
+                keys += [(at, 1.0), (at + r, music_dip_level(edl)), (at + d - r, music_dip_level(edl)), (at + d, 1.0)]
+            at += d
+        fade = round(music.get("fade_s", 1.5) * fps)
+        keys += [(max(0, t - fade), 1.0), (t, 0.0)]
+        keys = [(k + m_in, v) for k, v in sorted(keys)]  # keyframe times count from the clip's in point
+        mname = quoteattr(mpath.name)[1:-1]
+        mtotal = round(music["track_duration"] * fps)
+        tracks.append(
+            f'<track><clipitem id="clipitem-music"><name>{mname}</name><duration>{mtotal}</duration>{seq_rate}'
+            f"<start>0</start><end>{t}</end><in>{m_in}</in><out>{m_in + t}</out>"
+            f'<file id="file-music"><name>{mname}</name><pathurl>file://localhost{quote(str(mpath))}</pathurl>'
+            f"{seq_rate}<duration>{mtotal}</duration><media><audio><samplecharacteristics><depth>16</depth>"
+            f"<samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>"
+            f"</media></file><sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>"
+            f"{_level(1.0, keys)}</clipitem></track>")
+    video_fmt = (f"<format><samplecharacteristics>{seq_rate}<width>{out_w}</width><height>{out_h}</height>"
+                 "<anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio>"
+                 "<fielddominance>none</fielddominance></samplecharacteristics></format>")
+    audio_fmt = ("<format><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate>"
+                 "</samplecharacteristics></format>")
+    pname = quoteattr(project_name)[1:-1]
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4">\n'
+        f'<sequence id="sequence-1"><name>{pname}</name><duration>{t}</duration>{seq_rate}'
+        f"<timecode>{seq_rate}<string>00:00:00:00</string><frame>0</frame><displayformat>NDF</displayformat>"
+        f"</timecode><media><video>{video_fmt}<track>{''.join(vitems)}</track></video>"
+        f"<audio>{audio_fmt}{''.join(tracks)}</audio></media></sequence>\n</xmeml>\n")
+
+
+def music_dip_level(edl: dict) -> float:
+    return float(edl["music"].get("dip", 0.35))

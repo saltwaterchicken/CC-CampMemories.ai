@@ -73,3 +73,4 @@ def test_music_reel_end_to_end(click, tmp_path):
                                     capture_output=True, text=True, check=True).stdout.strip().strip(","))
         assert frames == sum(c["out_frames"] for c in edl["clips"])
         subprocess.run(["xmllint", "--noout", str(run / "reel.fcpxml")], check=True)
+        subprocess.run(["xmllint", "--noout", str(run / "reel - Premiere.xml")], check=True)

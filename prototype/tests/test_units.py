@@ -7,7 +7,7 @@ from campmemories.config import Config
 from campmemories.media import Probe
 from campmemories.moments import pool_scores, rank, window_rows, windows
 from campmemories.planner import plan_pool
-from campmemories.render import snap, to_fcpxml
+from campmemories.render import placement, snap, to_fcpxml, to_xmeml
 
 
 def probe(fps_num=30000, fps_den=1001, tc=None, path="/Volumes/Footage/My Clip.mov"):
@@ -164,6 +164,48 @@ def test_fcpxml_rational_times_and_timecode():
     assert 'frameDuration="1001/30000s"' in xml
     assert f'start="{(108000 + snap(1.0, info)) * 1001}/30000s"' in xml
     assert "file:///Volumes/Footage/My%20Clip.mov" in xml
+
+
+def test_premiere_xml_cuts_crops_and_music():
+    import xml.etree.ElementTree as ET
+    a, b = probe(tc="01:00:00:00"), probe(fps_num=25, fps_den=1, path="/Volumes/Footage/B.mp4")
+    edl = {"output": {"width": 1920, "height": 1080, "fps_num": 30000, "fps_den": 1001},
+           "sources": {"fa": {"probe": asdict(a), "crop": {"top": 0, "bottom": 0}},
+                       "fb": {"probe": asdict(b), "crop": {"top": 216, "bottom": 0}}},
+           "clips": [{"fp": "fa", "src_in": 1.0, "src_out": 3.0, "out_frames": 60, "camp_gain": 0.2},
+                     {"fp": "fb", "src_in": 10.0, "src_out": 12.0, "out_frames": 30, "camp_gain": 0.9,
+                      "popup": True},
+                     {"fp": "fa", "src_in": 50.0, "src_out": 52.0, "out_frames": 45, "camp_gain": 0.2}],
+           "music": {"path": "/Music/song.m4a", "start": 2.0, "length": 4.5, "track_duration": 180.0,
+                     "dip": 0.35, "fade_s": 1.0}}
+    root = ET.fromstring(to_xmeml(edl, "Week 2 & more"))
+    seq = root.find("sequence")
+    assert seq.findtext("name") == "Week 2 & more" and seq.findtext("duration") == "135"
+    assert seq.findtext("rate/timebase") == "30" and seq.findtext("rate/ntsc") == "TRUE"
+    v = seq.findall("media/video/track/clipitem")
+    assert [(c.findtext("start"), c.findtext("end")) for c in v] == [("0", "60"), ("60", "90"), ("90", "135")]
+    assert v[0].findtext("in") == str(snap(1.0, a)) and v[1].findtext("rate/timebase") == "25"
+    assert v[1].findtext("in") == "250" and v[1].findtext("out") == "275"   # 30 frames at 29.97 = 25 at 25 fps
+    files = [c.find("file") for c in v]
+    assert files[0].findtext("pathurl") == "file://localhost/Volumes/Footage/My%20Clip.mov"
+    assert files[0].findtext("timecode/frame") == "108000" and files[2].find("pathurl") is None  # defined once
+    # the 4K source is scaled to 1080p; the one with a burn-in bar is cropped and moved up to stay centred
+    motion = lambda c: {p.findtext("parameterid"): p.find("value") for p in c.iter("parameter")}
+    assert float(motion(v[0])["scale"].text) == 50.0
+    m1 = motion(v[1])
+    assert abs(float(m1["top"].text) - 10.0) < 1e-6 and abs(float(m1["center"].findtext("vert")) + 0.025) < 1e-6
+    tracks = seq.findall("media/audio/track")
+    assert [c.find("filter/effect/parameter/value").text for c in tracks[0]] == ["0.20000", "0.90000", "0.20000"]
+    music = tracks[1].find("clipitem")
+    assert music.findtext("in") == str(round(2.0 * 30000 / 1001)) and music.findtext("end") == "135"
+    keys = [(int(k.findtext("when")), float(k.findtext("value"))) for k in music.iter("keyframe")]
+    assert (int(music.findtext("in")) + 135, 0.0) == keys[-1] and any(v == 0.35 for _, v in keys)
+
+
+def test_vertical_window_is_centred_in_the_frame():
+    p = placement(probe(), {"top": 0, "bottom": 0}, 1080, 1920, {"x": 0, "y": 0, "w": 1215, "h": 2160})
+    assert abs(p["scale"] - 1080 / 1215) < 1e-9 and abs(p["crop_pct"]["right"] - 100 * (3840 - 1215) / 3840) < 1e-9
+    assert abs(p["center"][0] - (3840 / 2 - 1215 / 2) * p["scale"] / 3840) < 1e-9 and p["center"][1] == 0
 
 
 def test_night_shots_with_lights_are_kept():

@@ -36,7 +36,7 @@ from .media import ClipCache, default_cache_root, move_old_folders
 from .moments import pool_scores
 from .music import analyze_track, choose_section, cut_slots, frame_lengths
 from .planner import make_edl, plan_pool
-from .render import render, to_fcpxml
+from .render import render, to_fcpxml, to_xmeml
 
 
 def season_path(cache_root: Path, season: str) -> Path:
@@ -107,6 +107,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "edl.json").write_text(json.dumps(edl, indent=2))
     (out_dir / f"{name}.fcpxml").write_text(to_fcpxml(edl, label))
+    (out_dir / f"{name} - Premiere.xml").write_text(to_xmeml(edl, label))
     o = edl["output"]
     log(f"Rendering {len(edl_clips)} clips from {len(edl['sources'])} file(s), {edl['length']:.1f}s "
         f"at {o['width']}x{o['height']}")
@@ -116,7 +117,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         catalog.record_edit(label, edl["length"], str(out_dir), record, edl_clips)
     return {"out_dir": out_dir, "length": edl["length"], "clips": edl_clips, "sources": len(edl["sources"]),
             "pool_s": sum(c.get("duration") or 0 for c in clips.values()), "stats": stats,
-            "files": [f"{name}.mp4", f"{name}.fcpxml", "report.md", "edl.json"]}
+            "files": [f"{name}.mp4", f"{name}.fcpxml", f"{name} - Premiere.xml", "report.md", "edl.json"]}
 
 
 def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, cfg: Config, args,
@@ -153,7 +154,8 @@ def add_music(edl: dict, track, slots: list, cache_root: Path, camp_sound: str, 
         c["camp_gain"] = 0.0 if camp_sound == "mute" else cfg.camp_popup if c["popup"] else cfg.camp_duck
     edl["length"] = round(sum(c["out_frames"] for c in edl["clips"]) / fps, 3)
     edl["music"] = {"path": track.path, "start": slots[0][0], "length": edl["length"],
-                    "tempo": track.tempo, "track_duration": track.duration}
+                    "tempo": track.tempo, "track_duration": track.duration,
+                    "dip": cfg.music_dip, "fade_s": cfg.music_fade_s}
 
 
 def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool, cfg: Config) -> str:

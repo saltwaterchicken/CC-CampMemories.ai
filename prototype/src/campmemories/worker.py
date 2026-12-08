@@ -508,7 +508,8 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
             except SameCut as e:
                 # A copy of an earlier variant is no use to anyone: say so instead of saving it.
                 # Remove what the first, shorter try wrote (only CampMemories.ai's own files), and the folder if empty.
-                for f in ("edl.json", "report.md", f"{kw['name']}.mp4", f"{kw['name']}.fcpxml"):
+                for f in ("edl.json", "report.md", f"{kw['name']}.mp4", f"{kw['name']}.fcpxml",
+                          f"{kw['name']} - Premiere.xml"):
                     (out_dir / f).unlink(missing_ok=True)
                 if out_dir.is_dir() and not any(out_dir.iterdir()):
                     out_dir.rmdir()

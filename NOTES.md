@@ -26,6 +26,18 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 6. **A stray file `prototype/:8750`** (left by a mistyped command): OK to delete it?
 7. **The outputs:** the user's notes on the edits made on the beta Mac (edit quality is still parked; note what stands out).
 
+**Premiere Pro timeline: built 2026-12-08.** Each edit now also writes `<name> - Premiere.xml` (Final Cut Pro 7 XML, `render.to_xmeml`), which Premiere imports with File → Import as an editable sequence. No `.prproj`: Adobe doesn't publish that format.
+- It carries the cuts on the originals (mixed frame rates, source timecode), reframing as Crop and Motion (`render.placement`), the camp sound's level per clip, and the music on its own track with keyframed dips and fade. Loudness normalisation, grades and titles don't carry over.
+- **Checked in Premiere 2026:** an edit with music matched the .mp4, and a vertical test (left, middle and right crops of a 4K shot in a 1080×1920 sequence) placed all three correctly.
+- **Learned:** FCP7 XML's Motion centre is a fraction of the **clip's own size** from its centre, not the sequence's (1.0802 on a 3840-wide clip moved it 4148 px). The up/down offset is assumed to use the clip's height the same way; still to check on footage with a burn-in bar.
+- Media paths are the worker Mac's (`/Volumes/<share>/...`). Same share name, same path: it links on any Mac. Windows needs relinking.
+
+**Agreed 2026-12-08: vertical edits.** Two settings per video:
+- **Edit for:** Horizontal or Vertical (9:16). The moment choice and the crops are optimized for it. No 4:5 or 1:1.
+- **Export both:** also render the same cut in the other shape. Editing for horizontal, the extra vertical copy gets a crop centred on each shot's subject. Editing for vertical, the extra horizontal copy shows each shot uncropped. The extra copy may or may not work.
+- Crops are fixed per shot (no panning) to start.
+- Plan: find people, faces and salient areas while indexing (Apple's Vision framework, built in, no download); the planner favours moments that crop well when editing for vertical; each shot gets a 9:16 window over its subject, used by the .mp4 and both timeline files.
+
 **Mac setup app: built 2026-12-07** (`mac-app/CampMemories/`, "CC CampMemories.ai").
 - A menu-bar app with a setup window: server and token, mounting the shares (NetFS, NAS login in the keychain), the edits folder, and the worker's install.
   - It carries the worker's code and uv (copied from Homebrew's at build time), and builds the worker's environment in Application Support.
