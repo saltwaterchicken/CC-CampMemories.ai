@@ -80,6 +80,7 @@
   .tab { background: transparent; color: var(--muted); padding: 7px 16px; border-radius: 8px; font-weight: 600; }
   .tab.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
   .pair { display: flex; gap: 6px; }
+  .tags { margin-left: 8px; color: var(--accent); font-size: 12px; }
   .eform .checkrow { display: flex; gap: 6px; align-items: flex-start; }
   .eform .checkrow input { width: 16px; height: 16px; flex: none; margin: 1px 0 0; padding: 0; }
   .eform .pair input { width: 90px; flex: none; }
@@ -164,6 +165,11 @@
           <label class="whole"><input type="checkbox" id="e-all"> The whole pool</label>
           <div class="tree" id="src-tree" style="max-height:380px"></div>
           <div class="sub" id="e-src-sum" style="margin-top:6px"></div></div>
+        <label class="wide">Only clips tagged (optional)
+          <input id="e-tags" list="e-tag-list" maxlength="400" placeholder="e.g. Color War, Lake" autocomplete="off">
+          <datalist id="e-tag-list"></datalist>
+          <span class="note" style="margin:0" id="e-tags-note">Keywords added in CC Media Sherpa or Premiere. Separate them
+            with commas; a clip with any of them is used. Clips marked as rejects are never used.</span></label>
         <label>Most drone footage
           <span class="pair"><input id="e-drone" type="number" min="0" step="1" value="20" aria-label="Drone amount">
             <select id="e-drone-unit" aria-label="Drone unit"><option value="pct">% of the video</option>
@@ -199,6 +205,17 @@
       <div class="table-wrap"><table>
         <thead><tr><th>Folder</th><th>Video files</th><th>Waiting to settle</th><th>Can't read</th><th>Note</th></tr></thead>
         <tbody id="folders"></tbody>
+      </table></div>
+    </section>
+
+    <section class="card" id="review-card" hidden>
+      <h2>Needs a look</h2>
+      <p class="note" style="margin-top:0">These clips failed to index twice. Try again once the file is fixed or reachable,
+        or dismiss one to stop it counting as a problem (it won't be tried again unless you ask). Clips whose file was
+        deleted are cleared on their own.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>File</th><th>Why</th><th>When</th><th></th></tr></thead>
+        <tbody id="review"></tbody>
       </table></div>
     </section>
 
@@ -445,8 +462,15 @@
         chip(meta, st[0], st[1]);
       } else {
         meta.appendChild(document.createTextNode((info.duration ? fmtLen(info.duration) + " · " : "") + fmtBytes(info.size)));
-        var cls = info.state === "indexed" ? "indexed" : info.state === "review" ? "review" : info.state === "can't read" ? "cant" : "";
+        var cls = info.state === "indexed" ? "indexed" : info.state === "review" || info.state === "set aside" ? "review" : info.state === "can't read" ? "cant" : "";
         chip(meta, info.state, cls);
+        if (info.stars > 0 || info.stars === -1 || (info.keywords && info.keywords.length)) {
+          var tg = document.createElement("span"); tg.className = "tags";
+          tg.textContent = (info.stars === -1 ? "rejected" : info.stars > 0 ? "★".repeat(info.stars) : "") +
+            (info.keywords && info.keywords.length ? (info.stars ? " · " : "") + info.keywords.join(", ") : "");
+          tg.title = "Keywords and stars from CC Media Sherpa or Premiere";
+          meta.appendChild(tg);
+        }
       }
       div.appendChild(meta);
       frag.appendChild(div);
@@ -587,6 +611,7 @@
       var src = g.sources.length ? g.sources.map(function (s) { return s.root + (s.path ? "/" + s.path : ""); }).join(", ") : "whole pool";
       meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") +
         (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
+        (g.keywords && g.keywords.length ? " · tagged " + g.keywords.join(", ") : "") +
         (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
         " · queued " + fmtWhen(g.created);
       box.appendChild(meta);
@@ -658,7 +683,8 @@
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
         music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value, drone_max: drone,
-        edit_for: $("e-shape").value, export_both: $("e-both").checked });
+        edit_for: $("e-shape").value, export_both: $("e-both").checked,
+        keywords: $("e-tags").value.split(",").map(function (k) { return k.trim(); }).filter(Boolean) });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
       $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); showShape(); srcTree.draw(); refresh();
@@ -666,12 +692,50 @@
       .then(function () { $("e-submit").disabled = false; });
   });
 
+  // --- keywords on pooled clips, offered in "Only clips tagged" ----------------------------------
+  function renderKeywords(list) {
+    var dl = $("e-tag-list");
+    dl.textContent = "";
+    list.forEach(function (k) {
+      var o = document.createElement("option"); o.value = k.name; o.label = k.clips + " clip" + (k.clips === 1 ? "" : "s");
+      dl.appendChild(o);
+    });
+    $("e-tags-note").textContent = (list.length
+      ? "Keywords added in CC Media Sherpa or Premiere (" + list.slice(0, 6).map(function (k) { return k.name; }).join(", ") +
+        (list.length > 6 ? ", …" : "") + "). Separate them with commas; a clip with any of them is used. "
+      : "No keywords on pooled clips yet. Keywords added in CC Media Sherpa or Premiere show up here. ")
+      + "Clips marked as rejects are never used.";
+  }
+
+  // --- index jobs that failed twice: try again or set aside --------------------------------------
+  function renderReview(jobs) {
+    jobs = jobs.filter(function (j) { return j.kind === "index"; });   // edits have their own buttons under Videos
+    $("review-card").hidden = !jobs.length;
+    var rows = jobs.map(function (j) {
+      var tr = document.createElement("tr");
+      var p = (j.paths || [])[0];
+      cell(tr, p ? p.root + " / " + p.rel : "clip " + j.fp, "name");
+      cell(tr, j.error || "", "name");
+      cell(tr, fmtWhen(j.updated));
+      var td = document.createElement("td"); td.style.whiteSpace = "nowrap";
+      [["Try again", "retry"], ["Dismiss", "dismiss"]].forEach(function (b, i) {
+        var x = document.createElement("button"); x.type = "button"; x.className = "linkbtn"; x.textContent = b[0];
+        if (i) { x.style.marginLeft = "12px"; }
+        x.addEventListener("click", function () { api("/api/jobs/" + j.id + "/" + b[1], "POST").then(refresh); });
+        td.appendChild(x);
+      });
+      tr.appendChild(td);
+      return tr;
+    });
+    fill($("review"), rows, 4, "None.");
+  }
+
   var timer = null;
   function refresh() {
     Promise.all([api("/api/status"), api("/api/clips?order=newest&limit=25"), api("/api/problems"), api("/api/pool"),
-                 api("/api/edits")])
+                 api("/api/edits"), api("/api/jobs?state=review"), api("/api/keywords")])
       .then(function (r) {
-        render(r[0], r[1].clips, r[2].problems); renderEdits(r[4].edits);
+        render(r[0], r[1].clips, r[2].problems); renderEdits(r[4].edits); renderReview(r[5].jobs); renderKeywords(r[6].keywords);
         poolEntries = r[3].pool.map(function (e) { return { root: e.root, path: e.rel }; });
         return view === "pool" ? poolTree.load() : null;
       })

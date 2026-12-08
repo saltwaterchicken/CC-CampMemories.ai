@@ -141,6 +141,37 @@ def test_queue_claim_lease_fail_and_review(env):
     assert store.clip(j["fp"])["results"] == {"moments": "m4"}
 
 
+def test_failed_clips_can_be_dismissed_and_clear_when_deleted(env):
+    footage, s, store, scan = env
+    make_clip(footage / "bad.mov")
+    make_clip(footage / "gone.mov", color="blue")
+    settle(scan)
+    scan.lib.add_to_pool("Footage", ["bad.mov", "gone.mov"], 20.0)
+    ids = {}
+    for t in (50, 60, 70, 80):  # each clip fails twice
+        j = store.claim("mac", 100, t)
+        ids[store.paths_for(j["fp"])[0]["rel"]] = j["id"]
+        store.fail(j["id"], "mac", "can't decode", 2, t + 1)
+    assert store.counts()["jobs"]["review"] == 2
+
+    # Dismissed: no longer a problem, not queued again by the pool, but it can still be retried
+    store.dismiss(ids["bad.mov"], 90)
+    assert store.counts()["jobs"]["review"] == 1 and store.counts()["jobs"]["dismissed"] == 1
+    assert store.queue_pooled(95) == 0
+    with pytest.raises(KeyError):
+        store.dismiss(ids["bad.mov"], 96)                          # only a review job can be dismissed
+    root = scan.lib.browse("Footage", "")
+    assert {f["name"]: f["state"] for f in root["files"]}["bad.mov"] == "set aside"
+
+    # The other one's file is deleted: the next full scan clears its job, and nothing is queued for it
+    (footage / "gone.mov").unlink()
+    scan.scan_all(200)
+    assert store.counts()["jobs"]["review"] == 0 and store.job(ids["gone.mov"]) is None
+    assert store.queue_pooled(210) == 0
+    store.retry(ids["bad.mov"], 220)
+    assert store.claim("mac", 100, 230)["id"] == ids["bad.mov"]
+
+
 def test_wake_packet_and_time():
     from datetime import datetime
     p = magic_packet("AA:bb:cc-00-11-22")
@@ -670,3 +701,93 @@ def test_video_sources_show_and_use_only_pooled_footage(env):
     assert lib.browse("Footage", "", pooled_only=True)["folders"][0]["ready"] == 1
     used = store.indexed_clips_under([{"root": "Footage", "path": "day1"}, {"root": "Footage", "path": "day2"}])
     assert [p[0]["rel"] for p in used.values()] == ["day1/a.mov"]            # indexed but not pooled: left out
+
+
+XMP_PACKET = (b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/">'
+              b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
+              b'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4">'
+              b'<dc:subject><rdf:Bag><rdf:li>Color War</rdf:li><rdf:li>Lake</rdf:li></rdf:Bag></dc:subject>'
+              b'</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>')
+
+
+def _box(kind: bytes, payload: bytes) -> bytes:
+    import struct
+    return struct.pack(">I", 8 + len(payload)) + kind + payload
+
+
+def tag_like_media_sherpa(path: Path) -> None:
+    """Add XMP where CC Media Sherpa (and Adobe) put it: a top-level uuid box in an MP4; moov/udta/XMP_ in a MOV
+    (here the moov is the last box, so growing it moves no picture data)."""
+    import struct
+    from campmemories_server.media import XMP_UUID
+    data = path.read_bytes()
+    if path.suffix.lower() == ".mp4":
+        path.write_bytes(data + _box(b"uuid", XMP_UUID + XMP_PACKET))
+        return
+    pos, last = 0, None
+    while pos < len(data):
+        size, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        last = (pos, size, kind)
+        pos += size
+    mpos, msize, kind = last
+    assert kind == b"moov"
+    moov = data[mpos + 8:mpos + msize]
+    xmp = _box(b"XMP_", XMP_PACKET)
+    out, p, found = b"", 0, False
+    while p < len(moov):
+        size, k = struct.unpack(">I4s", moov[p:p + 8])
+        child = moov[p:p + size]
+        if k == b"udta":
+            child = _box(b"udta", child[8:] + xmp)
+            found = True
+        out += child
+        p += size
+    if not found:
+        out += _box(b"udta", xmp)
+    path.write_bytes(data[:mpos] + _box(b"moov", out))
+
+
+def test_keywords_and_stars_from_media_sherpa(tmp_path):
+    from campmemories_server.media import probe, read_xmp
+    for name in ("a.mp4", "b.mov"):
+        clip = make_clip(tmp_path / name)
+        assert read_xmp(clip) == {"keywords": [], "stars": None}
+        tag_like_media_sherpa(clip)
+        info = probe(clip)                                          # still a valid clip to ffprobe
+        assert info["duration"] > 1 and info["xmp"] == {"keywords": ["Color War", "Lake"], "stars": 4}
+    side = make_clip(tmp_path / "c.mts")                            # can't hold XMP: a sidecar beside it
+    (tmp_path / "c.xmp").write_bytes(XMP_PACKET.replace(b'xmp:Rating="4"', b''))
+    assert read_xmp(side) == {"keywords": ["Color War", "Lake"], "stars": None}
+
+
+def test_edits_use_keywords_and_skip_rejects(env):
+    footage, s, store, scan = env
+    tagged = make_clip(footage / "tagged.mp4")
+    tag_like_media_sherpa(tagged)                                  # Color War, Lake, 4 stars
+    rejected = make_clip(footage / "rejected.mp4", color="green")
+    tag_like_media_sherpa(rejected)
+    data = rejected.read_bytes()
+    rejected.write_bytes(data.replace(b'xmp:Rating="4"', b'xmp:Rating="-1"'))   # same length: still a valid box
+    make_clip(footage / "plain.mp4", color="blue")
+    settle(scan)
+    scan.lib.add_to_pool("Footage", [""], 20.0)
+    while (j := store.claim("mac", 100, 30)) is not None:
+        store.complete(j["id"], "mac", {"moments": {"version": "1", "data": []}}, 31)
+    assert store.keyword_counts() == [{"name": "Color War", "clips": 2}, {"name": "Lake", "clips": 2}]
+    files = {f["name"]: f for f in scan.lib.browse("Footage", "")["files"]}
+    assert files["tagged.mp4"]["keywords"] == ["Color War", "Lake"] and files["tagged.mp4"]["stars"] == 4
+    assert files["plain.mp4"]["keywords"] == [] and files["plain.mp4"]["stars"] is None
+
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    with pytest.raises(Exception):
+        app.add_edit({}, {"title": "x", "keywords": "Color War"})          # must be a list
+    app.add_edit({}, {"title": "War", "keywords": [" color war "]})
+    app.add_edit({}, {"title": "All"})
+    clips = {}
+    while (r := app.claim({}, {"worker": "mac", "kinds": ["edit"]})["job"]) is not None:
+        clips[r["params"]["title"]] = {c["paths"][0]["rel"]: c for c in r["clips"]}
+        store.complete(r["id"], "mac", {"edit": {"version": "1", "data": {}}}, 40)
+    assert set(clips["War"]) == {"tagged.mp4"}                     # keyword match ignores case; the reject is out
+    assert set(clips["All"]) == {"tagged.mp4", "plain.mp4"}
+    assert clips["War"]["tagged.mp4"]["stars"] == 4 and clips["All"]["plain.mp4"]["keywords"] == []
+    assert app.edits({}, {})["edits"][1]["keywords"] == ["color war"]

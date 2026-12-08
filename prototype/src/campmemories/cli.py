@@ -82,6 +82,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         raise ReelError("Nothing to cut: no clips match.")
     rows = catalog.moments(list(clips))
     scored = pool_scores(rows, cfg)
+    apply_stars(scored, clips, cfg)
     if seed:
         rng = random.Random(seed)
         for m in scored:
@@ -143,6 +144,15 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
 
 
 SHAPES = ("horizontal", "vertical")
+
+
+def apply_stars(scored: list[dict], clips: dict, cfg: Config) -> None:
+    """Someone rated the clip in CC Media Sherpa or Premiere: lean towards (or away from) its moments, a little.
+    Rejects (-1) never reach here: the server leaves them out."""
+    for m in scored:
+        stars = clips.get(m["fp"], {}).get("stars")
+        if stars and stars > 0:
+            m["score"] *= 1 + cfg.star_weight * (stars - 3)
 
 
 def _frac(src: dict) -> float:
@@ -286,10 +296,13 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
                      f"{sum(c['popup'] for c in edl['clips'])} camp-sound pop-up(s)")
     lines += ["", "## Picks", "", "| # | Day | Camera | File | In | Out | Score | Why |", "|---|---|---|---|---|---|---|---|"]
     for i, c in enumerate(edl["clips"], 1):
-        cam = c["camera"] + (" (drone)" if clips.get(c.get("fp"), {}).get("drone") else "")
+        src = clips.get(c.get("fp"), {})
+        cam = c["camera"] + (" (drone)" if src.get("drone") else "")
+        tags = (("★" * src["stars"] + " ") if (src.get("stars") or 0) > 0 else "") + ", ".join(src.get("keywords") or [])
         lines.append(f"| {i} | {c['day']} | {cam} | {c['name']} | {c['src_in']:.2f} | {c['src_out']:.2f} "
                      f"| {c['score']:.2f} | {c['reason']}"
-                     + (f", vertical fit {c['vfit']:.2f}" if "vfit" in c else "") + " |")
+                     + (f", vertical fit {c['vfit']:.2f}" if "vfit" in c else "")
+                     + (f"; tagged {tags.strip()}" if tags.strip() else "") + " |")
     return "\n".join(lines) + "\n"
 
 

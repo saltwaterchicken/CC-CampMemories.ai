@@ -62,6 +62,9 @@ class Config:
         "excitement": r"\b(let'?s go+|wo+w+|yes+!|oh my (god|gosh)|whoa+)\b",
     })
 
+    # Stars from CC Media Sherpa or Premiere (1-5): each star above or below 3 moves a clip's moments by this much
+    star_weight: float = 0.08
+
     # Planner
     clip_min_s: float = 1.5
     clip_max_s: float = 4.0

@@ -80,19 +80,25 @@ class Scanner:
         return reports
 
     def backfill(self, roots: dict[str, Path], batch: int = 200) -> int:
-        """Clips found before the probe learned something new (drone or not) are read again, a batch per scan.
+        """Clips found before the probe learned something new (drone or not, keywords and stars) are read again,
+        a batch per scan.
         ffprobe only reads; nothing is re-indexed."""
         done = 0
-        for c in self.store.probes_missing("drone", batch):
-            root = roots.get(c["root"] or "")
-            try:
-                if root is None:
-                    raise FileNotFoundError("its share isn't mapped")
-                self.store.update_probe(c["fp"], probe(root / c["rel"]))
-                done += 1
-            except Exception as e:  # noqa: BLE001 - leave it unknown rather than retry every scan
-                self.store.mark_probe_unknown(c["fp"], "drone")
-                log.warning("%s/%s: can't read it again: %s", c["root"], c["rel"], e)
+        seen = set()
+        for key in ("drone", "xmp"):  # each detail the probe learned later; older clips lack it
+            for c in self.store.probes_missing(key, batch):
+                if c["fp"] in seen:
+                    continue
+                seen.add(c["fp"])
+                root = roots.get(c["root"] or "")
+                try:
+                    if root is None:
+                        raise FileNotFoundError("its share isn't mapped")
+                    self.store.update_probe(c["fp"], probe(root / c["rel"]))
+                    done += 1
+                except Exception as e:  # noqa: BLE001 - leave it unknown rather than retry every scan
+                    self.store.mark_probe_unknown(c["fp"], key)
+                    log.warning("%s/%s: can't read it again: %s", c["root"], c["rel"], e)
         if done:
             log.info("read %d older clip(s) again for new details", done)
         return done

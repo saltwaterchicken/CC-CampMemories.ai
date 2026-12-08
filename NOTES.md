@@ -14,6 +14,16 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 - **Docs:** the compose.yaml step needed a picture and plainer wording ("left and right" didn't help). `docs/install.md` now has a picture (`docs/images/compose-yaml.png`), a filled-in example and a table of values. Not committed yet.
 - **Models in use today:** Whisper (`whisper-large-v3-turbo`, speech to text) and SigLIP (`siglip-base-patch16-224`, what's in the picture). No LLM: edits come from the rule-based planner, and a local LLM would later replace it, producing the same `edl.json`.
 
+**Done 2026-12-08:**
+- **Stray `prototype/:8750`** deleted (a one-line log from a mistyped command).
+- **"Needs a look" for indexing jobs:** after each scan, failed (or set-aside) indexing jobs whose clip is missing are cleared; if the file comes back, the pool queues it again. Waiting and running jobs are left alone, because a clip being moved is briefly missing between scans (a first version cleared those and broke a move test). A new **dismissed** state ("set aside" on the page): not a problem, not queued again, still retryable (`POST /api/jobs/<id>/dismiss`). The server page shows a **Needs a look** card, only when there's something in it, with Try again and Dismiss.
+- **Keywords and stars from CC Media Sherpa** (read from its code, unchanged): it writes XMP inside the clip where Premiere reads it (`dc:subject` keywords, `xmp:Rating` stars; MP4 top-level `uuid` box with Adobe's XMP UUID, MOV `moov/udta/XMP_`), or a `<base name>.xmp` sidecar for MXF, MTS and others.
+  - The NAS reads it while probing (`media.read_xmp`, standard library, box headers only), stores it as `probe.xmp`, and re-reads older clips in batches (any missing newer detail: drone or xmp).
+  - Folder tree shows stars and keywords; `GET /api/keywords` lists them with clip counts; the video form has **Only clips tagged** (any of the keywords, case ignored, suggestions from the list).
+  - Clips rated -1 (rejects) are never sent to an edit. Stars nudge a clip's moments by `star_weight` (8%) per star from 3. The report lists each pick's stars and keywords.
+  - Tested with real MP4 and MOV clips tagged the way Media Sherpa does it (built in the test from its code), but **not yet with a clip Media Sherpa actually tagged**. Tagging happens before footage reaches the server, so the fingerprint change from tagging shouldn't matter; if a clip is re-tagged after indexing, it is indexed again (fix then: a media-only fingerprint).
+  - Not read again when only an `.xmp` sidecar changes (the clip's own fingerprint doesn't change).
+
 **Open questions from that night (unanswered):**
 1. **Bundle ffmpeg:** OK to download the ffmpeg 9.1 source (`ffmpeg-9.1.tar.xz`, 12.6 MB, ffmpeg.org, checked against Homebrew's sha256) and build an LGPL copy for the app? The plan:
    - a build script and licences in the app;
@@ -25,6 +35,7 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 5. **Commit:** commit and push the `docs/install.md` rewrite, the `compose.yaml` comments, the picture and its script, and these notes?
 6. **A stray file `prototype/:8750`** (left by a mistyped command): OK to delete it?
 7. **The outputs:** the user's notes on the edits made on the beta Mac (edit quality is still parked; note what stands out).
+8. ~~Read CC Media Sherpa's keywords and stars~~ built 2026-12-08 (below).
 
 **Premiere Pro timeline: built 2026-12-08.** Each edit now also writes `<name> - Premiere.xml` (Final Cut Pro 7 XML, `render.to_xmeml`), which Premiere imports with File → Import as an editable sequence. No `.prproj`: Adobe doesn't publish that format.
 - It carries the cuts on the originals (mixed frame rates, source timecode), reframing as Crop and Motion (`render.placement`), the camp sound's level per clip, and the music on its own track with keyframed dips and fade. Loudness normalisation, grades and titles don't carry over.

@@ -81,7 +81,7 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
         elif str(m["status"] or "").startswith("waiting"):
             problems.append({"level": "bad", "text": f"{m['name']} is {m['status']}. Mount the share on the Mac."})
     if counts["jobs"]["review"]:
-        problems.append({"level": "bad", "text": f"{counts['jobs']['review']} job(s) failed twice and need a look."})
+        problems.append({"level": "bad", "text": f"{counts['jobs']['review']} job(s) failed twice and need a look: try again or dismiss them on the server page."})
     if counts["problems"]:
         problems.append({"level": "warn", "text": f"{counts['problems']} file(s) on the shares couldn't be read."})
     for f in last_scan.get("folders") or []:

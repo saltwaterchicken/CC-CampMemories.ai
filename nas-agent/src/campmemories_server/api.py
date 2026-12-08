@@ -25,13 +25,17 @@ POST /api/jobs/<id>/heartbeat             {"worker": ...}  keeps the claim while
 POST /api/jobs/<id>/complete              {"worker": ..., "results": {"<layer>": {"version": ..., "data": ...}}}
                                           index jobs: the results are also written to .cc-index beside the clip
 POST /api/jobs/<id>/fail                  {"worker": ..., "error": "..."}  retried once, then "review"
-POST /api/jobs/<id>/retry                 puts a "review" or "done" job back in the queue
+POST /api/jobs/<id>/retry                 puts a "review", "dismissed" or "done" job back in the queue
+POST /api/jobs/<id>/dismiss               sets a "review" job aside: not a problem, not queued again, still retryable
 POST /api/jobs/<id>/cancel                takes a waiting (or held) job out of the queue
 GET  /api/edits                           tonight's videos and their variants, newest first
 POST /api/edits                           {"title", "description", "prompt", "length", "sources": [{"root", "path"}],
                                            "variants": 1-5, "music": id or null, "camp_sound",
                                            "drone_max": {"unit": "pct"|"min", "value"} or null; left out = the default,
-                                           "edit_for": "horizontal"|"vertical", "export_both": bool}
+                                           "edit_for": "horizontal"|"vertical", "export_both": bool,
+                                           "keywords": [...] (only clips tagged with any of them)}
+                                           Clips rated as rejects (-1 stars) are never used.
+GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: keywords on pooled clips
                                            one job per variant; every video's A runs before any B, and one variant
                                            of a video at a time. Claimed edit jobs carry their clips (with a drone
                                            flag) and "earlier": the moments finished variants used.
@@ -65,7 +69,7 @@ from urllib.parse import parse_qs, urlparse
 from . import API_VERSION, __version__
 from .library import LibraryError
 from .live import live_view
-from .store import SPEED_KINDS, now
+from .store import JOB_STATES, SPEED_KINDS, now
 
 log = logging.getLogger("campmemories.api")
 MAX_BODY = 256 * 1024 * 1024
@@ -121,6 +125,7 @@ class App:
             ("POST", re.compile(r"/api/jobs/(\d+)/complete"), self.complete),
             ("POST", re.compile(r"/api/jobs/(\d+)/fail"), self.fail),
             ("POST", re.compile(r"/api/jobs/(\d+)/retry"), self.retry),
+            ("POST", re.compile(r"/api/jobs/(\d+)/dismiss"), self.dismiss),
             ("POST", re.compile(r"/api/jobs/(\d+)/cancel"), self.cancel),
             ("GET", re.compile(r"/api/edits"), self.edits),
             ("POST", re.compile(r"/api/edits"), self.add_edit),
@@ -129,6 +134,7 @@ class App:
             ("POST", re.compile(r"/api/wake"), self.wake),
             ("GET", re.compile(r"/api/live"), self.live),
             ("GET", re.compile(r"/api/settings"), self.settings_get),
+            ("GET", re.compile(r"/api/keywords"), self.keywords),
             ("POST", re.compile(r"/api/settings"), self.settings_set),
             ("POST", re.compile(r"/api/workers/report"), self.report),
         ]
@@ -210,9 +216,13 @@ class App:
 
     def list_jobs(self, query, body):
         state = query.get("state")
-        if state and state not in ("queued", "running", "done", "review"):
-            raise ApiError(400, "state must be queued, running, done or review")
-        return {"jobs": self.store.jobs(state)}
+        if state and state not in JOB_STATES:
+            raise ApiError(400, f"state must be one of {', '.join(JOB_STATES)}")
+        jobs = self.store.jobs(state)
+        for j in jobs:  # which file a clip's job is about, for the page
+            if j.get("fp"):
+                j["paths"] = self.store.paths_for(j["fp"])[:3]
+        return {"jobs": jobs}
 
     def _worker(self, body) -> str:
         w = str(body.get("worker", "")).strip()
@@ -232,7 +242,16 @@ class App:
             if job["kind"] == "edit":
                 found = self.store.indexed_clips_under(job["params"].get("sources") or [])
                 drones = self.store.drone_fps(list(found))
-                job["clips"] = [{"fp": fp, "paths": paths, "drone": fp in drones} for fp, paths in found.items()]
+                tags = self.store.tags_for(list(found))
+                wanted = {k.casefold() for k in job["params"].get("keywords") or []}
+                job["clips"] = []
+                for fp, paths in found.items():
+                    t = tags.get(fp, {"keywords": [], "stars": None})
+                    if t["stars"] == -1:  # marked as a reject in Media Sherpa or Premiere
+                        continue
+                    if wanted and not wanted & {k.casefold() for k in t["keywords"]}:
+                        continue
+                    job["clips"].append({"fp": fp, "paths": paths, "drone": fp in drones, **t})
                 # What the finished variants of this video used, whichever Mac made them
                 job["earlier"] = self.store.earlier_variants({**job, "params": json.dumps(job["params"])})
         return {"job": job, "lease_s": self.settings.lease_s}
@@ -268,6 +287,9 @@ class App:
 
     def retry(self, job_id, query, body):
         self._job_call(lambda: self.store.retry(int(job_id), now()), job_id)
+
+    def dismiss(self, job_id, query, body):
+        self._job_call(lambda: self.store.dismiss(int(job_id), now()), job_id)
         return {"ok": True}
 
     def cancel(self, job_id, query, body):
@@ -275,6 +297,9 @@ class App:
         return {"ok": True}
 
     # --- edits -------------------------------------------------------------------------
+
+    def keywords(self, query, body):
+        return {"keywords": self.store.keyword_counts()}
 
     @staticmethod
     def _drone_max(v):
@@ -328,6 +353,11 @@ class App:
             raise ApiError(400, f"camp_sound must be one of {', '.join(CAMP_SOUND)}")
         drone = (self._drone_max(body["drone_max"]) if "drone_max" in body
                  else self.store.get_meta("drone_default", DRONE_DEFAULT))
+        keywords = body.get("keywords") or []
+        if not (isinstance(keywords, list) and len(keywords) <= 20
+                and all(isinstance(k, str) and 0 < len(k.strip()) <= 100 for k in keywords)):
+            raise ApiError(400, "keywords is a list of up to 20 words or phrases")
+        keywords = list(dict.fromkeys(k.strip() for k in keywords))
         edit_for = body.get("edit_for") or "horizontal"
         if edit_for not in SHAPES:
             raise ApiError(400, f"edit_for must be one of {', '.join(SHAPES)}")
@@ -335,7 +365,7 @@ class App:
         shared = {"group": group, "title": title[:120], "description": str(body.get("description") or "")[:4000],
                   "prompt": str(body.get("prompt") or "")[:4000], "length": length, "sources": sources,
                   "variants": variants, "music": music, "music_name": str(body.get("music_name") or "")[:200] or None,
-                  "camp_sound": camp, "drone_max": drone, "edit_for": edit_for,
+                  "camp_sound": camp, "drone_max": drone, "edit_for": edit_for, "keywords": keywords,
                   "export_both": bool(body.get("export_both"))}
         ids = []
         for i in range(variants):
@@ -353,6 +383,7 @@ class App:
                 "prompt": p.get("prompt"), "length": p.get("length"), "sources": p.get("sources") or [],
                 "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"), "drone_max": p.get("drone_max"),
                 "edit_for": p.get("edit_for") or "horizontal", "export_both": bool(p.get("export_both")),
+                "keywords": p.get("keywords") or [],
                 "created": j["created"],
                 "variants": []})
             g["created"] = min(g["created"], j["created"])

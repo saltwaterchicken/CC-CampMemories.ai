@@ -316,3 +316,12 @@ def test_vertical_scores_favour_moments_that_crop_well(tmp_path):
     scored = [{"fp": "f1", "start": 0.0, "end": 1.5, "score": 1.0}, {"fp": "f1", "start": 10.0, "end": 11.5, "score": 1.0}]
     vertical_scores(scored, clips, False, tmp_path, cfg, log=lambda m: None)
     assert scored[0]["vfit"] > 0.95 and scored[1]["vfit"] < 0.6 and scored[0]["score"] > scored[1]["score"]
+
+
+def test_stars_nudge_moment_scores():
+    from campmemories.cli import apply_stars
+    cfg = Config()
+    scored = [{"fp": f, "score": 1.0} for f in ("five", "one", "none", "three")]
+    apply_stars(scored, {"five": {"stars": 5}, "one": {"stars": 1}, "none": {"stars": None}, "three": {"stars": 3}}, cfg)
+    s = {m["fp"]: m["score"] for m in scored}
+    assert s["five"] == 1 + 2 * cfg.star_weight and s["one"] == 1 - 2 * cfg.star_weight and s["none"] == s["three"] == 1.0

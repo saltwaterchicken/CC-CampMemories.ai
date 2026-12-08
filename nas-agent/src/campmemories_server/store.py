@@ -56,7 +56,7 @@ POOLED = ("EXISTS (SELECT 1 FROM pool q WHERE q.root=p.root AND (q.rel='' OR q.r
           "OR substr(p.rel, 1, length(q.rel) + 1) = q.rel || '/'))")
 INDEXED = f"EXISTS (SELECT 1 FROM results r WHERE r.fp=p.fp AND r.layer='{INDEX_LAYER}')"
 
-JOB_STATES = ("queued", "running", "done", "review")
+JOB_STATES = ("queued", "running", "done", "review", "dismissed")  # dismissed: a review job set aside by hand
 # What a Mac may report about its link to the server, and how long the history is kept.
 SPEED_KINDS = ("rtt_ms", "down_mbps", "up_mbps", "read_MBps", "upload_MBps")
 SPEED_KEEP_S = 7 * 86400
@@ -164,6 +164,11 @@ class Store:
                 if db.execute("SELECT 1 FROM paths WHERE fp=?", (r["fp"],)).fetchone() is None:
                     db.execute("UPDATE clips SET missing=1 WHERE fp=?", (r["fp"],))
                     n += 1
+            # A failed (or set-aside) index job whose file is gone has nothing left to fix: clear it, so it stops
+            # showing as a problem. If the file comes back, the pool queues it again. Waiting and running jobs are
+            # left alone: a clip being moved is briefly missing between scans.
+            db.execute("DELETE FROM jobs WHERE kind='index' AND state IN ('review','dismissed') "
+                       "AND fp IN (SELECT fp FROM clips WHERE missing=1)")
             return n
 
     def clip(self, fp: str) -> dict | None:
@@ -205,14 +210,14 @@ class Store:
 
     def queue_pooled(self, now: float) -> int:
         """Queue an index job for every pooled clip that has no results and no job under way.
-        A clip whose job is waiting for review isn't queued again until someone retries it."""
+        A clip whose job is waiting for review, or was dismissed, isn't queued again until someone retries it."""
         with self.write() as db:
             return db.execute(
                 f"INSERT INTO jobs (kind, fp, state, priority, created, updated) "
                 f"SELECT 'index', fp, 'queued', {PRIORITY['index']}, ?, ? FROM ("
                 f"  SELECT DISTINCT p.fp FROM paths p JOIN clips c ON c.fp=p.fp WHERE c.missing=0 AND {POOLED} "
                 f"  AND NOT {INDEXED} AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.fp=p.fp AND j.kind='index' "
-                f"  AND j.state IN ('queued','running','review')) ORDER BY p.root, p.rel)",
+                f"  AND j.state IN ('queued','running','review','dismissed')) ORDER BY p.root, p.rel)",
                 (now, now)).rowcount
 
     def pooled_paths(self, fp: str) -> list[dict]:
@@ -242,10 +247,13 @@ class Store:
                  f"(SELECT j.state FROM jobs j WHERE j.fp=p.fp AND j.kind='index' ORDER BY j.id DESC LIMIT 1) job, "
                  f"c.probe FROM paths p JOIN clips c ON c.fp=p.fp WHERE p.root=? AND p.rel IN ({','.join('?' * len(part))})")
             for r in self.read(q, (root, *part)):
-                state = ("indexed" if r["has_index"] else {"queued": "queued", "running": "indexing", "review": "review"}
+                state = ("indexed" if r["has_index"] else {"queued": "queued", "running": "indexing", "review": "review", "dismissed": "set aside"}
                          .get(r["job"], "in pool" if r["in_pool"] else "not in pool"))
+                pr = json.loads(r["probe"])
+                x = pr.get("xmp") or {}
                 out[r["rel"]] = {"fp": r["fp"], "state": state, "pooled": bool(r["in_pool"]),
-                                 "duration": json.loads(r["probe"]).get("duration")}
+                                 "duration": pr.get("duration"), "keywords": x.get("keywords") or [],
+                                 "stars": x.get("stars")}
         return out
 
     def get_meta(self, key: str, default=None):
@@ -263,6 +271,29 @@ class Store:
             out |= {r["fp"] for r in self.read(f"SELECT fp FROM clips WHERE fp IN ({','.join('?' * len(part))}) "
                                                "AND json_extract(probe, '$.drone') = 1", tuple(part))}
         return out
+
+    def tags_for(self, fps: list[str]) -> dict[str, dict]:
+        """Keywords and stars (from CC Media Sherpa or Premiere) for each clip that has any."""
+        out = {}
+        for i in range(0, len(fps), 500):
+            part = fps[i:i + 500]
+            for r in self.read(f"SELECT fp, json_extract(probe, '$.xmp') x FROM clips WHERE fp IN "
+                               f"({','.join('?' * len(part))}) AND json_type(probe, '$.xmp') = 'object'", tuple(part)):
+                x = json.loads(r["x"])
+                if x.get("keywords") or x.get("stars") is not None:
+                    out[r["fp"]] = {"keywords": x.get("keywords") or [], "stars": x.get("stars")}
+        return out
+
+    def keyword_counts(self) -> list[dict]:
+        """Every keyword on present, pooled clips, with how many clips carry it, most used first."""
+        counts: dict[str, list] = {}
+        for r in self.read(f"SELECT DISTINCT c.fp, json_extract(c.probe, '$.xmp.keywords') k FROM clips c "
+                           f"JOIN paths p ON p.fp=c.fp WHERE c.missing=0 AND {POOLED} "
+                           f"AND json_type(c.probe, '$.xmp.keywords') = 'array'"):
+            for k in json.loads(r["k"]):
+                e = counts.setdefault(k.casefold(), [k, 0])
+                e[1] += 1
+        return [{"name": n, "clips": c} for n, c in sorted(counts.values(), key=lambda e: (-e[1], e[0].casefold()))]
 
     def probes_missing(self, key: str, limit: int) -> list[dict]:
         """Present clips whose stored probe predates `key` (e.g. "drone"), with one path each, to read again."""
@@ -433,8 +464,18 @@ class Store:
     def retry(self, job_id: int, now: float) -> None:
         with self.write() as db:
             if db.execute("UPDATE jobs SET state='queued', attempts=0, worker=NULL, lease_until=NULL, updated=? "
-                          "WHERE id=? AND state IN ('review','done')", (now, job_id)).rowcount == 0:
+                          "WHERE id=? AND state IN ('review','done','dismissed')", (now, job_id)).rowcount == 0:
                 raise KeyError(job_id)
+
+    def dismiss(self, job_id: int, now: float) -> None:
+        """Set a failed job aside: no longer a problem, not queued again, still retryable."""
+        with self.write() as db:
+            if db.execute("UPDATE jobs SET state='dismissed', updated=? WHERE id=? AND state='review'",
+                          (now, job_id)).rowcount == 0:
+                raise KeyError(job_id)
+
+    def paths_for(self, fp: str) -> list[dict]:
+        return [dict(r) for r in self.read("SELECT root, rel FROM paths WHERE fp=? ORDER BY root, rel", (fp,))]
 
     def job(self, job_id: int) -> dict | None:
         rows = self.read("SELECT * FROM jobs WHERE id=?", (job_id,))

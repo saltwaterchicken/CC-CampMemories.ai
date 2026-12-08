@@ -455,7 +455,9 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                 restored += 1
             elif have["path"] != str(src):
                 catalog.update_path(c["fp"], str(src))
-            clips[c["fp"]] = {**catalog.clip(c["fp"]), "drone": bool(c.get("drone"))}  # the server reads drone tags
+            # The server reads drone tags, and keywords and stars (CC Media Sherpa, Premiere) from the files
+            clips[c["fp"]] = {**catalog.clip(c["fp"]), "drone": bool(c.get("drone")),
+                              "keywords": c.get("keywords") or [], "stars": c.get("stars")}
         if restored:
             A.log(f"rebuilt {restored} clip(s) from the server's analysis")
         if missing:
