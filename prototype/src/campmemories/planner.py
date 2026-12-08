@@ -63,11 +63,14 @@ def plan_pool(
     used: list[tuple[str, float, float]] | None = None,
     slots: list[float] | None = None,
     drone_cap_s: float | None = None,
+    arrange: Callable[[list[dict]], list[dict]] | None = None,
 ) -> tuple[list[dict], dict]:
     """Pick moments from the whole pool. Returns (edl clips in capture order, stats for the report).
     With `slots` (seconds per clip, from the music) it picks one moment per slot; the nth pick in
     capture order fills the nth slot, so every pick must be able to fill the longest one.
-    `drone_cap_s` caps the seconds taken from clips flagged as drone footage (clip["drone"]), in every pass."""
+    `drone_cap_s` caps the seconds taken from clips flagged as drone footage (clip["drone"]), in every pass.
+    Moments marked m["_must"] (the brief's first and last) are tried before anything else, and `arrange`
+    reorders the capture-ordered picks (e.g. to open and close on them) before music slots are filled."""
     slot_max = max(slots) if slots else 0.0
     if slots:
         target = sum(slots)
@@ -101,7 +104,8 @@ def plan_pool(
     n_target = len(slots) if slots else expected
     dark_share = sum(m.get("dark", False) for m in fresh) / max(1, len(fresh))
     night_quota = math.floor(n_target * dark_share * cfg.night_share)
-    passes = (["each day"] if expected >= len(day_s) > 1 else []) + (["night"] if night_quota else []) + ["strict", "relaxed"]
+    passes = ((["brief"] if any(m.get("_must") for m in fresh) else [])
+              + (["each day"] if expected >= len(day_s) > 1 else []) + (["night"] if night_quota else []) + ["strict", "relaxed"])
     for pass_name in passes:
         strict = pass_name != "relaxed"
         for m in ranked:
@@ -112,6 +116,8 @@ def plan_pool(
             if any(p["_m"] is m for p in picked):
                 continue
             fp, clip = m["fp"], clips[m["fp"]]
+            if pass_name == "brief" and not m.get("_must"):
+                continue
             if pass_name == "each day" and per_day[clip["day"]] >= 1:
                 continue
             if pass_name == "night" and (not m.get("dark") or sum(p["_m"].get("dark", False) for p in picked) >= night_quota):
@@ -155,6 +161,8 @@ def plan_pool(
         return (c["day"] or "", c["shot_at"] or "", c["name"], p["src_in"])
 
     picked.sort(key=order)
+    if arrange:
+        picked = arrange(picked)
     for p, length in zip(picked, slots or []):
         visual, audio = features(p["fp"])
         p["src_in"], p["src_out"] = best_subclip(p["src_in"], p["src_out"], visual, audio, length)
@@ -162,6 +170,7 @@ def plan_pool(
         "fp": p["fp"], "src_in": p["src_in"], "src_out": p["src_out"],
         "score": round(p["_m"]["score"], 3), "reason": _reason(p["_m"]), "dark": p["_m"].get("dark", False),
         "day": clips[p["fp"]]["day"], "camera": clips[p["fp"]]["camera"], "name": clips[p["fp"]]["name"],
+        **({"prompt": p["_m"]["prompt"]} if p["_m"].get("prompt") else {}),
     } for p in picked]
     stats = {
         "pool_clips": len(clips), "pool_hours": round(pool_s / 3600, 2), "days": len(day_s),

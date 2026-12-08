@@ -62,6 +62,14 @@ class Config:
         "excitement": r"\b(let'?s go+|wo+w+|yes+!|oh my (god|gosh)|whoa+)\b",
     })
 
+    # The video's Prompt (brief.py). Picture matching is SigLIP's text-to-image similarity, mapped from
+    # prompt_sim_lo (no match) to prompt_sim_hi (strong match). Calibrated on the trial season: real matches
+    # (campfire, string lights) reach 0.10-0.115; things not in the footage (a dog, a rocket) stay under 0.045.
+    prompt_weight: float = 1.5        # a full match multiplies a moment's score by 1 + this (x the phrase's weight)
+    prompt_sim_lo: float = 0.06
+    prompt_sim_hi: float = 0.11
+    prompt_min_rel: float = 0.5       # a match at least this strong can open or close the video, and is counted
+
     # Stars from CC Media Sherpa or Premiere (1-5): each star above or below 3 moves a clip's moments by this much
     star_weight: float = 0.08
 

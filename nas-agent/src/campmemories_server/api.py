@@ -33,7 +33,8 @@ POST /api/edits                           {"title", "description", "prompt", "le
                                            "variants": 1-5, "music": id or null, "camp_sound",
                                            "drone_max": {"unit": "pct"|"min", "value"} or null; left out = the default,
                                            "edit_for": "horizontal"|"vertical", "export_both": bool,
-                                           "keywords": [...] (only clips tagged with any of them)}
+                                           "keywords": [...] (only clips tagged with any of them),
+                                           "interpreter": "simple" (reads the prompt on the Mac)}
                                            Clips rated as rejects (-1 stars) are never used.
 GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: keywords on pooled clips
                                            one job per variant; every video's A runs before any B, and one variant
@@ -87,6 +88,7 @@ MAX_MUSIC = 300 * 1024 * 1024
 VARIANTS = "ABCDE"
 CAMP_SOUND = ("duck", "low", "mute")
 SHAPES = ("horizontal", "vertical")
+INTERPRETERS = ("simple",)  # how the Mac reads a video's Prompt; local and cloud language models come later
 DRONE_DEFAULT = {"unit": "pct", "value": 20.0}  # until someone saves their own default
 
 
@@ -358,6 +360,9 @@ class App:
                 and all(isinstance(k, str) and 0 < len(k.strip()) <= 100 for k in keywords)):
             raise ApiError(400, "keywords is a list of up to 20 words or phrases")
         keywords = list(dict.fromkeys(k.strip() for k in keywords))
+        interpreter = body.get("interpreter") or "simple"
+        if interpreter not in INTERPRETERS:
+            raise ApiError(400, f"interpreter must be one of {', '.join(INTERPRETERS)}")
         edit_for = body.get("edit_for") or "horizontal"
         if edit_for not in SHAPES:
             raise ApiError(400, f"edit_for must be one of {', '.join(SHAPES)}")
@@ -366,6 +371,7 @@ class App:
                   "prompt": str(body.get("prompt") or "")[:4000], "length": length, "sources": sources,
                   "variants": variants, "music": music, "music_name": str(body.get("music_name") or "")[:200] or None,
                   "camp_sound": camp, "drone_max": drone, "edit_for": edit_for, "keywords": keywords,
+                  "interpreter": interpreter,
                   "export_both": bool(body.get("export_both"))}
         ids = []
         for i in range(variants):
@@ -383,7 +389,7 @@ class App:
                 "prompt": p.get("prompt"), "length": p.get("length"), "sources": p.get("sources") or [],
                 "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"), "drone_max": p.get("drone_max"),
                 "edit_for": p.get("edit_for") or "horizontal", "export_both": bool(p.get("export_both")),
-                "keywords": p.get("keywords") or [],
+                "keywords": p.get("keywords") or [], "interpreter": p.get("interpreter") or "simple",
                 "created": j["created"],
                 "variants": []})
             g["created"] = min(g["created"], j["created"])

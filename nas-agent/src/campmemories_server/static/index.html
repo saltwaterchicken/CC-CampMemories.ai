@@ -157,8 +157,13 @@
           <span class="note checkrow" style="margin:0"><input type="checkbox" id="e-both" aria-label="Export both shapes">
             <span id="e-both-text">Export both: also a vertical copy</span></span></label>
         <label class="wide">Description<textarea id="e-desc" maxlength="4000" placeholder="Who it's for and what it should feel like"></textarea></label>
-        <label class="wide">Prompt<textarea id="e-prompt" maxlength="4000" placeholder="e.g. start on the lake at sunrise, end at the campfire"></textarea>
-          <span class="note" style="margin:0">Saved with the edit for later. It doesn't steer the cut yet: the cut is chosen by the current engine (best moments, every day, night shots kept).</span></label>
+        <label class="wide">Prompt<textarea id="e-prompt" maxlength="4000" placeholder="e.g. start on the lake at sunrise, lots of color war, end at the campfire"></textarea>
+          <span class="note" style="margin:0">Steers the cut: moments that look or sound like each phrase are favoured.
+            Separate phrases with commas. "Start on …" and "end at …" choose the first and last moments; "lots of …"
+            counts a phrase more, "a little …" less. The report shows what each pick matched.</span></label>
+        <label>Interpreter
+          <select id="e-interp"><option value="simple">Simple: phrases and start/end</option></select>
+          <span class="note" style="margin:0">How the prompt is read. Local and cloud language models will be added here.</span></label>
         <div class="wide"><div class="note" style="margin:0 0 6px">Source footage: tick the folders this video should use
           (subfolders included), or the whole pool. Only pooled footage is shown; add more under Add footage.
           Clips are used once they're indexed ("ready").</div>
@@ -683,7 +688,7 @@
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
         music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value, drone_max: drone,
-        edit_for: $("e-shape").value, export_both: $("e-both").checked,
+        edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value,
         keywords: $("e-tags").value.split(",").map(function (k) { return k.trim(); }).filter(Boolean) });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";

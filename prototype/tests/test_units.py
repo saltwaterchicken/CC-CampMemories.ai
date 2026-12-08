@@ -325,3 +325,35 @@ def test_stars_nudge_moment_scores():
     apply_stars(scored, {"five": {"stars": 5}, "one": {"stars": 1}, "none": {"stars": None}, "three": {"stars": 3}}, cfg)
     s = {m["fp"]: m["score"] for m in scored}
     assert s["five"] == 1 + 2 * cfg.star_weight and s["one"] == 1 - 2 * cfg.star_weight and s["none"] == s["three"] == 1.0
+
+
+def test_simple_interpreter_reads_phrases_and_start_end():
+    from campmemories.brief import interpret
+    b = interpret("Start on the lake at sunrise, lots of color war; a little archery. Then end at the campfire!")
+    assert [(w["text"], w["weight"]) for w in b["wants"]] == [
+        ("the lake at sunrise", 1.0), ("color war", 1.5), ("archery", 0.6), ("the campfire", 1.0)]
+    assert b["first"] == "the lake at sunrise" and b["last"] == "the campfire" and b["interpreter"] == "simple"
+    assert interpret("")["wants"] == [] and interpret("  ")["first"] is None
+    assert interpret("and, the, then")["wants"] == []
+    import pytest
+    with pytest.raises(ValueError):
+        interpret("lake", "a-language-model-this-mac-lacks")
+
+
+def test_prompt_matches_speech_and_sets_first_and_last(tmp_path):
+    from campmemories.brief import arrange, interpret, match
+    from campmemories.media import ClipCache
+    from campmemories.analyze import SPEECH_VERSION
+    cfg = Config()
+    ClipCache(tmp_path, "f1").save("speech", SPEECH_VERSION, [
+        {"start": 10.0, "end": 12.0, "text": "Welcome to Color War!"},
+        {"start": 40.0, "end": 42.0, "text": "Everyone to the campfire."}])
+    scored = [{"fp": "f1", "start": a, "end": a + 4, "score": 1.0, "desc": None} for a in (0.0, 10.0, 20.0, 40.0)]
+    brief = interpret("lots of color war, end at the campfire")
+    match(brief, scored, tmp_path, cfg, log=lambda m: None)
+    by = {m["start"]: m for m in scored}
+    assert by[10.0]["prompt"]["phrase"] == "color war" and "speech" in by[10.0]["prompt"]["how"]
+    assert by[10.0]["score"] == 1 + cfg.prompt_weight * 1.5 and by[0.0]["score"] == 1.0
+    assert by[40.0]["_must"] == "last" and "_must" not in by[10.0]
+    picked = [{"_m": by[a]} for a in (0.0, 10.0, 40.0, 20.0)]
+    assert [p["_m"]["start"] for p in arrange(picked)] == [0.0, 10.0, 20.0, 40.0]

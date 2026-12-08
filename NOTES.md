@@ -24,6 +24,14 @@ This repo is public: no local paths, names, keys or footage details here. Those 
   - Tested with real MP4 and MOV clips tagged the way Media Sherpa does it (built in the test from its code), but **not yet with a clip Media Sherpa actually tagged**. Tagging happens before footage reaches the server, so the fingerprint change from tagging shouldn't matter; if a clip is re-tagged after indexing, it is indexed again (fix then: a media-only fingerprint).
   - Not read again when only an `.xmp` sidecar changes (the clip's own fingerprint doesn't change).
 
+**The Prompt steers the cut: built 2026-12-08** (`brief.py`). The first piece where the AI models shape the edit; no language model yet.
+- **The interpreter slot:** an interpreter turns the Prompt into a **brief** (version 1: wanted phrases with weights, first, last, ignored parts). Everything after reads only the brief, so a local or cloud language model can be added later as another interpreter (`brief.INTERPRETERS`, server `INTERPRETERS`, the page's **Interpreter** setting). Today: **Simple** (commas, "then", "start on / open with", "end at / finish with", "lots of" x1.5, "a little" x0.6).
+- **Matching:** SigLIP text-to-picture similarity per moment, mapped from `prompt_sim_lo` 0.06 (no match) to `prompt_sim_hi` 0.11 (strong), calibrated on the trial season (real matches 0.10-0.115; a dog or a rocket under 0.045). Whisper transcripts: every word of the phrase said within 2 s of the moment counts as a full match. A match multiplies the score by 1 + `prompt_weight` (1.5) x strength x the phrase's weight.
+- **First and last:** the best moment for each (strength at least 0.5) is picked before anything else and moved to the start or end before music slots are filled.
+- **Report:** a Prompt section (each phrase, good matches in the sources, how many used, what wasn't understood, a first or last with no good match) and each pick's matched phrase, how (picture, speech) and strength.
+- **Checked on the trial season** (30 s, same settings with and without): "start on string lights, lots of campfire, end at people laughing" opened on string lights, brought in four campfire moments (all real by eye, one matched by picture and speech), and the report said nothing matched "people laughing" well enough to close on.
+- Without the vision extra (CI), only speech is matched, and the report says so.
+
 **Open questions from that night (unanswered):**
 1. **Bundle ffmpeg:** OK to download the ffmpeg 9.1 source (`ffmpeg-9.1.tar.xz`, 12.6 MB, ffmpeg.org, checked against Homebrew's sha256) and build an LGPL copy for the app? The plan:
    - a build script and licences in the app;
