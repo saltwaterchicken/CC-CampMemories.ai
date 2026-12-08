@@ -11,25 +11,26 @@ services:
     # Host networking lets Wake-on-LAN reach the Mac. The API is on port 8750 of the NAS.
     network_mode: host
     environment:
-      TZ: America/Chicago                  # CHANGE: your time zone, for the daily wake-up time
-      CAMPMEMORIES_MAC_ADDRESS: ""               # CHANGE: the Mac's Ethernet MAC address, e.g. a1:b2:c3:d4:e5:f6
-      CAMPMEMORIES_WAKE_AT: "23:00"              # when to wake the Mac if jobs are waiting ("" = never)
-      # CAMPMEMORIES_TOKEN: ""                   # optional; left out, one is made on first start in data/token.txt
-      # CAMPMEMORIES_PORT: "8750"                # if 8750 is taken on this NAS
+      TZ: America/Chicago                # CHANGE: your time zone, for the daily wake-up time
+      CAMPMEMORIES_MAC_ADDRESS: ""       # CHANGE: the Mac's Ethernet MAC address, e.g. a1:b2:c3:d4:e5:f6
+      CAMPMEMORIES_WAKE_AT: "23:00"      # when to wake the Mac if jobs are waiting ("" = never)
+      # CAMPMEMORIES_TOKEN: ""           # optional; left out, one is made on first start in data/token.txt
+      # CAMPMEMORIES_PORT: "8750"        # if 8750 is taken on this NAS
       # The live status page for the team, through a Cloudflare tunnel (see docs/remote-status.md).
       # This port shows only the live page, with no token, and only to this NAS itself (127.0.0.1).
       # Publish it only through the tunnel below, with Cloudflare Access in front. "" turns it off.
       CAMPMEMORIES_VIEW_PORT: "8751"
     volumes:
-      # CHANGE the left side to your footage share.
-      #   Synology: /volume1/Footage   UGREEN: /volume1/Footage   Unraid: /mnt/user/Footage
-      # CampMemories.ai never changes your video files. It writes only inside hidden ".cc-index" folders beside the clips
-      # (proxies and analysis). To forbid even that, add ":ro" to the end of the line: results then stay in
-      # the catalog only.
+      # CHANGE: your footage share's exact name, in both places on the line below (after /volume1/ and after /footage/).
+      #   Synology and UGREEN: /volume1/Footage   Unraid: /mnt/user/Footage
+      # A share name with spaces needs quotes around the whole line: - "/volume1/Camp Footage:/footage/Camp Footage"
+      # CampMemories.ai never changes your video files. It writes only inside hidden ".cc-index" folders beside
+      # the clips (proxies and analysis). To forbid even that, add ":ro" to the end of the line: results then
+      # stay in the catalog only.
       - /volume1/Footage:/footage/Footage
       # Add more shares the same way, each under /footage/<name>:
       # - /volume1/Camp2027:/footage/Camp2027
-      # CHANGE the left side to a folder for the app's own data (catalog and token). Keep it backed up.
+      # The app's own data (catalog and token). Leave it if you made the folder docker/campmemories. Keep it backed up.
       #   Synology: /volume1/docker/campmemories   UGREEN: /volume1/docker/campmemories   Unraid: /mnt/user/appdata/campmemories
       - /volume1/docker/campmemories:/data
 

@@ -5,6 +5,27 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+**First real install: 2026-12-07 night.** Fresh NAS (old shares and docker folders removed) and a new beta Mac (Mac mini M2, 16 GB, macOS Tahoe 26.7), following `docs/install.md`.
+- **It works end to end:** the server runs in Docker on the NAS, the Mac app set up the worker, clips are indexed, and `.cc-index` folders appear beside them.
+- **First clip took about 16 min for 3.4 min of footage.** The Mac was nearly idle the whole time (load under 2, GPU about 1%), so it was waiting, not working. The cause was the one-time model download (Whisper about 1.6 GB, SigLIP about 0.8 GB) on a slow internet link. The page only said "analyzing" the whole time.
+- **After that it runs as expected:** about 580% CPU (6 of 8 cores), hardware decode, 6 GB memory, no swap, green pressure. The wired link measured about 900 Mbps each way and 1.5–2.4 ms, with footage reads at 67 MB/s and proxy uploads at 75 MB/s, well above what a clip needs. Expect about 1.5–2 min of footage per minute on the M2.
+- **A deleted file:** its job failed twice (file not found) and is set aside as "needs a look". It does not block the queue: the worker only claims queued jobs (or expired leases). But the warning stays on the server page and live page, since nothing can dismiss it.
+- **Homebrew and Xcode's command-line tools were very slow to download on the new Mac.** The shipped app must need neither (ffmpeg bundled in the app).
+- **Docs:** the compose.yaml step needed a picture and plainer wording ("left and right" didn't help). `docs/install.md` now has a picture (`docs/images/compose-yaml.png`), a filled-in example and a table of values. Not committed yet.
+- **Models in use today:** Whisper (`whisper-large-v3-turbo`, speech to text) and SigLIP (`siglip-base-patch16-224`, what's in the picture). No LLM: edits come from the rule-based planner, and a local LLM would later replace it, producing the same `edl.json`.
+
+**Open questions from that night (unanswered):**
+1. **Bundle ffmpeg:** OK to download the ffmpeg 9.1 source (`ffmpeg-9.1.tar.xz`, 12.6 MB, ffmpeg.org, checked against Homebrew's sha256) and build an LGPL copy for the app? The plan:
+   - a build script and licences in the app;
+   - the worker uses the app's ffmpeg first;
+   - the Homebrew step removed from `docs/install.md`.
+2. **"Needs a look" for missing files:** should the server clear these by itself once the file is gone, or should the page get a Dismiss button (or both)?
+3. **Model download:** should the page show "downloading models (x of 2.4 GB)" instead of "analyzing", and should the Mac app download the models during setup with a progress bar? Do this alongside the ffmpeg bundle?
+4. **Speed check:** how long did the long clip on the beta Mac take, and how long is it? If it handled well under 1.5 min of footage per minute of work, look for a bottleneck.
+5. **Commit:** commit and push the `docs/install.md` rewrite, the `compose.yaml` comments, the picture and its script, and these notes?
+6. **A stray file `prototype/:8750`** (left by a mistyped command): OK to delete it?
+7. **The outputs:** the user's notes on the edits made on the beta Mac (edit quality is still parked; note what stands out).
+
 **Mac setup app: built 2026-12-07** (`mac-app/CampMemories/`, "CC CampMemories.ai").
 - A menu-bar app with a setup window: server and token, mounting the shares (NetFS, NAS login in the keychain), the edits folder, and the worker's install.
   - It carries the worker's code and uv (copied from Homebrew's at build time), and builds the worker's environment in Application Support.
