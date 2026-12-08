@@ -70,3 +70,21 @@ def test_no_crop_without_bar(synthetic, tmp_path):
     edl = json.loads((run / "edl.json").read_text())
     assert all(v["crop"] == {"top": 0, "bottom": 0} for v in edl["sources"].values())
     assert _dims(run / "reel.mp4") == "1920,1080"
+
+
+def test_vertical_edit_with_both_shapes(synthetic, tmp_path):
+    assert main(["reel", str(synthetic), "--length", "5", "--no-transcribe", "--edit-for", "vertical",
+                 "--export-both", "--out", str(tmp_path / "out"), "--cache", str(tmp_path / "cache")]) == 0
+    (run,) = (tmp_path / "out").iterdir()
+    names = {p.name for p in run.iterdir()}
+    assert {"reel - Vertical.mp4", "reel - Vertical - Premiere.xml", "reel.mp4", "reel - Premiere.xml",
+            "reel.fcpxml", "edl.json", "edl - Horizontal.json", "report.md"} <= names
+    assert "reel - Vertical.fcpxml" not in names
+    assert _dims(run / "reel - Vertical.mp4") == "1080,1920" and _dims(run / "reel.mp4") == "1920,1080"
+    edl = json.loads((run / "edl.json").read_text())
+    assert edl["shape"] == "vertical" and edl["edited_for"] == "vertical"
+    for c in edl["clips"]:  # a full-height 9:16 window inside the 1920x1080 frame
+        w = c["window"]
+        assert w["h"] == 1080 and abs(w["w"] - 1080 * 9 / 16) <= 2 and 0 <= w["x"] <= 1920 - w["w"]
+    assert all("window" not in c for c in json.loads((run / "edl - Horizontal.json").read_text())["clips"])
+    assert "edited for **vertical**" in (run / "report.md").read_text()

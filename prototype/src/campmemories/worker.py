@@ -485,6 +485,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
         kw = dict(length=float(p.get("length") or 60), label=label, music=str(music) if music else None,
                   camp_sound=p.get("camp_sound") or "duck", crop=False, seed=int(p.get("seed") or 0),
                   name=safe_name(label), drone_max=p.get("drone_max"),
+                  edit_for=p.get("edit_for") or "horizontal", export_both=bool(p.get("export_both")),
                   progress=lambda f: report.progress(job["id"], f), log=lambda m: print(f"  {m}", flush=True))
         reused = False
         try:
@@ -508,8 +509,9 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
             except SameCut as e:
                 # A copy of an earlier variant is no use to anyone: say so instead of saving it.
                 # Remove what the first, shorter try wrote (only CampMemories.ai's own files), and the folder if empty.
-                for f in ("edl.json", "report.md", f"{kw['name']}.mp4", f"{kw['name']}.fcpxml",
-                          f"{kw['name']} - Premiere.xml"):
+                n = kw["name"]
+                for f in ("edl.json", "edl - Horizontal.json", "edl - Vertical.json", "report.md", f"{n}.mp4",
+                          f"{n}.fcpxml", f"{n} - Premiere.xml", f"{n} - Vertical.mp4", f"{n} - Vertical - Premiere.xml"):
                     (out_dir / f).unlink(missing_ok=True)
                 if out_dir.is_dir() and not any(out_dir.iterdir()):
                     out_dir.rmdir()

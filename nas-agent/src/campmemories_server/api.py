@@ -30,7 +30,8 @@ POST /api/jobs/<id>/cancel                takes a waiting (or held) job out of t
 GET  /api/edits                           tonight's videos and their variants, newest first
 POST /api/edits                           {"title", "description", "prompt", "length", "sources": [{"root", "path"}],
                                            "variants": 1-5, "music": id or null, "camp_sound",
-                                           "drone_max": {"unit": "pct"|"min", "value"} or null; left out = the default}
+                                           "drone_max": {"unit": "pct"|"min", "value"} or null; left out = the default,
+                                           "edit_for": "horizontal"|"vertical", "export_both": bool}
                                            one job per variant; every video's A runs before any B, and one variant
                                            of a video at a time. Claimed edit jobs carry their clips (with a drone
                                            flag) and "earlier": the moments finished variants used.
@@ -81,6 +82,7 @@ MUSIC_ROUTE = re.compile(rf"/api/music/({MUSIC_ID.pattern})")
 MAX_MUSIC = 300 * 1024 * 1024
 VARIANTS = "ABCDE"
 CAMP_SOUND = ("duck", "low", "mute")
+SHAPES = ("horizontal", "vertical")
 DRONE_DEFAULT = {"unit": "pct", "value": 20.0}  # until someone saves their own default
 
 
@@ -326,11 +328,15 @@ class App:
             raise ApiError(400, f"camp_sound must be one of {', '.join(CAMP_SOUND)}")
         drone = (self._drone_max(body["drone_max"]) if "drone_max" in body
                  else self.store.get_meta("drone_default", DRONE_DEFAULT))
+        edit_for = body.get("edit_for") or "horizontal"
+        if edit_for not in SHAPES:
+            raise ApiError(400, f"edit_for must be one of {', '.join(SHAPES)}")
         group = secrets.token_hex(4)
         shared = {"group": group, "title": title[:120], "description": str(body.get("description") or "")[:4000],
                   "prompt": str(body.get("prompt") or "")[:4000], "length": length, "sources": sources,
                   "variants": variants, "music": music, "music_name": str(body.get("music_name") or "")[:200] or None,
-                  "camp_sound": camp, "drone_max": drone}
+                  "camp_sound": camp, "drone_max": drone, "edit_for": edit_for,
+                  "export_both": bool(body.get("export_both"))}
         ids = []
         for i in range(variants):
             seed = 0 if i == 0 else secrets.randbelow(2 ** 31)
@@ -346,6 +352,7 @@ class App:
                 "group": p.get("group"), "title": p.get("title"), "description": p.get("description"),
                 "prompt": p.get("prompt"), "length": p.get("length"), "sources": p.get("sources") or [],
                 "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"), "drone_max": p.get("drone_max"),
+                "edit_for": p.get("edit_for") or "horizontal", "export_both": bool(p.get("export_both")),
                 "created": j["created"],
                 "variants": []})
             g["created"] = min(g["created"], j["created"])

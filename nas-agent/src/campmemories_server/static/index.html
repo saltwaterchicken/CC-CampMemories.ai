@@ -80,6 +80,8 @@
   .tab { background: transparent; color: var(--muted); padding: 7px 16px; border-radius: 8px; font-weight: 600; }
   .tab.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
   .pair { display: flex; gap: 6px; }
+  .eform .checkrow { display: flex; gap: 6px; align-items: flex-start; }
+  .eform .checkrow input { width: 16px; height: 16px; flex: none; margin: 1px 0 0; padding: 0; }
   .eform .pair input { width: 90px; flex: none; }
   .eform .pair select { flex: 1; }
   .edit { border-top: 1px solid var(--line); padding: 12px 0; }
@@ -148,6 +150,11 @@
             <option value="1">1 (A)</option><option value="2">2 (A, B)</option><option value="3" selected>3 (A–C)</option>
             <option value="4">4 (A–D)</option><option value="5">5 (A–E)</option>
           </select></label>
+        <label>Edit for
+          <select id="e-shape"><option value="horizontal">Horizontal (the footage's shape)</option>
+            <option value="vertical">Vertical 9:16 (social)</option></select>
+          <span class="note checkrow" style="margin:0"><input type="checkbox" id="e-both" aria-label="Export both shapes">
+            <span id="e-both-text">Export both: also a vertical copy</span></span></label>
         <label class="wide">Description<textarea id="e-desc" maxlength="4000" placeholder="Who it's for and what it should feel like"></textarea></label>
         <label class="wide">Prompt<textarea id="e-prompt" maxlength="4000" placeholder="e.g. start on the lake at sunrise, end at the campfire"></textarea>
           <span class="note" style="margin:0">Saved with the edit for later. It doesn't steer the cut yet: the cut is chosen by the current engine (best moments, every day, night shots kept).</span></label>
@@ -580,6 +587,7 @@
       var src = g.sources.length ? g.sources.map(function (s) { return s.root + (s.path ? "/" + s.path : ""); }).join(", ") : "whole pool";
       meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") +
         (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
+        (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
         " · queued " + fmtWhen(g.created);
       box.appendChild(meta);
       var vs = document.createElement("div"); vs.className = "variants";
@@ -649,10 +657,11 @@
     (file ? uploadMusic(file) : Promise.resolve(null)).then(function (m) {
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
-        music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value, drone_max: drone });
+        music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value, drone_max: drone,
+        edit_for: $("e-shape").value, export_both: $("e-both").checked });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
-      $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); srcTree.draw(); refresh();
+      $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); showShape(); srcTree.draw(); refresh();
     }).catch(function (e) { $("e-msg").textContent = "Didn't queue: " + e.message; })
       .then(function () { $("e-submit").disabled = false; });
   });
@@ -717,6 +726,15 @@
   }
   $("tab-pool").addEventListener("click", function () { setView("pool"); });
   $("tab-videos").addEventListener("click", function () { setView("videos"); });
+
+  // --- shape: "Edit for" picks the moments and crops; "Export both" adds the other shape ---------------
+  function showShape() {
+    $("e-both-text").textContent = $("e-shape").value === "vertical"
+      ? "Export both: also a horizontal copy of the same cut (uncropped)"
+      : "Export both: also a vertical copy (each shot cropped over its subject; may not suit every shot)";
+  }
+  $("e-shape").addEventListener("change", showShape);
+  showShape();
 
   // --- drone limit: each video's field starts from the saved default --------------------------
   var droneDefault = { unit: "pct", value: 20 };

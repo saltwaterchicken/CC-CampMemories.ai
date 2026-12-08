@@ -55,8 +55,12 @@ def render(edl: dict, out: Path, cfg: Config, progress=None) -> None:
             cmd += ["-f", "lavfi", "-t", f"{d:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
             ain = f"{n_in}:a:0"
             n_in += 1
-        content_h = info.height - crop["top"] - crop["bottom"]
-        crop_f = f"crop={info.width}:{content_h}:0:{crop['top']}," if crop["top"] or crop["bottom"] else ""
+        win = c.get("window")
+        if win:  # a vertical (or other) window over the shot's subject
+            crop_f = f"crop={win['w']}:{win['h']}:{win['x']}:{win['y']},"
+        else:
+            content_h = info.height - crop["top"] - crop["bottom"]
+            crop_f = f"crop={info.width}:{content_h}:0:{crop['top']}," if crop["top"] or crop["bottom"] else ""
         trim = (f"tpad=stop_mode=clone:stop_duration=0.2,trim=end_frame={frames},setpts=PTS-STARTPTS"
                 if frames else f"trim=duration={d:.6f}")
         gain = c.get("camp_gain", 1.0)

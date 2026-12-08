@@ -536,12 +536,13 @@ def test_edit_queue_variants_music_and_outputs(env):
         assert call("POST", "/api/edits", {"title": "x", "sources": [{"root": "Nope", "path": ""}]})[0] == 400
         assert call("POST", "/api/edits", {"title": "x", "music": "0123456789abcdef.mp3"})[0] == 400
         assert call("PUT", "/api/music?name=song.exe", raw=b"x")[0] == 400
+        assert call("POST", "/api/edits", {"title": "x", "edit_for": "square"})[0] == 400
 
         code, m = call("PUT", "/api/music?name=Camp%20Song.mp3", raw=b"ID3-fake-track")
         assert code == 200 and m["id"].endswith(".mp3")
         assert call("GET", f"/api/music/{m['id']}")[1] == b"ID3-fake-track"
         week = call("POST", "/api/edits", {"title": "Week", "length": 45, "variants": 3, "music": m["id"],
-                                           "music_name": "Camp Song.mp3",
+                                           "music_name": "Camp Song.mp3", "edit_for": "vertical", "export_both": True,
                                            "sources": [{"root": "Footage", "path": "day1"}]})[1]
         dock = call("POST", "/api/edits", {"title": "Dock", "variants": 2})[1]
         assert len(week["jobs"]) == 3 and len(dock["jobs"]) == 2
@@ -564,6 +565,9 @@ def test_edit_queue_variants_music_and_outputs(env):
             assert names == (["day1/a.mov"] if p["title"] == "Week" else ["day1/a.mov", "day2/b.mov"])
             if p["title"] == "Week":
                 assert p["music"] == m["id"] and p["length"] == 45
+                assert p["edit_for"] == "vertical" and p["export_both"] is True
+            else:
+                assert p["edit_for"] == "horizontal" and p["export_both"] is False
             if p["title"] + p["variant"] == "DockB":
                 call("POST", f"/api/jobs/{job['id']}/fail", {"worker": "mac", "error": "no usable moments"})
                 continue
@@ -573,6 +577,8 @@ def test_edit_queue_variants_music_and_outputs(env):
 
         edits = call("GET", "/api/edits")[1]["edits"]
         assert [e["title"] for e in edits] == ["Dock", "Week"]
+        assert (edits[1]["edit_for"], edits[1]["export_both"]) == ("vertical", True)
+        assert (edits[0]["edit_for"], edits[0]["export_both"]) == ("horizontal", False)
         week_v = edits[1]["variants"]
         assert [v["variant"] for v in week_v] == ["A", "B", "C"] and all(v["state"] == "done" for v in week_v)
         assert week_v[0]["output"]["edit"]["data"]["folder"] == "Week A" and week_v[0]["seed"] == 0

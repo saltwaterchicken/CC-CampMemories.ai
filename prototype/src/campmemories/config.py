@@ -79,6 +79,13 @@ class Config:
     burnin_min_frac: float = 0.02     # ignore slivers thinner than 2% of the frame
     burnin_max_frac: float = 0.20     # never crop more than 20% from one edge
 
+    # Vertical edits (9:16). Each shot gets a full-height window over its subject (subjects.py).
+    vertical_size: tuple[int, int] = (1080, 1920)
+    vertical_fit_weight: float = 0.5  # editing for vertical: score x (1 - w + w x fit), fit = share of the subject
+                                      # a 9:16 window can hold, so wide group shots give way to ones that crop well
+    vertical_unknown_fit: float = 0.4 # fit for a moment with no subject found (centred crop)
+    subject_min_conf: float = 0.3     # Vision detections below this are ignored
+
     # Render
     video_codec: str = "hevc_videotoolbox"
     video_bitrate_4k: str = "24M"

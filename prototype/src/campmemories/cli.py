@@ -36,6 +36,7 @@ from .media import ClipCache, default_cache_root, move_old_folders
 from .moments import pool_scores
 from .music import analyze_track, choose_section, cut_slots, frame_lengths
 from .planner import make_edl, plan_pool
+from . import subjects as S
 from .render import render, to_fcpxml, to_xmeml
 
 
@@ -67,11 +68,16 @@ class SameCut(ReelError):
 def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: Path, out_dir: Path, *,
              length: float, label: str, music: str | None = None, camp_sound: str = "duck", crop: bool = False,
              used: list | None = None, seed: int = 0, name: str = "reel", record: dict | None = None,
-             same_as=None, drone_max: dict | None = None, progress=None, log=print) -> dict:
+             same_as=None, drone_max: dict | None = None, edit_for: str = "horizontal", export_both: bool = False,
+             progress=None, log=print) -> dict:
     """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
     A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
     brief. With `record` (the edit's params), the moments used are saved in the catalog. `same_as(picks)` may
-    name an earlier cut the plan repeats; then SameCut is raised before anything is written or rendered."""
+    name an earlier cut the plan repeats; then SameCut is raised before anything is written or rendered.
+    `edit_for` ("horizontal" or "vertical") is the shape the moments and crops are chosen for; `export_both`
+    also renders the same cut in the other shape."""
+    if edit_for not in SHAPES:
+        raise ValueError(f"edit_for must be one of {', '.join(SHAPES)}")
     if not clips:
         raise ReelError("Nothing to cut: no clips match.")
     rows = catalog.moments(list(clips))
@@ -88,6 +94,8 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     drone_cap = None
     if drone_max:
         drone_cap = (length * drone_max["value"] / 100 if drone_max["unit"] == "pct" else drone_max["value"] * 60)
+    if edit_for == "vertical":
+        vertical_scores(scored, clips, crop, cache_root, cfg, log)
     edl_clips, stats = plan_pool(scored, clips, length, cfg, feature_loader(cache_root), used or [],
                                  [b - a for a, b in slots] if slots else None, drone_cap_s=drone_cap)
     if not edl_clips:
@@ -104,20 +112,94 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         add_music(edl, track, slots[:len(edl_clips)], cache_root, camp_sound, cfg)
         if len(edl_clips) < len(slots):
             log(f"Only {len(edl_clips)} of {len(slots)} music cuts could be filled; the reel is shorter.")
+    shapes = [edit_for] + ([s for s in SHAPES if s != edit_for] if export_both else [])
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "edl.json").write_text(json.dumps(edl, indent=2))
-    (out_dir / f"{name}.fcpxml").write_text(to_fcpxml(edl, label))
-    (out_dir / f"{name} - Premiere.xml").write_text(to_xmeml(edl, label))
-    o = edl["output"]
-    log(f"Rendering {len(edl_clips)} clips from {len(edl['sources'])} file(s), {edl['length']:.1f}s "
-        f"at {o['width']}x{o['height']}")
-    render(edl, out_dir / f"{name}.mp4", cfg, progress=progress)
-    (out_dir / "report.md").write_text(report(edl, stats, clips, rows, crop, cfg))
+    files, main = [], None
+    for k, shape in enumerate(shapes):
+        e = shaped(edl, shape, cache_root, cfg)
+        base = name + (" - Vertical" if shape == "vertical" else "")
+        e["shape"], e["edited_for"] = shape, edit_for
+        edl_name = "edl.json" if k == 0 else f"edl - {shape.title()}.json"
+        (out_dir / edl_name).write_text(json.dumps(e, indent=2))
+        files.append(edl_name)
+        if shape == "horizontal":  # Final Cut's own crops aren't written yet, so no FCPXML for vertical
+            (out_dir / f"{base}.fcpxml").write_text(to_fcpxml(e, label))
+            files.append(f"{base}.fcpxml")
+        (out_dir / f"{base} - Premiere.xml").write_text(to_xmeml(e, label + (" (vertical)" if shape == "vertical" else "")))
+        files.append(f"{base} - Premiere.xml")
+        o = e["output"]
+        log(f"Rendering {len(edl_clips)} clips from {len(e['sources'])} file(s), {e['length']:.1f}s "
+            f"at {o['width']}x{o['height']} ({shape})")
+        part = (lambda f, k=k: progress((k + f) / len(shapes))) if progress else None
+        render(e, out_dir / f"{base}.mp4", cfg, progress=part)
+        files.append(f"{base}.mp4")
+        main = main or e
+    (out_dir / "report.md").write_text(report(main, stats, clips, rows, crop, cfg))
+    files.append("report.md")
     if record is not None:
-        catalog.record_edit(label, edl["length"], str(out_dir), record, edl_clips)
-    return {"out_dir": out_dir, "length": edl["length"], "clips": edl_clips, "sources": len(edl["sources"]),
-            "pool_s": sum(c.get("duration") or 0 for c in clips.values()), "stats": stats,
-            "files": [f"{name}.mp4", f"{name}.fcpxml", f"{name} - Premiere.xml", "report.md", "edl.json"]}
+        catalog.record_edit(label, main["length"], str(out_dir), record, edl_clips)
+    return {"out_dir": out_dir, "length": main["length"], "clips": edl_clips, "sources": len(main["sources"]),
+            "pool_s": sum(c.get("duration") or 0 for c in clips.values()), "stats": stats, "files": files}
+
+
+SHAPES = ("horizontal", "vertical")
+
+
+def _frac(src: dict) -> float:
+    p, cr = src["probe"], src["crop"]
+    return S.crop_frac(p["width"], p["height"] - cr["top"] - cr["bottom"])
+
+
+def vertical_scores(scored: list[dict], clips: dict, crop: bool, cache_root: Path, cfg: Config, log=print) -> None:
+    """Editing for vertical: weigh each moment by how much of its subject a 9:16 window can hold."""
+    known = 0
+    for fp, c in clips.items():
+        subj = S.for_clip(cache_root, fp)
+        known += subj is not None
+        cr = c["crop"] if crop else {"top": 0, "bottom": 0}
+        frac = _frac({"probe": c["probe"], "crop": cr})
+        for m in scored:
+            if m["fp"] != fp:
+                continue
+            fit = (S.best_window(S.in_range(subj, m["start"], m["end"]), frac, cfg)[1] if subj
+                   else cfg.vertical_unknown_fit)
+            m["vfit"] = fit
+            m["score"] *= 1 - cfg.vertical_fit_weight + cfg.vertical_fit_weight * fit
+    log(f"Vertical: subjects known for {known} of {len(clips)} clip(s)"
+        + ("; the rest are judged when picked" if known < len(clips) else ""))
+
+
+def shaped(edl: dict, shape: str, cache_root: Path, cfg: Config) -> dict:
+    """A copy of the EDL for one output shape. Vertical: every shot gets a full-height 9:16 window over its
+    subject, and the output is cfg.vertical_size. Horizontal: the shots as they are."""
+    import copy
+
+    e = copy.deepcopy(edl)
+    if shape == "horizontal":
+        for c in e["clips"]:
+            c.pop("window", None)
+        return e
+    e["output"]["width"], e["output"]["height"] = cfg.vertical_size
+    subj_cache: dict[str, dict | None] = {}
+    for c in e["clips"]:
+        src = e["sources"][c["fp"]]
+        p, cr = src["probe"], src["crop"]
+        if c["fp"] not in subj_cache:
+            subj_cache[c["fp"]] = S.for_clip(cache_root, c["fp"])
+        subj = subj_cache[c["fp"]]
+        boxes = S.in_range(subj, c["src_in"], c["src_out"])
+        if subj is None and S.available():
+            try:
+                boxes = S.sample_original(Path(p["path"]), c["src_in"], c["src_out"])
+            except Exception:  # the crop just stays centred
+                boxes = []
+        frac = _frac(src)
+        x0, fit = S.best_window(boxes, frac, cfg)
+        w = int(round(frac * p["width"])) // 2 * 2
+        x = min(max(0, int(round(x0 * p["width"]))), p["width"] - w)
+        c["window"] = {"x": x, "y": cr["top"], "w": w, "h": p["height"] - cr["top"] - cr["bottom"]}
+        c["vfit"] = round(fit, 3)
+    return e
 
 
 def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, cfg: Config, args,
@@ -131,6 +213,7 @@ def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, c
     try:
         made = cut_reel(catalog, clips, cfg, Path(args.cache), out_dir, length=args.length, label=f"{label} reel {stamp}",
                         music=args.music, camp_sound=args.camp_sound, crop=crop_on, used=used,
+                        edit_for=args.edit_for, export_both=args.export_both,
                         record={"length": args.length, "days": days} if record else None,
                         log=lambda m: print(m, flush=True))
     except ReelError as e:
@@ -182,7 +265,8 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
         f"- Excluded as used in recent edits: {stats['excluded_as_recently_used']}",
         f"- Skipped for variety: " + (", ".join(f"{v} {k}" for k, v in stats["skipped"].items()) or "none"),
         f"- Reel: {len(edl['clips'])} clips, {edl['length']:.1f}s, "
-        f"{edl['output']['width']}x{edl['output']['height']}", "",
+        f"{edl['output']['width']}x{edl['output']['height']}, edited for **{edl.get('edited_for', 'horizontal')}**"
+        + (" (vertical crops placed over each shot's subject)" if edl.get("shape") == "vertical" else ""), "",
         "| Day | Clips | Footage | Unusable (dark/blown) | Picks |", "|---|---|---|---|---|",
     ]
     for d in sorted(by_day):
@@ -204,7 +288,8 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
     for i, c in enumerate(edl["clips"], 1):
         cam = c["camera"] + (" (drone)" if clips.get(c.get("fp"), {}).get("drone") else "")
         lines.append(f"| {i} | {c['day']} | {cam} | {c['name']} | {c['src_in']:.2f} | {c['src_out']:.2f} "
-                     f"| {c['score']:.2f} | {c['reason']} |")
+                     f"| {c['score']:.2f} | {c['reason']}"
+                     + (f", vertical fit {c['vfit']:.2f}" if "vfit" in c else "") + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -379,6 +464,9 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--music", help="cut to this music file")
         sp.add_argument("--camp-sound", choices=["duck", "low", "mute"], default="duck",
                         help="camp sound under music: duck (low, spoken cues pop up), low, or mute")
+        sp.add_argument("--edit-for", choices=SHAPES, default="horizontal",
+                        help="the shape the moments and crops are chosen for (vertical = 9:16 for social)")
+        sp.add_argument("--export-both", action="store_true", help="also render the cut in the other shape")
         sp.add_argument("--crop-burnins", action="store_true",
                         help="crop burned-in timecode/filename bars if detected (off by default)")
         sp.add_argument("--no-crop-burnins", action="store_true", help=argparse.SUPPRESS)

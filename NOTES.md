@@ -32,11 +32,14 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 - **Learned:** FCP7 XML's Motion centre is a fraction of the **clip's own size** from its centre, not the sequence's (1.0802 on a 3840-wide clip moved it 4148 px). The up/down offset is assumed to use the clip's height the same way; still to check on footage with a burn-in bar.
 - Media paths are the worker Mac's (`/Volumes/<share>/...`). Same share name, same path: it links on any Mac. Windows needs relinking.
 
-**Agreed 2026-12-08: vertical edits.** Two settings per video:
-- **Edit for:** Horizontal or Vertical (9:16). The moment choice and the crops are optimized for it. No 4:5 or 1:1.
-- **Export both:** also render the same cut in the other shape. Editing for horizontal, the extra vertical copy gets a crop centred on each shot's subject. Editing for vertical, the extra horizontal copy shows each shot uncropped. The extra copy may or may not work.
-- Crops are fixed per shot (no panning) to start.
-- Plan: find people, faces and salient areas while indexing (Apple's Vision framework, built in, no download); the planner favours moments that crop well when editing for vertical; each shot gets a 9:16 window over its subject, used by the .mp4 and both timeline files.
+**Vertical edits: built 2026-12-08.** Two settings per video on the server page (Videos), also `--edit-for` and `--export-both` on the command line:
+- **Edit for:** Horizontal (the footage's shape) or Vertical 9:16 (1080×1920). Editing for vertical, each moment's score is weighed by how much of its subject a 9:16 window can hold (`vertical_fit_weight`), so wide group shots give way to ones that crop well.
+- **Export both:** also renders the same cut in the other shape. The extra vertical copy crops each shot over its subject; the extra horizontal copy is uncropped.
+- **Subjects** (`subjects.py`): once a second, Apple's Vision framework (pyobjc, built into macOS, no download) finds people, faces and salient areas. About 9 ms a frame on the M4 Max. A new indexing step, cached as `subjects.json` and sent to the server with the other stage files. It's not part of the analysis version, so nothing is re-indexed: older clips get it from their proxy when an edit needs it, or from a few frames of the original inside each picked shot.
+- **The crop** (`best_window`): each person, face or salient area counts by how much of it the window holds, weighted by kind, confidence and size; someone cut off at the frame's edge counts half. One fixed crop per shot (no panning yet). The first try spread weight over box width and picked a half-visible person at the edge; fixed.
+- **Files:** vertical gets `<name> - Vertical.mp4` and `<name> - Vertical - Premiere.xml`, with `edl.json` for the main shape and `edl - <Shape>.json` for the extra. No FCPXML for vertical yet (Final Cut's crop settings aren't written, and there's no Final Cut here to check them).
+- **Checked:** a panning 4K shot of campers from behind; the crop followed the main subject. The vertical Premiere XML placement was checked in Premiere earlier.
+- **Not checked:** a real overnight vertical edit from the beta Mac, and the up/down crop offset in Premiere on footage with a burn-in bar.
 
 **Mac setup app: built 2026-12-07** (`mac-app/CampMemories/`, "CC CampMemories.ai").
 - A menu-bar app with a setup window: server and token, mounting the shares (NetFS, NAS login in the keychain), the edits folder, and the worker's install.

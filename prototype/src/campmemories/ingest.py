@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from . import analyze as A
+from . import subjects as S
 from . import embed as E
 from .catalog import Catalog
 from .config import Config
@@ -97,6 +98,9 @@ def analyze_clip(f: Path, info: Probe, fp: str, cache_root: Path, cfg: Config, u
     audio = A.audio_features(wav, info.duration, cache, cfg)
     speech = A.transcribe(wav, cache, cfg) if use_speech else []
     cues = A.find_cues(speech, cfg)
+    if S.available():
+        A.log("subjects: people, faces, points of interest, one per second")
+        S.clip_subjects(proxy, visual["desc_t"], cache)
     if E.available():
         A.log("embeddings: SigLIP, one per second")
         desc = E.clip_embeddings(proxy, visual["desc_t"], cache, crop_rows)

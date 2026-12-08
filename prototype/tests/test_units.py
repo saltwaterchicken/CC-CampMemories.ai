@@ -288,3 +288,31 @@ def test_old_folders_move_to_the_new_name(tmp_path):
     assert (lib / "Application Support" / "CampMemories" / "worker" / "token").read_text() == "t"
     assert not (lib / "Application Support" / "CampMemories" / "worker" / "venv").exists()   # rebuilt on install
     assert not (lib / "Caches" / "CCVideoSherpa").exists() and move_old_folders(tmp_path) == []
+
+
+def test_vertical_crop_goes_to_the_subject_not_the_edge():
+    from campmemories.subjects import best_window
+    cfg = Config()
+    # someone half out of shot at the left edge, the main subject right of centre
+    boxes = [[0.0, 0.0, 0.12, 1.0, 0.6, "person"], [0.55, 0.05, 0.25, 0.9, 0.6, "person"],
+             [0.62, 0.1, 0.08, 0.15, 0.9, "face"]]
+    x, fit = best_window(boxes, 0.316, cfg)
+    assert x <= 0.55 and x + 0.316 >= 0.80 and fit > 0.6
+    x, fit = best_window([], 0.316, cfg)
+    assert abs(x - (1 - 0.316) / 2) < 1e-9 and fit == cfg.vertical_unknown_fit
+    assert best_window(boxes, 1.0, cfg) == (0.0, 1.0)
+
+
+def test_vertical_scores_favour_moments_that_crop_well(tmp_path):
+    from campmemories.cli import vertical_scores
+    from campmemories.media import ClipCache
+    from campmemories.subjects import SUBJECTS_VERSION
+    cfg = Config()
+    ClipCache(tmp_path, "f1").save("subjects", SUBJECTS_VERSION, {
+        "t": [0.0, 1.0, 10.0, 11.0],
+        "boxes": [[[0.4, 0.1, 0.2, 0.9, 0.9, "person"]]] * 2               # one person: fits a 9:16 crop
+                 + [[[0.05, 0.1, 0.2, 0.9, 0.9, "person"], [0.75, 0.1, 0.2, 0.9, 0.9, "person"]]] * 2})  # far apart
+    clips = {"f1": {"probe": asdict(probe()), "crop": {"top": 0, "bottom": 0}}}
+    scored = [{"fp": "f1", "start": 0.0, "end": 1.5, "score": 1.0}, {"fp": "f1", "start": 10.0, "end": 11.5, "score": 1.0}]
+    vertical_scores(scored, clips, False, tmp_path, cfg, log=lambda m: None)
+    assert scored[0]["vfit"] > 0.95 and scored[1]["vfit"] < 0.6 and scored[0]["score"] > scored[1]["score"]
