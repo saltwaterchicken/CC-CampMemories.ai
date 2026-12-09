@@ -322,6 +322,10 @@ The prompt and description are saved with each video, but they don't steer the c
    `~/Library/Application\ Support/CampMemories/worker/venv/bin/campmemories service uninstall`
 3. Optionally, delete `~/Library/Application Support/CampMemories` and `~/Library/Caches/CampMemories` (the analysis cache).
 
+## Adding more Macs
+
+Any idle Mac on the network can take jobs too: set it up with Part 2 and the same token, with its own worker name. See [More than one Mac](more-macs.md).
+
 ## Live status from outside
 
 See [remote-status.md](remote-status.md) for the Cloudflare tunnel, so the team can check the live page from anywhere.

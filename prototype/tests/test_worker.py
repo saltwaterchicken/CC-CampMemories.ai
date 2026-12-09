@@ -158,6 +158,7 @@ def test_worker_sends_a_status_report_while_working(share, tmp_path):
         fake.srv.shutdown()
     reports = [b for p, b in fake.calls if p == "/api/workers/report"]
     assert reports and reports[-1]["status"] == "stopped"
+    assert all("can" in r["caps"] for r in reports)          # the live page shows what each Mac takes
 
 
 def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
@@ -190,6 +191,10 @@ def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
         assert [j for j, _ in rep.failed] == ["4"] and "none of this edit's clips" in rep.failed[0][1]
         claims = [b for p, b in fake.calls if p == "/api/jobs/claim"]
         assert claims[0]["kinds"] == ["index", "edit"]
+        # Each claim says what this Mac can do, so the server hands it only jobs it can do in full
+        can = claims[0]["caps"]["can"]
+        assert can["edits"] is True and can["speech"] is False          # transcribe=False: no Whisper, so no indexing
+        assert set(can) == {"speech", "vision", "subjects", "edits"} and claims[0]["caps"]["machine"]["cores"] > 0
         folder = next(out.iterdir())
         assert folder.name.endswith(" Week 2 Lake Dock")                 # dated, and safe on any share
         a = folder / "Week 2 Lake Dock A"
@@ -274,3 +279,13 @@ def test_only_one_worker_per_mac(tmp_path, capsys):
     assert "already running on this Mac" in capsys.readouterr().err
     first.close()                       # the first worker stops: the next one may start
     assert _one_worker(tmp_path) is not None
+
+
+def test_capabilities_say_what_this_mac_can_do(tmp_path):
+    from campmemories.worker import capabilities
+    caps = capabilities(transcribe=False, edits_out=None)
+    assert caps["can"]["speech"] is False and caps["can"]["edits"] is False
+    assert capabilities(transcribe=False, edits_out=tmp_path)["can"]["edits"] is True
+    m = caps["machine"]
+    assert m["cores"] > 0 and m["arch"] and m.get("memory_gb", 1) > 0
+    json.dumps(caps)  # it travels in every claim

@@ -8,6 +8,9 @@ import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .wake import parse_mac
+from .matching import DEFAULT_INDEX_NEEDS, parse_needs
+
 VIDEO_EXT = {".mp4", ".mov", ".mxf", ".m4v", ".mts", ".avi", ".mkv"}
 
 # Folders NAS systems create for their own use. Never index inside them.
@@ -32,11 +35,12 @@ class Settings:
     settle_s: float = 30.0            # a file must stay the same size this long before it's indexed (copies in progress)
     lease_s: float = 1800.0           # a claimed job returns to the queue if the Mac stops checking in for this long
     max_attempts: int = 2             # the plan: failed jobs retry once, then wait for review
-    mac_address: str = ""             # the Mac's Ethernet MAC address, for Wake-on-LAN
+    mac_address: str = ""             # the Macs' Ethernet MAC addresses, for Wake-on-LAN (comma-separated)
     wake_at: str = ""                 # "23:00": wake the Mac daily at this local time if jobs are waiting
     wake_broadcast: str = "255.255.255.255"
     view_port: int = 0                # the view-only live page for a Cloudflare tunnel (0 = off)
     view_host: str = "127.0.0.1"      # only this NAS can reach it unless changed
+    index_needs: tuple = DEFAULT_INDEX_NEEDS  # what a worker must have to index (see matching.py)
 
     def roots(self) -> list[Path]:
         """The footage folders to watch. An entry ending in /* means each folder inside it, so the Docker
@@ -49,6 +53,10 @@ class Settings:
             else:
                 out.append(p)
         return out
+
+    def mac_addresses(self) -> list[str]:
+        """Every Mac to wake: CAMPMEMORIES_MAC_ADDRESS may list several, separated by commas or spaces."""
+        return [m for m in re.split(r"[,\s;]+", self.mac_address) if m]
 
     @property
     def db_path(self) -> Path:
@@ -71,6 +79,9 @@ class Settings:
         s.wake_broadcast = e.get("CAMPMEMORIES_WAKE_BROADCAST", s.wake_broadcast).strip()
         s.view_port = int(e.get("CAMPMEMORIES_VIEW_PORT") or 0)
         s.view_host = e.get("CAMPMEMORIES_VIEW_HOST", s.view_host).strip() or s.view_host
+        s.index_needs = parse_needs(e.get("CAMPMEMORIES_INDEX_NEEDS"))
+        for m in s.mac_addresses():
+            parse_mac(m)  # a typo fails at start, not silently at 23:00
         if s.view_port and s.view_port == s.port:
             raise ValueError("CAMPMEMORIES_VIEW_PORT must differ from CAMPMEMORIES_PORT")
         if s.wake_at and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", s.wake_at):

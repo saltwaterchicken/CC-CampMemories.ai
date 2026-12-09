@@ -19,6 +19,10 @@ While it runs, a reporter tells the server every 30 seconds what this Mac is doi
 NAS is doing (response time, a small speed test every 15 minutes, footage read speed and proxy upload speed).
 That feeds the server's live status page. Reporting never stops or slows a job: if it fails, it says so once
 in the log and tries again next time.
+
+Several Macs can work from one server. Each says what it can do (`capabilities`: Whisper, SigLIP, Apple Vision,
+an edits folder, and what machine it is) when it claims a job and in its reports, and the server hands it only
+jobs it can do in full. A Mac without Whisper or SigLIP never indexes, because clips are indexed only once.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -184,6 +189,44 @@ def results_for(clip: dict, rows: list[dict], cache: ClipCache) -> dict:
             "cache": {"version": f"files{LAYERS_VERSION}", "data": cache_files(cache)}}
 
 
+# --- what this Mac can do -------------------------------------------------------------------
+
+def _sysctl(name: str) -> str:
+    try:
+        return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def machine_info() -> dict:
+    """What machine this is, for the server's pages: chip, memory, cores."""
+    out = {"os": platform.system(), "arch": platform.machine(), "cores": os.cpu_count() or 0}
+    if sys.platform == "darwin":
+        out["chip"] = _sysctl("machdep.cpu.brand_string") or None
+        out["apple_silicon"] = _sysctl("hw.optional.arm64") == "1"
+        mem = _sysctl("hw.memsize")
+        if mem.isdigit():
+            out["memory_gb"] = round(int(mem) / 1024 ** 3)
+    if "memory_gb" not in out:
+        try:
+            out["memory_gb"] = round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3)
+        except (ValueError, OSError, AttributeError):
+            pass
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def capabilities(transcribe: bool, edits_out: Path | None) -> dict:
+    """What this Mac can do, sent with each claim so the server only hands it jobs it can do in full:
+    speech (Whisper), vision (SigLIP picture search), subjects (Apple Vision, for vertical crops), edits (an
+    edits folder). Checked once at start: installing an extra means restarting the worker anyway."""
+    from . import embed as E
+    from . import subjects as S
+
+    return {"can": {"speech": bool(transcribe and A.speech_available()), "vision": E.available(),
+                    "subjects": S.available(), "edits": edits_out is not None},
+            "machine": machine_info()}
+
+
 # --- the loop ---------------------------------------------------------------------------------
 
 @dataclass
@@ -225,8 +268,8 @@ class Reporter:
     status page. Everything here swallows its own errors: a job never stops because reporting failed."""
 
     def __init__(self, server: Server, worker: str, disk: Path, every: float = 30.0, speed_every: float = 900.0,
-                 speed_bytes: int = 32 * 1024 * 1024):
-        self.server, self.worker, self.disk = server, worker, disk
+                 speed_bytes: int = 32 * 1024 * 1024, caps: dict | None = None):
+        self.server, self.worker, self.disk, self.caps = server, worker, disk, caps
         self.every, self.speed_every, self.speed_bytes = every, speed_every, speed_bytes
         self.lock = threading.Lock()
         self.status, self.job = "idle", None
@@ -295,6 +338,8 @@ class Reporter:
         with self.lock:
             body = {"worker": self.worker, "status": status or self.status, "job": self.job, "link": dict(self.link),
                     "mac": self.mac_state(), "version": __version__, "samples": list(self.samples)}
+            if self.caps:
+                body["caps"] = self.caps
             sent = len(self.samples)
         try:
             self.server._req("POST", "/api/workers/report", body=body, timeout=min(self.server.timeout, 15))
@@ -605,14 +650,19 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
     """Work through the server's index jobs, and its edit jobs too when edits_out is set. Stops when the
     queue is empty, unless watch is set. report_every=0 turns off status reports to the server."""
     worker = worker or socket.gethostname().split(".")[0]
-    args = (server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out)
+    caps = capabilities(transcribe, edits_out)
+    names = {"speech": "Whisper", "vision": "SigLIP", "subjects": "Apple Vision", "edits": "an edits folder"}
+    has = [n for k, n in names.items() if caps["can"][k]]
+    print(f"  this Mac has: {', '.join(has) or 'none of Whisper, SigLIP, Apple Vision'}; the server hands it only "
+          "jobs it can do in full", flush=True)
+    args = (server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out, caps)
     if not report_every:
         return _work(*args, _NoReport())
-    with Reporter(server, worker, cache_root, every=report_every) as reporter:
+    with Reporter(server, worker, cache_root, every=report_every, caps=caps) as reporter:
         return _work(*args, reporter)
 
 
-def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out,
+def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out, caps,
           reporter) -> WorkerReport:
     rep = WorkerReport()
     kinds = ["index", "edit"] if edits_out else ["index"]
@@ -633,7 +683,7 @@ def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, l
             time.sleep(idle_s)
             continue
         told = ""
-        got = server.call("POST", "/api/jobs/claim", {"worker": worker, "kinds": kinds})
+        got = server.call("POST", "/api/jobs/claim", {"worker": worker, "kinds": kinds, "caps": caps})
         job = got.get("job")
         if job is None:
             reporter.idle()

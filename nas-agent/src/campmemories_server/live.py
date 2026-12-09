@@ -1,7 +1,7 @@
 """The live status view: one JSON answer with everything the live page shows.
 
-It covers the Mac worker (online, what it is doing, its disk), the link between the Mac and the NAS
-(response time and speeds, with a few hours of history), the server itself (uptime, version, disks,
+It covers each Mac worker (online, what it is doing, its disk, what work it takes), the link between each Mac
+and the NAS (response time and speeds, with a few hours of history), the server itself (uptime, version, disks,
 last scan), ingest (pool and indexing), edits, and a list of problems worth a look.
 
 It is read-only and holds no file contents, tokens or settings, so it can be served on the separate
@@ -14,7 +14,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import __version__
+from . import __version__, matching
 from .store import SPEED_KINDS
 
 ONLINE_S = 90           # a Mac that reported within this long counts as connected
@@ -50,6 +50,7 @@ def _job(store, j: dict, reports: dict) -> dict:
 
 
 def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
+    need = getattr(settings, "index_needs", matching.DEFAULT_INDEX_NEEDS)
     workers = store.workers()
     reports = {w["name"]: w["report"] for w in workers}
     macs = []
@@ -58,11 +59,16 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
         online = t - w["last_seen"] <= ONLINE_S and r.get("status") != "stopped"
         macs.append({"name": w["name"], "online": online, "last_seen": w["last_seen"],
                      "ago_s": round(t - w["last_seen"]), "status": r.get("status"), "job": r.get("job"),
-                     "mac": r.get("mac") or {}, "link": r.get("link") or {}, "version": r.get("version")})
+                     "mac": r.get("mac") or {}, "link": r.get("link") or {}, "version": r.get("version"),
+                     "machine": (r.get("caps") or {}).get("machine") or {},
+                     "takes": matching.takes(r.get("caps"), need)})
 
+    # Link history: all Macs together (older pages), and each Mac's own, so two Macs don't make one zigzag line.
     history: dict[str, list] = {k: [] for k in SPEED_KINDS}
+    links: dict[str, dict[str, list]] = {}
     for s in store.speeds(t - HISTORY_S):
         history[s["kind"]].append([round(s["at"]), s["value"]])
+        links.setdefault(s["worker"], {k: [] for k in SPEED_KINDS})[s["kind"]].append([round(s["at"]), s["value"]])
 
     counts = store.counts()
     running = [_job(store, j, reports) for j in store.jobs("running")]
@@ -80,6 +86,7 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
             problems.append({"level": "bad" if counts["jobs"]["queued"] else "warn", "text": f"{m['name']} {why}."})
         elif str(m["status"] or "").startswith("waiting"):
             problems.append({"level": "bad", "text": f"{m['name']} is {m['status']}. Mount the share on the Mac."})
+    problems += _unmatched(store, [w["report"].get("caps") for w, m in zip(workers, macs) if m["online"]], need)
     if counts["jobs"]["review"]:
         problems.append({"level": "bad", "text": f"{counts['jobs']['review']} job(s) failed twice and need a look: try again or dismiss them on the server page."})
     if counts["problems"]:
@@ -98,6 +105,7 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
                    "nas": extra.get("nas"), "wake": extra.get("wake")},
         "macs": macs,
         "link": history,
+        "links": links,
         "ingest": {"clips": counts["clips"], "pool": counts["pool"], "hours": counts["hours"],
                    "queued": store.queued_by_kind().get("index", 0),
                    "running": [j for j in running if j["kind"] == "index"]},
@@ -106,6 +114,27 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
         "recent": recent,
         "problems": problems,
     }
+
+
+def _unmatched(store, online_caps: list, need) -> list[dict]:
+    """Waiting jobs that none of the connected Macs can do, e.g. indexing when only a Mac without Whisper is on.
+    Said once per kind of job, with what's missing. Nothing when no Mac is online (that has its own warning)."""
+    if not online_caps:
+        return []
+    short: dict[str, tuple[int, set]] = {}
+    for kind, params in store.queued_needs():
+        if any(matching.can_do(c, kind, params, need) for c in online_caps):
+            continue
+        each = [matching.missing(c, kind, params, need) for c in online_caps]
+        lack = set.intersection(*each) or set.union(*each)  # what none has; else what each one lacks
+        n, prev = short.get(kind, (0, set()))
+        short[kind] = (n + 1, prev | lack)
+    out = []
+    for kind, (n, lack) in short.items():
+        what = "indexing job(s)" if kind == "index" else "edit(s)" if kind == "edit" else f"{kind} job(s)"
+        out.append({"level": "warn", "text": f"{n} {what} wait for a Mac with {matching.describe(lack)}. "
+                                              "None of the connected Macs can take them."})
+    return out
 
 
 def _ago(s: float) -> str:

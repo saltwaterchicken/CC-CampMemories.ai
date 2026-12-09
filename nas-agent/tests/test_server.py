@@ -518,6 +518,7 @@ def test_live_status_reports_and_speed_test(env):
         for path in ("/api/status", "/api/clips", "/api/jobs", "/api/speedtest", "/api/browse"):
             assert call("GET", vbase + path)[0] == 404
         for method, path in (("POST", "/api/jobs/claim"), ("POST", "/api/workers/report"), ("POST", "/api/wake"),
+                             ("POST", "/api/workers/forget"),
                              ("PUT", "/api/speedtest"), ("POST", "/api/pool")):
             assert call(method, vbase + path, {"worker": "x"})[0] == 405
     finally:
@@ -792,3 +793,75 @@ def test_edits_use_keywords_and_skip_rejects(env):
     assert set(clips["All"]) == {"tagged.mp4", "plain.mp4"}
     assert clips["War"]["tagged.mp4"]["stars"] == 4 and clips["All"]["plain.mp4"]["keywords"] == []
     assert app.edits({}, {})["edits"][1]["keywords"] == ["color war"]
+
+
+FULL = {"can": {"speech": True, "vision": True, "subjects": True, "edits": True}, "machine": {"chip": "Apple M4 Max"}}
+NO_SPEECH = {"can": {"speech": False, "vision": True, "subjects": True, "edits": True}, "machine": {"chip": "Intel"}}
+INDEX_ONLY = {"can": {"speech": True, "vision": True, "subjects": True, "edits": False}}
+
+
+def test_several_macs_each_get_only_jobs_they_can_do(env):
+    footage, s, store, scan = env
+    for i in range(3):
+        make_clip(footage / "day1" / f"c{i}.mov", color=["red", "green", "blue"][i])
+    settle(scan)
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    app.handle("POST", "/api/pool", {}, {"root": "Footage", "paths": ["day1"]})
+    app.handle("POST", "/api/edits", {}, {"title": "Wide", "variants": 1})
+    app.handle("POST", "/api/edits", {}, {"title": "Tall", "variants": 1, "edit_for": "vertical"})
+    app.handle("POST", "/api/edits", {}, {"title": "Steered", "variants": 1, "prompt": "campfire"})
+
+    def claim(worker, caps, kinds=("index", "edit")):
+        return app.handle("POST", "/api/jobs/claim", {}, {"worker": worker, "kinds": list(kinds), "caps": caps})["job"]
+
+    # A Mac without Whisper never indexes (clips are indexed once, for good), but takes an edit it can do,
+    # even though indexing jobs are ahead of it in the queue.
+    j = claim("intel-mac", NO_SPEECH)
+    assert j["kind"] == "edit" and j["params"]["title"] == "Wide"
+    # A Mac with no edits folder only indexes; a full one takes the next index job.
+    assert claim("index-mac", INDEX_ONLY)["kind"] == "index"
+    assert claim("studio", FULL)["kind"] == "index"
+    # Vertical needs Apple Vision; a Prompt needs SigLIP. A Mac with neither gets nothing but plain edits.
+    bare = {"can": {"speech": False, "vision": False, "subjects": False, "edits": True}}
+    assert claim("bare-mac", bare) is None
+    # An older worker that sends no caps takes anything, as before.
+    assert claim("old-mac", None)["kind"] == "index"
+
+    # The pages say what each Mac takes, and warn when waiting work has no Mac that can do it.
+    for name, caps in (("intel-mac", NO_SPEECH), ("bare-mac", bare)):
+        store.report_worker(name, {"status": "idle", "caps": caps}, [], __import__("time").time())
+    live = app.handle("GET", "/api/live", {}, None)
+    intel = next(m for m in live["macs"] if m["name"] == "intel-mac")
+    assert intel["machine"]["chip"] == "Intel" and "indexing" not in intel["takes"]["yes"]
+    assert intel["takes"]["no"][0]["needs"] == "speech to text (Whisper)"
+    assert "vertical edits" in intel["takes"]["yes"] and "edits with a Prompt" in intel["takes"]["yes"]
+    # Tall and Steered are waiting, and intel-mac can take both: nothing to warn about.
+    assert not any("edit(s) wait" in p["text"] for p in live["problems"])
+    # No index job is waiting now (all three claimed), so no warning about indexing either.
+    assert not any("indexing job(s) wait" in p["text"] for p in live["problems"])
+    store.forget_worker("intel-mac")
+    app.handle("POST", "/api/edits", {}, {"title": "Tall 2", "variants": 1, "edit_for": "vertical"})
+    live = app.handle("GET", "/api/live", {}, None)
+    (warn,) = [p for p in live["problems"] if "edit(s) wait" in p["text"]]
+    assert warn["text"].startswith("3 edit(s) wait for a Mac with") and "Apple Vision" in warn["text"]
+    st = app.handle("GET", "/api/status", {}, None)
+    assert [w["name"] for w in st["workers"]] == ["bare-mac"] and st["workers"][0]["takes"]["yes"] == ["edits"]
+
+    # Forgetting a Mac that's gone for good takes it off the pages; an unknown name is a 404.
+    assert app.handle("POST", "/api/workers/forget", {}, {"worker": "bare-mac"}) == {"ok": True}
+    with pytest.raises(Exception) as e:
+        app.handle("POST", "/api/workers/forget", {}, {"worker": "bare-mac"})
+    assert getattr(e.value, "status", None) == 404
+
+
+def test_index_needs_and_several_wake_addresses():
+    assert Settings.from_env({}).index_needs == ("speech", "vision")
+    assert Settings.from_env({"CAMPMEMORIES_INDEX_NEEDS": ""}).index_needs == ()
+    assert Settings.from_env({"CAMPMEMORIES_INDEX_NEEDS": "Vision"}).index_needs == ("vision",)
+    with pytest.raises(ValueError):
+        Settings.from_env({"CAMPMEMORIES_INDEX_NEEDS": "speach"})
+    s = Settings.from_env({"CAMPMEMORIES_MAC_ADDRESS": "aa:bb:cc:dd:ee:01, AA-BB-CC-DD-EE-02"})
+    assert s.mac_addresses() == ["aa:bb:cc:dd:ee:01", "AA-BB-CC-DD-EE-02"]
+    assert Settings.from_env({"CAMPMEMORIES_MAC_ADDRESS": "aa:bb:cc:dd:ee:01"}).mac_addresses() == ["aa:bb:cc:dd:ee:01"]
+    with pytest.raises(ValueError):
+        Settings.from_env({"CAMPMEMORIES_MAC_ADDRESS": "aa:bb:cc:dd:ee:01, not-a-mac"})

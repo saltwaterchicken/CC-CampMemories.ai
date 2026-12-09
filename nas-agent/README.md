@@ -144,7 +144,8 @@ All of these are environment variables in `compose.yaml`.
 | `CAMPMEMORIES_DATA` | `/data` | Catalog and token |
 | `CAMPMEMORIES_PORT` | `8750` | API port |
 | `CAMPMEMORIES_TOKEN` | made on first start | The password the Mac sends |
-| `CAMPMEMORIES_MAC_ADDRESS` | none | The Mac's Ethernet MAC address, for Wake-on-LAN |
+| `CAMPMEMORIES_MAC_ADDRESS` | none | The Macs' Ethernet MAC addresses, for Wake-on-LAN; several separated by commas |
+| `CAMPMEMORIES_INDEX_NEEDS` | `speech,vision` | What a Mac must have to index (see [More than one Mac](../docs/more-macs.md)); empty lets any Mac index |
 | `CAMPMEMORIES_WAKE_AT` | none | Daily wake time, e.g. `23:00`. It wakes the Mac only if jobs are waiting |
 | `CAMPMEMORIES_WAKE_BROADCAST` | `255.255.255.255` | Broadcast address for the wake packet |
 | `CAMPMEMORIES_SCAN_INTERVAL` | `60` | Seconds between scans |

@@ -4,7 +4,9 @@ GET  /                                    no token; the status page (it asks for
 GET  /live                                no token; the live status page (asks for the token here)
 GET  /health                              no token; for Docker health checks
 GET  /api/live                            everything the live page shows: Macs, link speed, ingest, edits, problems
-POST /api/workers/report                  the Mac every 30 s: {"worker", "status", "job", "mac", "link", "samples"}
+POST /api/workers/report                  the Mac every 30 s: {"worker", "status", "job", "mac", "link", "samples",
+                                          "caps"}  (caps: what it can do, see matching.py)
+POST /api/workers/forget                  {"worker": name}  drop a Mac that's gone for good from the pages
 GET  /api/speedtest?bytes=N               N bytes (up to 64 MB) for the Mac to time a download
 PUT  /api/speedtest                       the Mac sends up to 64 MB to time an upload; they are thrown away
 GET  /api/status                          counts, folders, last scan, wake settings, NAS hardware
@@ -20,7 +22,9 @@ POST /api/pool                            {"root": "Footage", "paths": ["2026-07
 POST /api/pool/remove                     {"root": ..., "paths": [...]}  stop including; results are kept
 GET  /api/jobs?state=                     the queue
 POST /api/jobs                            {"kind": "edit", "params": {...}}  edits run after all indexing
-POST /api/jobs/claim                      {"worker": "studio-mac", "kinds": ["index"]} -> job or null
+POST /api/jobs/claim                      {"worker": "studio-mac", "kinds": ["index"], "caps": {...}} -> job or null
+                                          With several Macs, each gets only jobs it can do in full (caps
+                                          {"can": {"speech", "vision", "subjects", "edits"}}; none sent = any job)
 POST /api/jobs/<id>/heartbeat             {"worker": ...}  keeps the claim while working
 POST /api/jobs/<id>/complete              {"worker": ..., "results": {"<layer>": {"version": ..., "data": ...}}}
                                           index jobs: the results are also written to .cc-index beside the clip
@@ -46,7 +50,7 @@ PUT  /api/music?name=song.mp3             a music track for edits, raw bytes (up
 GET  /api/music/<id>                      the track, for the Mac
 GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
-POST /api/wake                            send Wake-on-LAN to the Mac now
+POST /api/wake                            send Wake-on-LAN to every Mac now (CAMPMEMORIES_MAC_ADDRESS, comma-separated)
 
 The view-only port (CAMPMEMORIES_VIEW_PORT, off unless set) serves only /, /live, /health and /api/live, with no
 token, and listens on 127.0.0.1 unless CAMPMEMORIES_VIEW_HOST says otherwise. It is for a Cloudflare tunnel on the
@@ -67,9 +71,9 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import API_VERSION, __version__
+from . import API_VERSION, __version__, matching
 from .library import LibraryError
-from .live import live_view
+from .live import ONLINE_S, live_view
 from .store import JOB_STATES, SPEED_KINDS, now
 
 log = logging.getLogger("campmemories.api")
@@ -139,6 +143,7 @@ class App:
             ("GET", re.compile(r"/api/keywords"), self.keywords),
             ("POST", re.compile(r"/api/settings"), self.settings_set),
             ("POST", re.compile(r"/api/workers/report"), self.report),
+            ("POST", re.compile(r"/api/workers/forget"), self.forget_worker),
         ]
 
     def handle(self, method: str, path: str, query: dict, body: dict | None):
@@ -157,7 +162,21 @@ class App:
 
     def status(self, query, body):
         return {"version": __version__, "api": API_VERSION, "catalog": self.store.counts(),
-                "folders": [str(p) for p in self.settings.roots()], **self.status_extra()}
+                "folders": [str(p) for p in self.settings.roots()], "workers": self._workers(),
+                **self.status_extra()}
+
+    def _workers(self) -> list[dict]:
+        """Each Mac that has reported in, and what work it takes, for the server page."""
+        t = now()
+        out = []
+        for w in self.store.workers():
+            r = w["report"]
+            caps = r.get("caps") or {}
+            out.append({"name": w["name"], "last_seen": w["last_seen"], "status": r.get("status"),
+                        "online": t - w["last_seen"] <= ONLINE_S and r.get("status") != "stopped",
+                        "machine": caps.get("machine") or {},
+                        "takes": matching.takes(caps, self.settings.index_needs)})
+        return out
 
     def list_clips(self, query, body):
         since = float(query.get("since", 0))
@@ -233,7 +252,14 @@ class App:
         return w[:100]
 
     def claim(self, query, body):
-        job = self.store.claim(self._worker(body), self.settings.lease_s, now(), body.get("kinds"))
+        caps = body.get("caps")
+        need = self.settings.index_needs
+
+        def can_do(kind, params):
+            return matching.can_do(caps, kind, params, need)
+
+        job = self.store.claim(self._worker(body), self.settings.lease_s, now(), body.get("kinds"),
+                               can_do if matching.has(caps) is not None else None)
         if job is not None:
             job["clip"] = self.store.clip(job["fp"]) if job["fp"] else None
             job["params"] = json.loads(job["params"]) if job.get("params") else {}
@@ -437,7 +463,7 @@ class App:
     def report(self, query, body):
         """A Mac checking in: what it is doing, its own state, and new measurements of the link."""
         w = self._worker(body)
-        keep = {k: body.get(k) for k in ("status", "job", "mac", "link", "version") if body.get(k) is not None}
+        keep = {k: body.get(k) for k in ("status", "job", "mac", "link", "version", "caps") if body.get(k) is not None}
         if len(json.dumps(keep)) > MAX_REPORT:
             raise ApiError(413, "report too large")
         samples = []
@@ -451,6 +477,11 @@ class App:
             if math.isfinite(v) and 0 <= v < 1e6:
                 samples.append((x["kind"], round(v, 2)))
         self.store.report_worker(w, keep, samples[:50], now())
+        return {"ok": True}
+
+    def forget_worker(self, query, body):
+        if not self.store.forget_worker(self._worker(body)):
+            raise ApiError(404, "no Mac by that name")
         return {"ok": True}
 
     def wake(self, query, body):

@@ -352,10 +352,14 @@ class Store:
 
     # --- job queue ---------------------------------------------------------------------
 
-    def claim(self, worker: str, lease_s: float, now: float, kinds: list[str] | None = None) -> dict | None:
+    def claim(self, worker: str, lease_s: float, now: float, kinds: list[str] | None = None,
+              can_do=None) -> dict | None:
         """Hand the next waiting job to a worker: indexing before edits, then oldest first. A running job
         whose lease ran out (the Mac slept or crashed) counts as waiting again. Variants of one video go out
-        one at a time, so each can steer clear of the moments the ones before it used."""
+        one at a time, so each can steer clear of the moments the ones before it used.
+
+        With several Macs, can_do(kind, params) says whether this one can do a job in full (matching.py);
+        jobs it can't do are left for another Mac, and it gets the next one it can."""
         with self.write() as db:
             q = ("SELECT * FROM jobs WHERE (state='queued' OR (state='running' AND lease_until<?)) "
                  "AND NOT (kind='edit' AND EXISTS (SELECT 1 FROM jobs o WHERE o.kind='edit' AND o.id<>jobs.id "
@@ -365,7 +369,11 @@ class Store:
             if kinds:
                 q += f" AND kind IN ({','.join('?' * len(kinds))})"
                 args += kinds
-            row = db.execute(q + " ORDER BY priority, id LIMIT 1", args).fetchone()
+            cur = db.execute(q + " ORDER BY priority, id", args)
+            row = None
+            while row is None and (batch := cur.fetchmany(200)):
+                row = next((r for r in batch if can_do is None or can_do(r["kind"], r["params"])), None)
+            cur.close()
             if row is None:
                 return None
             db.execute("UPDATE jobs SET state='running', worker=?, lease_until=?, attempts=attempts+1, updated=? WHERE id=?",
@@ -516,6 +524,18 @@ class Store:
                        "last_seen=excluded.last_seen", (name, json.dumps(report), now, now))
             db.executemany("INSERT INTO speeds VALUES (?,?,?,?)", [(now, name, k, v) for k, v in samples])
             db.execute("DELETE FROM speeds WHERE at<?", (now - SPEED_KEEP_S,))
+
+    def forget_worker(self, name: str) -> bool:
+        """Drop a Mac that's gone for good from the live page (its link history too). Jobs it made are kept.
+        If it reports again, it simply comes back."""
+        with self.write() as db:
+            db.execute("DELETE FROM speeds WHERE worker=?", (name,))
+            return db.execute("DELETE FROM workers WHERE name=?", (name,)).rowcount > 0
+
+    def queued_needs(self, limit: int = 2000) -> list[tuple[str, str | None]]:
+        """(kind, params) of waiting jobs, for checking that some Mac can take them."""
+        return [(r["kind"], r["params"]) for r in self.read(
+            "SELECT kind, params FROM jobs WHERE state='queued' ORDER BY priority, id LIMIT ?", (limit,))]
 
     def workers(self) -> list[dict]:
         return [{"name": r["name"], "first_seen": r["first_seen"], "last_seen": r["last_seen"],

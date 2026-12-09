@@ -136,7 +136,7 @@
         <div class="row"><span>Needs review</span><span id="q-review">–</span></div>
       </div>
       <div class="card"><h2>Last scan</h2><div class="big" id="scan-when">–</div><div class="sub" id="scan-sub"></div></div>
-      <div class="card"><h2>Wake the Mac</h2><div id="wake"></div></div>
+      <div class="card"><h2>Macs</h2><div id="workers"></div><div id="wake" style="margin-top:8px"></div></div>
     </div>
 
     <div id="view-videos" hidden>
@@ -336,10 +336,11 @@
     $("scan-when").textContent = ls.at ? fmtWhen(ls.at) : "not yet";
     $("scan-sub").textContent = ls.at ? "took " + ls.seconds + " s" : "the first scan starts right away";
 
+    renderWorkers(st.workers || []);
     var w = st.wake, wake = $("wake");
     wake.textContent = "";
-    var lines = !w.mac_address_set ? [["Mac address", "not set"]] :
-      [["Daily at", w.daily_at || "off"], ["Next", w.next ? fmtNext(w.next) : "–"], ["Last sent", w.last_sent ? fmtWhen(w.last_sent) : "never"]];
+    var lines = !w.mac_address_set ? [["Wake-on-LAN", "not set"]] :
+      [["Wake-on-LAN", w.macs > 1 ? w.macs + " Macs" : "on"], ["Daily at", w.daily_at || "off"], ["Next", w.next ? fmtNext(w.next) : "–"], ["Last sent", w.last_sent ? fmtWhen(w.last_sent) : "never"]];
     lines.forEach(function (l) {
       var row = document.createElement("div"); row.className = "row";
       var a = document.createElement("span"); a.textContent = l[0];
@@ -710,6 +711,40 @@
         (list.length > 6 ? ", …" : "") + "). Separate them with commas; a clip with any of them is used. "
       : "No keywords on pooled clips yet. Keywords added in CC Media Sherpa or Premiere show up here. ")
       + "Clips marked as rejects are never used.";
+  }
+
+  // --- the Macs that work for this server, and what each takes -----------------------------------
+  function renderWorkers(list) {
+    var el = $("workers");
+    el.textContent = "";
+    if (!list.length) {
+      var e = document.createElement("div"); e.className = "sub";
+      e.textContent = "No Mac has reported in yet."; el.appendChild(e); return;
+    }
+    list.forEach(function (w, i) {
+      var row = document.createElement("div"); row.className = "row";
+      if (i) { row.style.marginTop = "10px"; }
+      var a = document.createElement("span"); a.textContent = w.name; a.style.fontWeight = "600";
+      var b = document.createElement("span"); b.textContent = w.online ? "online" : "offline";
+      b.className = w.online ? "ok" : "warn";
+      row.appendChild(a); row.appendChild(b); el.appendChild(row);
+      var m = w.machine || {}, info = [m.chip, m.memory_gb ? m.memory_gb + " GB" : ""].filter(Boolean).join(" · ");
+      var t = w.takes || {};
+      var lines = [];
+      if (info) { lines.push(info); }
+      if (t.known) {
+        lines.push("Takes: " + (t.yes.join(", ") || "nothing yet"));
+        t.no.forEach(function (x) { lines.push("No " + x.work + ": needs " + x.needs); });
+      }
+      lines.forEach(function (l) {
+        var s = document.createElement("div"); s.className = "sub"; s.textContent = l; el.appendChild(s);
+      });
+      if (!w.online) {   // a Mac that's gone for good: take it off the pages (it comes back if it reports again)
+        var x = document.createElement("button"); x.type = "button"; x.className = "linkbtn"; x.textContent = "Forget";
+        x.addEventListener("click", function () { api("/api/workers/forget", "POST", { worker: w.name }).then(refresh); });
+        el.appendChild(x);
+      }
+    });
   }
 
   // --- index jobs that failed twice: try again or set aside --------------------------------------

@@ -50,7 +50,7 @@ Metadata creation time (converted from UTC) fills in what the name doesn't have.
 
 A small Docker container for the NAS. It watches the footage shares, fingerprints new clips, and lets you choose what goes in the pool from a browser page. It keeps the season catalog and the overnight job queue, and wakes the Mac. Each clip's proxy and analysis are kept in the catalog and in a hidden `.cc-index` folder beside the clip; the video files themselves are never changed. It runs on Synology, UGREEN and Unraid. See [nas-agent/README.md](nas-agent/README.md).
 
-On the Mac, `campmemories worker` takes the index and edit jobs from the server, analyzes each clip or makes the edit, and sends the results back.
+On the Mac, `campmemories worker` takes the index and edit jobs from the server, analyzes each clip or makes the edit, and sends the results back. Several Macs can share one server: each says what it can do (Whisper, SigLIP, Apple Vision, an edits folder) and gets only jobs it can do in full. See [docs/more-macs.md](docs/more-macs.md).
 
 ### Mac app (`mac-app/CampMemories/`)
 

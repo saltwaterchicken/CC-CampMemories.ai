@@ -39,14 +39,23 @@ class Service:
     def status_extra(self) -> dict:
         s = self.settings
         nxt = next_wake(s.wake_at, datetime.now()).isoformat(timespec="minutes") if s.wake_at and s.mac_address else None
-        return {"last_scan": self.last_scan, "wake": {"mac_address_set": bool(s.mac_address), "daily_at": s.wake_at or None,
+        return {"last_scan": self.last_scan, "wake": {"mac_address_set": bool(s.mac_address), "macs": len(s.mac_addresses()), "daily_at": s.wake_at or None,
                                                        "next": nxt, "last_sent": self.last_wake},
                 "nas": self.caps}
 
     def wake(self) -> None:
-        send_wake(self.settings.mac_address, self.settings.wake_broadcast)
+        # Every Mac: one that wakes and finds nothing it can do goes back to sleep on its own.
+        failed = None
+        for mac in self.settings.mac_addresses():
+            try:
+                send_wake(mac, self.settings.wake_broadcast)
+                log.info("sent Wake-on-LAN to %s", mac)
+            except OSError as e:
+                failed = e
+                log.warning("Wake-on-LAN to %s failed: %s", mac, e)
         self.last_wake = datetime.now().isoformat(timespec="seconds")
-        log.info("sent Wake-on-LAN to %s", self.settings.mac_address)
+        if failed:
+            raise failed
 
     def scan_loop(self) -> None:
         first = True

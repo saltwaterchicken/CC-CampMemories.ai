@@ -99,7 +99,7 @@
     <div class="problems" id="problems"></div>
     <div id="body">
       <div class="grid">
-        <div class="card"><h2>Mac</h2><div id="macs"></div></div>
+        <div class="card"><h2>Macs</h2><div id="macs"></div></div>
         <div class="card"><h2>Mac ↔ server link</h2><div id="link"></div></div>
         <div class="card"><h2>Ingest</h2><div id="ingest"></div></div>
         <div class="card"><h2>Exports (edits)</h2><div id="edits"></div></div>
@@ -217,22 +217,32 @@
       if (m.mac.disk_free_gb != null) { h += row("Mac disk free", num(m.mac.disk_free_gb, "GB")); }
       if (m.mac.load != null) { h += row("Load (1 min)", num(m.mac.load, "", 2)); }
       if (m.version) { h += row("Worker version", esc(m.version)); }
+      var mc = m.machine || {};
+      if (mc.chip || mc.memory_gb) {
+        h += row("Machine", esc([mc.chip, mc.memory_gb ? mc.memory_gb + " GB" : ""].filter(Boolean).join(" · ")));
+      }
+      if (m.takes && m.takes.known) {
+        h += row("Takes", esc(m.takes.yes.join(", ") || "nothing yet"));
+        m.takes.no.forEach(function (x) { h += '<div class="sub">No ' + esc(x.work) + ": needs " + esc(x.needs) + "</div>"; });
+      }
       return '<div class="job">' + h + "</div>";
     }).join("") : '<div class="empty">No Mac has reported in yet.</div>';
 
-    var lk = d.link, m0 = d.macs[0], ml = (m0 && m0.link) || {};
-    $("link").innerHTML =
-      row("Response time", num(ml.rtt_ms != null ? ml.rtt_ms : latest(lk.rtt_ms), "ms", 1)) +
-      row("Download to Mac", num(ml.down_mbps != null ? ml.down_mbps : latest(lk.down_mbps), "Mbps")) +
-      row("Upload to NAS", num(ml.up_mbps != null ? ml.up_mbps : latest(lk.up_mbps), "Mbps")) +
-      row("Footage read", ml.read_MBps != null || latest(lk.read_MBps) != null
-          ? num(ml.read_MBps != null ? ml.read_MBps : latest(lk.read_MBps), "MB/s") : "<span class=sub>measured while indexing</span>") +
-      row("Proxy upload", ml.upload_MBps != null || latest(lk.upload_MBps) != null
-          ? num(ml.upload_MBps != null ? ml.upload_MBps : latest(lk.upload_MBps), "MB/s") : "<span class=sub>measured while indexing</span>") +
-      '<div id="c-speed" style="margin-top:10px"></div><div id="c-rtt" style="margin-top:8px"></div>';
-    chart($("c-speed"), "Speed test, last 6 h (Mbps)", [{ name: "Download", color: "var(--s1)", points: lk.down_mbps },
-                         { name: "Upload", color: "var(--s2)", points: lk.up_mbps }], "Mbps", now);
-    chart($("c-rtt"), "Response time, last 6 h (ms)", [{ name: "Response time", color: "var(--s1)", points: lk.rtt_ms }], "ms", now);
+    // One block per Mac, each with its own graphs (with one Mac it looks as before).
+    var several = d.macs.length > 1, links = d.links || {};
+    var blocks = (d.macs.length ? d.macs : [null]).map(function (m, i) {
+      return { m: m, i: i, lk: (m && links[m.name]) || (several ? {} : d.link), ml: (m && m.link) || {} };
+    });
+    $("link").innerHTML = blocks.map(function (b) {
+      return (several ? '<div style="margin-top:' + (b.i ? 16 : 0) + 'px;color:var(--ink);font-weight:600">' +
+        esc(b.m.name) + "</div>" : "") + linkRows(b.lk, b.ml, b.i);
+    }).join("");
+    blocks.forEach(function (b) {
+      var lk = b.lk;
+      chart($("c-speed-" + b.i), "Speed test, last 6 h (Mbps)", [{ name: "Download", color: "var(--s1)", points: lk.down_mbps || [] },
+                           { name: "Upload", color: "var(--s2)", points: lk.up_mbps || [] }], "Mbps", now);
+      chart($("c-rtt-" + b.i), "Response time, last 6 h (ms)", [{ name: "Response time", color: "var(--s1)", points: lk.rtt_ms || [] }], "ms", now);
+    });
 
     var ing = d.ingest, pool = ing.pool || { clips: 0, indexed: 0 };
     var pct = pool.clips ? Math.round(pool.indexed / pool.clips * 100) : 0;
@@ -268,6 +278,17 @@
         ' <span class="chip">' + esc(j.kind) + "</span></td><td>" + (ok ? "✓ Done" : "✕ Needs a look" +
         (j.error ? '<div class="sub">' + esc(j.error) + "</div>" : "")) + "</td></tr>";
     }).join("") : '<tr><td colspan="3" class="empty">Nothing finished yet.</td></tr>';
+  }
+
+  function linkRows(lk, ml, i) {
+    return row("Response time", num(ml.rtt_ms != null ? ml.rtt_ms : latest(lk.rtt_ms), "ms", 1)) +
+      row("Download to Mac", num(ml.down_mbps != null ? ml.down_mbps : latest(lk.down_mbps), "Mbps")) +
+      row("Upload to NAS", num(ml.up_mbps != null ? ml.up_mbps : latest(lk.up_mbps), "Mbps")) +
+      row("Footage read", ml.read_MBps != null || latest(lk.read_MBps) != null
+          ? num(ml.read_MBps != null ? ml.read_MBps : latest(lk.read_MBps), "MB/s") : "<span class=sub>measured while indexing</span>") +
+      row("Proxy upload", ml.upload_MBps != null || latest(lk.upload_MBps) != null
+          ? num(ml.upload_MBps != null ? ml.upload_MBps : latest(lk.upload_MBps), "MB/s") : "<span class=sub>measured while indexing</span>") +
+      '<div id="c-speed-' + i + '" style="margin-top:10px"></div><div id="c-rtt-' + i + '" style="margin-top:8px"></div>';
   }
 
   function meter(f, what) {

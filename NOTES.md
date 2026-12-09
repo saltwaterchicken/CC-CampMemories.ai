@@ -14,6 +14,14 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 - **Docs:** the compose.yaml step needed a picture and plainer wording ("left and right" didn't help). `docs/install.md` now has a picture (`docs/images/compose-yaml.png`), a filled-in example and a table of values. Not committed yet.
 - **Models in use today:** Whisper (`whisper-large-v3-turbo`, speech to text) and SigLIP (`siglip-base-patch16-224`, what's in the picture). No LLM: edits come from the rule-based planner, and a local LLM would later replace it, producing the same `edl.json`.
 
+**Several Macs: built 2026-12-09** (`docs/more-macs.md`, `nas-agent/.../matching.py`). The user asked whether idle computers on the network could help.
+- The queue already let any number of Macs pull jobs (leases, one variant of a video at a time, clips rebuilt from the server's analysis). What was missing was matching jobs to what each Mac can do.
+- **Caps:** the worker sends `caps` with each claim and report: `can` (speech = MLX Whisper, vision = SigLIP, subjects = Apple Vision, edits = an edits folder) and `machine` (chip, memory, cores). The server picks the first waiting job, in the usual order, that the Mac can do in full.
+- **Indexing needs Whisper and SigLIP** by default (`CAMPMEMORIES_INDEX_NEEDS`), because a clip indexed without them never gets speech or picture search. Edits need an edits folder, plus Apple Vision for vertical/Export both, and SigLIP when there's a Prompt. Older workers (no caps) take anything.
+- **Pages:** live page lists each Mac with chip, memory and what it takes, and each Mac's own link graphs (they were mixed into one line). A warning when waiting work has no connected Mac that can do it. Server page: a **Macs** card (replacing "Wake the Mac") with Forget for offline Macs.
+- **Wake-on-LAN:** `CAMPMEMORIES_MAC_ADDRESS` takes several addresses; all are woken.
+- **Not done:** Windows/Linux workers (the worker needs VideoToolbox, Apple Vision, MLX). The best use for them would be 540p proxies, which means splitting indexing into two jobs. Not tested with two real Macs yet.
+
 **Done 2026-12-08:**
 - **Stray `prototype/:8750`** deleted (a one-line log from a mistyped command).
 - **"Needs a look" for indexing jobs:** after each scan, failed (or set-aside) indexing jobs whose clip is missing are cleared; if the file comes back, the pool queues it again. Waiting and running jobs are left alone, because a clip being moved is briefly missing between scans (a first version cleared those and broke a move test). A new **dismissed** state ("set aside" on the page): not a problem, not queued again, still retryable (`POST /api/jobs/<id>/dismiss`). The server page shows a **Needs a look** card, only when there's something in it, with Try again and Dismiss.
