@@ -5,6 +5,15 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+**Summer pilot: the platform's own NAS (decided 2026-12-10).** A small 2-bay NAS running Unraid replaces the test NAS for the season. Details of the hardware are in `CLAUDE.local.md`.
+- **Roles:** the camp's archive NAS keeps the originals and years of history; CampMemories never touches it. This season's footage is *copied* to the platform's NAS, which runs the server, the catalog and the edits, as the test NAS does now. Selected outputs are copied back to the archive. At season's end the platform's NAS is wiped for the next season.
+- **Disks:** two hard drives in Unraid's array with parity (with two disks that's effectively a mirror): half the space, and a dead disk causes no interruption. A season is under 4 TB, so it fits. Unraid's array doesn't stripe, with or without parity: each file sits on one disk, so reads run at one disk's speed, which is plenty (one Mac indexing reads about 80 MB/s).
+- **SSDs:** a small one for app data (catalog, Docker), backed up nightly to the array; a larger one for the edits share and each day's new footage, with Unraid's mover scheduled to finish before the Macs wake (23:00). The big start-of-season copy goes straight to the array.
+- **Memory:** 16 GB (stock is 8 GB). The server uses about 50 MB (one reading, with the full catalog loaded) and Unraid 1-2 GB; the Macs read each clip once, so extra memory as file cache helps little. 32 GB was dropped as overkill; the dashboard during the pilot will show whether even 16 GB is used.
+- **Why keep the 1 TB SSD:** the one change that would make the NAS do media work is making the 540p proxies there with the chip's hardware video engine (Quick Sync), leaving the Macs only the AI. The SSD would be its working area. That breaks two rules (the NAS never transcodes; nothing depends on Quick Sync), so it's an experiment to decide on during the pilot, not a plan.
+- **Season wipe:** keep that season's catalog file on the archive first. It holds all the analysis, for PI to learn from past seasons later.
+- **Notes to take during the pilot:** copy-in time, mover timing against the nightly run, how full the SSDs get, disk and link speeds on the live page.
+
 **Platform intelligence (PI) planning session: notes from 2026-12-09.** Talk first, no code. The first edits from the beta Mac weren't great; that's expected, since the planner is still rule-based (edit quality was parked on 12-02).
 - **The term:** "platform intelligence" (PI) means everything that judges footage: Whisper, SigLIP, Apple Vision, the rules, and any AI model added later, at ingest or at edit time.
 - **The split:**
