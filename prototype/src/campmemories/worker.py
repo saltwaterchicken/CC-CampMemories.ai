@@ -32,6 +32,8 @@ import json
 import os
 import platform
 import re
+import resource
+import signal
 import shutil
 import socket
 import subprocess
@@ -59,7 +61,14 @@ LAYERS_VERSION = 1
 
 
 class ServerError(Exception):
-    pass
+    def __init__(self, msg: str, status: int | None = None):
+        super().__init__(msg)
+        self.status = status
+
+
+class JobTakenBack(BaseException):
+    """The server gave this job to another Mac (no progress here for too long, or handed on from the page).
+    A BaseException, so the job's own error handling doesn't swallow it; the worker loop catches it."""
 
 
 @dataclass
@@ -82,7 +91,7 @@ class Server:
                 msg = json.loads(e.read()).get("error", "")
             except ValueError:
                 msg = ""
-            raise ServerError(f"{method} {path}: {e.code} {msg}".strip()) from None
+            raise ServerError(f"{method} {path}: {e.code} {msg}".strip(), e.code) from None
         except (urllib.error.URLError, OSError) as e:
             raise ServerError(f"can't reach the server at {self.url}: {getattr(e, 'reason', e)}") from None
 
@@ -387,27 +396,79 @@ class _NoReport:
     def measured(self, *a): pass
 
 
+def progress_mark() -> str:
+    """What has moved since the job began: ticks (steps logged, video encoded, clips restored) and this
+    process's CPU time in 10 s steps (Whisper and SigLIP run in-process). The server only compares marks:
+    the same mark for long enough means the job is stuck, not slow."""
+    ru = resource.getrusage(resource.RUSAGE_SELF)
+    return f"{A.ticks()}.{int((ru.ru_utime + ru.ru_stime) // 10)}"
+
+
+# The job the main thread is working on, and one the server has taken back. A signal from the heartbeat
+# thread makes the main thread drop it (raising JobTakenBack) wherever it is, even inside a long encode.
+_drop_lock = threading.Lock()
+_current_job: list = [None]
+_drop_job: list = [None]
+
+
+def _on_drop(signum, frame):
+    with _drop_lock:
+        hit = _drop_job[0] is not None and _drop_job[0] == _current_job[0]
+        _drop_job[0] = None
+    if hit:
+        raise JobTakenBack()
+
+
+def install_drop_handler() -> bool:
+    """Call once from the main thread. Returns False where signals can't be used (then a taken-back job
+    simply runs on, and the server refuses its result)."""
+    try:
+        signal.signal(signal.SIGUSR1, _on_drop)
+        return True
+    except (ValueError, AttributeError):
+        return False
+
+
 class Heartbeat:
-    """Keeps the job's claim alive while a long clip is analyzed."""
+    """Keeps the job's claim alive while a long clip is analyzed, and tells the server how far it got.
+    If the server says the job is no longer this Mac's (409), the job is dropped."""
 
     def __init__(self, server: Server, job_id: int, worker: str, every: float):
         self.server, self.job_id, self.worker, self.every = server, job_id, worker, every
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.run, daemon=True)
+        self.main = threading.main_thread().ident
 
     def run(self):
         while not self.stop.wait(self.every):
             try:
-                self.server.call("POST", f"/api/jobs/{self.job_id}/heartbeat", {"worker": self.worker})
+                self.server.call("POST", f"/api/jobs/{self.job_id}/heartbeat",
+                                 {"worker": self.worker, "progress": progress_mark()})
             except ServerError as e:
+                if e.status == 409:
+                    print(f"  ! the server gave job {self.job_id} to another Mac (no progress here for too long, "
+                          "or handed on from the server page); dropping it", flush=True)
+                    with _drop_lock:
+                        if _current_job[0] != self.job_id:
+                            return
+                        _drop_job[0] = self.job_id
+                    try:
+                        signal.pthread_kill(self.main, signal.SIGUSR1)
+                    except (OSError, AttributeError, ValueError):
+                        pass
+                    return
                 A.log(f"heartbeat: {e}")
 
     def __enter__(self):
+        with _drop_lock:
+            _current_job[0] = self.job_id
         self.thread.start()
         return self
 
     def __exit__(self, *exc):
         self.stop.set()
+        with _drop_lock:
+            _current_job[0] = None
 
 
 def run_job(job: dict, server: Server, worker: str, shares: dict[str, Path], catalog: Catalog,
@@ -498,6 +559,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
             if have is None:
                 restore_clip(server, c["fp"], src, catalog, cache_root)
                 restored += 1
+                A.tick()
             elif have["path"] != str(src):
                 catalog.update_path(c["fp"], str(src))
             # The server reads drone tags, and keywords and stars (CC Media Sherpa, Premiere) from the files
@@ -655,6 +717,8 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
     has = [n for k, n in names.items() if caps["can"][k]]
     print(f"  this Mac has: {', '.join(has) or 'none of Whisper, SigLIP, Apple Vision'}; the server hands it only "
           "jobs it can do in full", flush=True)
+    if threading.current_thread() is threading.main_thread():
+        install_drop_handler()
     args = (server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out, caps)
     if not report_every:
         return _work(*args, _NoReport())
@@ -702,6 +766,8 @@ def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, l
                 else:
                     rep.done.append(run_job(job, server, worker, shares, catalog, cache_root, cfg, transcribe, lease,
                                             reporter))
+        except JobTakenBack:
+            print(f"  · job {job['id']} is with another Mac now; moving on", flush=True)
         except Exception as e:  # noqa: BLE001 - one bad clip must not stop the night
             msg = f"{type(e).__name__}: {e}"
             print(f"  ! {msg}", flush=True)

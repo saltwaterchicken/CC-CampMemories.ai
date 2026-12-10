@@ -22,8 +22,38 @@ AUDIO_VERSION = 1
 SPEECH_VERSION = 1
 
 
+_ticks = [0]
+
+
+def tick() -> None:
+    """Something moved on (a step logged, a stretch of video encoded, a clip restored). The worker sends the
+    count with its heartbeat, so the server can tell a slow job from a stuck one."""
+    _ticks[0] += 1
+
+
+def ticks() -> int:
+    return _ticks[0]
+
+
 def log(msg: str) -> None:
+    tick()
     print(f"  · {msg}", flush=True)
+
+
+def run_ticking(cmd: list[str]) -> None:
+    """subprocess.run(cmd, check=True) for an ffmpeg command, ticking as it reports progress, so a long encode
+    (an hour of 4K) counts as moving. The encode is stopped if this thread is interrupted."""
+    cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as p:
+        try:
+            for line in p.stdout:
+                if line.startswith("out_time_us="):
+                    tick()
+        except BaseException:
+            p.kill()
+            raise
+    if p.returncode:
+        raise subprocess.CalledProcessError(p.returncode, cmd)
 
 
 # --- proxy -------------------------------------------------------------------
@@ -57,7 +87,7 @@ def make_proxy(src: Path, info: Probe, cache: ClipCache, cfg: Config, quiet: boo
     ]
     if wav is not None:
         cmd += ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)]
-    subprocess.run(cmd, check=True)
+    run_ticking(cmd)
     cache.save("proxy", PROXY_VERSION, {"proxy": proxy.name, "wav": wav.name if wav else None})
     return proxy, wav
 

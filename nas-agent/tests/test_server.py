@@ -876,3 +876,85 @@ def test_index_needs_and_several_wake_addresses():
     assert Settings.from_env({"CAMPMEMORIES_MAC_ADDRESS": "aa:bb:cc:dd:ee:01"}).mac_addresses() == ["aa:bb:cc:dd:ee:01"]
     with pytest.raises(ValueError):
         Settings.from_env({"CAMPMEMORIES_MAC_ADDRESS": "aa:bb:cc:dd:ee:01, not-a-mac"})
+
+
+def test_stalled_jobs_go_to_another_mac(env):
+    footage, s, store, scan = env
+    jid = store.add_job("edit", None, {"title": "Stuck"}, 0)
+    store.add_job("edit", None, {"title": "Later"}, 0)
+
+    # A job whose Mac keeps checking in but makes no progress goes back to the queue, and not to that Mac
+    j = store.claim("slow-mac", 600, 100)
+    assert j["id"] == jid
+    store.heartbeat(jid, "slow-mac", 600, 300, "5.1")
+    store.heartbeat(jid, "slow-mac", 600, 500, "9.1")           # moved on: progress at 500
+    store.heartbeat(jid, "slow-mac", 600, 1300, "9.1")          # same mark: no progress since 500
+    assert store.release_stalled(1350, 900) == []               # 850 s: not yet
+    assert store.release_stalled(1401, 900) == [{"id": jid, "worker": "slow-mac", "state": "queued"}]
+    j = store.job(jid)
+    assert j["state"] == "queued" and json.loads(j["skip"]) == ["slow-mac"] and "No progress on slow-mac" in j["error"]
+    with pytest.raises(PermissionError):                       # its next heartbeat: 409, and the Mac drops it
+        store.heartbeat(jid, "slow-mac", 600, 1402, "9.1")
+
+    no_one_else = lambda row: False
+    someone_else = lambda row: True
+    later = store.claim("slow-mac", 600, 1410, others_can=someone_else)
+    assert later["id"] == jid + 1                              # it gets other work, not the job it stalled on
+    store.complete(later["id"], "slow-mac", {}, 1411)
+    assert store.claim("slow-mac", 600, 1412, others_can=someone_else) is None
+    assert store.claim("fast-mac", 600, 1420)["id"] == jid     # another Mac takes the stuck one
+    store.hand_on(jid, 1430)                                   # from the page: hand it on again
+    j = store.job(jid)
+    assert j["state"] == "queued" and json.loads(j["skip"]) == ["slow-mac", "fast-mac"] and "page" in j["error"]
+    with pytest.raises(PermissionError):
+        store.hand_on(jid, 1431)                               # only a running job can be handed on
+
+    # With no other Mac able to take it, a Mac it stalled on may have it again
+    assert store.claim("slow-mac", 600, 1440, others_can=someone_else) is None
+    assert store.claim("slow-mac", 600, 1450, others_can=no_one_else)["id"] == jid
+
+    # An older worker sends no progress mark: every heartbeat counts, so it's never taken for stalled
+    store.heartbeat(jid, "slow-mac", 600, 2000)
+    store.heartbeat(jid, "slow-mac", 600, 2500)
+    assert store.release_stalled(2600, 900) == []
+
+    # Stalling three times holds it for a look; Try again clears the record
+    for k in range(2):  # it stalled once already (handing on from the page doesn't count)
+        t = 10000 * (k + 1)
+        assert store.claim("slow-mac", 600, t, others_can=no_one_else)["id"] == jid
+        store.heartbeat(jid, "slow-mac", 600, t + 1, "1.0")
+        assert store.release_stalled(t + 500, 300)[0]["state"] == ("review" if k == 1 else "queued")
+    j = store.job(jid)
+    assert j["state"] == "review" and j["stalls"] == 3 and "Stalled 3 times" in j["error"]
+    store.retry(jid, 40001)
+    j = store.job(jid)
+    assert j["state"] == "queued" and j["skip"] is None and j["stalls"] == 0
+    assert store.release_stalled(50000, 0) == []                 # 0 turns stall detection off
+
+
+def test_run_on_one_mac_and_hand_on_from_the_page(env):
+    footage, s, store, scan = env
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    for w in ("mini", "big"):
+        app.handle("POST", "/api/workers/report", {}, {"worker": w, "status": "idle", "caps": FULL})
+    with pytest.raises(Exception):
+        app.add_edit({}, {"title": "x", "run_on": "a-mac-never-seen"})
+    app.add_edit({}, {"title": "Mini only", "run_on": "mini"})
+    assert app.edits({}, {})["edits"][0]["run_on"] == "mini"
+
+    def claim(w):
+        return app.handle("POST", "/api/jobs/claim", {}, {"worker": w, "kinds": ["edit"], "caps": FULL})["job"]
+
+    assert claim("big") is None                                 # not for this Mac
+    j = claim("mini")
+    assert j["params"]["title"] == "Mini only"
+    app.handle("POST", f"/api/jobs/{j['id']}/handon", {}, {})   # Start again: Run on keeps it on the same Mac
+    assert claim("big") is None and claim("mini")["id"] == j["id"]
+
+    app.add_edit({}, {"title": "Any"})
+    j = claim("big")
+    app.handle("POST", f"/api/jobs/{j['id']}/handon", {}, {})
+    assert claim("big") is None                                 # mini is connected and can take it
+    assert claim("mini")["id"] == j["id"]
+    with pytest.raises(Exception):
+        app.handle("POST", f"/api/jobs/{j['id']}/heartbeat", {}, {"worker": "big", "progress": "1.0"})

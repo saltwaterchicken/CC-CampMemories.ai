@@ -289,3 +289,38 @@ def test_capabilities_say_what_this_mac_can_do(tmp_path):
     m = caps["machine"]
     assert m["cores"] > 0 and m["arch"] and m.get("memory_gb", 1) > 0
     json.dumps(caps)  # it travels in every claim
+
+
+def test_progress_marks_and_dropping_a_job_taken_back(tmp_path):
+    import shutil
+    import time as _time
+
+    import pytest as _pytest
+
+    from campmemories import analyze as A
+    from campmemories import worker as W
+
+    m0 = W.progress_mark()
+    A.tick()
+    assert W.progress_mark() != m0                       # a tick is progress
+
+    if shutil.which("ffmpeg"):                           # an encode ticks as it goes
+        before = A.ticks()
+        A.run_ticking(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25",
+                       "-f", "null", "-"])
+        assert A.ticks() > before
+
+    class Gone:  # a server that has given the job to another Mac
+        def call(self, method, path, body=None):
+            assert body["progress"]
+            raise W.ServerError("POST heartbeat: 409 not yours", 409)
+
+    assert W.install_drop_handler()
+    with _pytest.raises(W.JobTakenBack):
+        with W.Heartbeat(Gone(), 7, "mac", every=0.05):
+            for _ in range(200):                         # stands in for a long step
+                _time.sleep(0.01)
+    # Outside a job, a late signal is ignored
+    W._drop_job[0] = 7
+    W._on_drop(None, None)
+    assert W._drop_job[0] is None

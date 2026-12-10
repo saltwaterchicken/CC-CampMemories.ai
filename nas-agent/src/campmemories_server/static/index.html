@@ -174,6 +174,10 @@
         <label>Interpreter
           <select id="e-interp"><option value="simple">Simple: phrases and start/end</option></select>
           <span class="note" style="margin:0">How the prompt is read. Local and cloud language models will be added here.</span></label>
+        <label>Run on
+          <select id="e-runon"><option value="">Any Mac</option></select>
+          <span class="note" style="margin:0">Any Mac: whichever free Mac can do it, and a stuck one is replaced. One Mac:
+            only that Mac makes it, and it waits for that Mac.</span></label>
         <div class="wide"><div class="note" style="margin:0 0 6px">Source footage: tick the folders this video should use
           (subfolders included), or the whole pool. Only pooled footage is shown; add more under Add footage.
           Clips are used once they're indexed ("ready").</div>
@@ -610,7 +614,7 @@
   }
 
   // --- tonight's videos --------------------------------------------------------------------
-  var STATE = { queued: "waiting", running: "making now", done: "done", review: "failed twice" };
+  var STATE = { queued: "waiting", running: "making now", done: "done", review: "needs a look" };
   function renderEdits(list) {
     var el = $("edits");
     el.textContent = "";
@@ -623,7 +627,7 @@
       meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") +
         (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
         (g.keywords && g.keywords.length ? " · only clips tagged " + g.keywords.map(function (k) { return "#" + tagToken(k); }).join(", ") : "") +
-        (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
+        (g.run_on ? " · on " + g.run_on + " only" : "") + (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
         " · queued " + fmtWhen(g.created);
       box.appendChild(meta);
       var vs = document.createElement("div"); vs.className = "variants";
@@ -645,7 +649,14 @@
         }
         else if (v.state === "review" && v.error) { where.textContent = v.error; where.className = "where warn"; }
         else if (v.state === "running" && v.worker) { where.textContent = "on " + v.worker; }
+        else if (v.state === "queued" && v.error) { where.textContent = v.error; where.className = "where warn"; }
         row.appendChild(where);
+        if (v.state === "running") {   // stuck? let another Mac have it (with Run on, the same Mac starts it again)
+          var h = document.createElement("button"); h.className = "linkbtn"; h.type = "button";
+          h.textContent = g.run_on ? "Start again" : "Hand to another Mac";
+          h.addEventListener("click", function () { api("/api/jobs/" + v.id + "/handon", "POST").then(refresh); });
+          row.appendChild(h);
+        }
         if (v.state === "queued" || v.state === "review") {
           var x = document.createElement("button"); x.className = "linkbtn"; x.type = "button";
           x.textContent = v.state === "review" ? "Try again" : "Cancel";
@@ -694,7 +705,8 @@
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
         music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value, drone_max: drone,
-        edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value });
+        edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value,
+        run_on: $("e-runon").value || null });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
       $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); showShape(); srcTree.draw(); refresh();
@@ -746,7 +758,19 @@
   }
 
   // --- the Macs that work for this server, and what each takes -----------------------------------
+  function renderRunOn(list) {   // the Run on choices: any Mac, or one that has reported in
+    var sel = $("e-runon"), keep = sel.value;
+    sel.textContent = "";
+    var any = document.createElement("option"); any.value = ""; any.textContent = "Any Mac"; sel.appendChild(any);
+    list.forEach(function (w) {
+      var o = document.createElement("option"); o.value = w.name;
+      o.textContent = w.name + (w.online ? "" : " (offline)"); sel.appendChild(o);
+    });
+    sel.value = list.some(function (w) { return w.name === keep; }) ? keep : "";
+  }
+
   function renderWorkers(list) {
+    renderRunOn(list);
     var el = $("workers");
     el.textContent = "";
     if (!list.length) {

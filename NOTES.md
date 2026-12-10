@@ -66,6 +66,12 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 - **Wake-on-LAN:** `CAMPMEMORIES_MAC_ADDRESS` takes several addresses; all are woken.
 - **Not done:** Windows/Linux workers (the worker needs VideoToolbox, Apple Vision, MLX). The best use for them would be 540p proxies, which means splitting indexing into two jobs. Not tested with two real Macs yet.
 
+**Stuck jobs go to another Mac, and Run on: built 2026-12-10.** The user saw an edit sit at "making now" on a Mac far from the NAS, and restarting everything didn't clear it.
+- **Why:** a job was only taken back when its Mac stopped checking in for 30 min (the lease), counted from the last check-in; restarting the NAS didn't reset it. A Mac that's on but stuck kept checking in, so its job was never taken back.
+- **Now:** the lease is 10 min. The heartbeat carries a progress mark: steps logged, ffmpeg progress on proxies and renders, clips restored for an edit, and the process's CPU time in 10 s steps (Whisper and SigLIP run in-process). A mark unchanged for 15 min sends the job back to the queue; it isn't given to the stuck Mac again while another connected Mac can take it; 3 stalls hold it under Needs a look. The stuck Mac's next heartbeat gets 409 and it drops the job at once, even mid-encode (a signal to its main thread). Older workers send no mark and are never taken for stalled.
+- **Page:** "Hand to another Mac" beside a video being made; **Run on** (any Mac, or one) per video, where Start again keeps it on that Mac. A handed-on job shows why.
+- **Not checked yet:** on the real Macs. A single step that does nothing visible for 15 min could still be taken for stuck (the CPU time should cover it; watch for false hand-offs).
+
 **Keywords in the Prompt: built 2026-12-09.** The user wanted the tags visible and in one field with the Prompt.
 - The **Only clips tagged** box is gone. Under the Prompt, every keyword on pooled clips is a chip with its clip count (40 shown, then "+N more"); click or drag one in and it becomes `#tag` (`#color-war` for "Color War"; spaces, hyphens, underscores and case don't matter).
 - A `#tag` steers like a phrase: moments of clips with that tag match it fully ("start on #sunset", "lots of #waterfront"). With words beside it ("kids jumping at #waterfront"), the words are matched by picture and speech, only in tagged clips. For first and last, among equally strong matches the best-scoring moment wins.

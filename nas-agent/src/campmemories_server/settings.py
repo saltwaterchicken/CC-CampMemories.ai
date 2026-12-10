@@ -33,7 +33,8 @@ class Settings:
     token: str = ""
     scan_interval_s: float = 60.0
     settle_s: float = 30.0            # a file must stay the same size this long before it's indexed (copies in progress)
-    lease_s: float = 1800.0           # a claimed job returns to the queue if the Mac stops checking in for this long
+    lease_s: float = 600.0            # a claimed job returns to the queue if the Mac stops checking in for this long
+    stall_s: float = 900.0            # ... or if it checks in but reports no progress for this long (0 = never)
     max_attempts: int = 2             # the plan: failed jobs retry once, then wait for review
     mac_address: str = ""             # the Macs' Ethernet MAC addresses, for Wake-on-LAN (comma-separated)
     wake_at: str = ""                 # "23:00": wake the Mac daily at this local time if jobs are waiting
@@ -74,6 +75,7 @@ class Settings:
         s.scan_interval_s = float(e.get("CAMPMEMORIES_SCAN_INTERVAL", s.scan_interval_s))
         s.settle_s = float(e.get("CAMPMEMORIES_SETTLE", s.settle_s))
         s.lease_s = float(e.get("CAMPMEMORIES_LEASE", s.lease_s))
+        s.stall_s = float(e.get("CAMPMEMORIES_STALL", s.stall_s))
         s.mac_address = e.get("CAMPMEMORIES_MAC_ADDRESS", "").strip()
         s.wake_at = e.get("CAMPMEMORIES_WAKE_AT", "").strip()
         s.wake_broadcast = e.get("CAMPMEMORIES_WAKE_BROADCAST", s.wake_broadcast).strip()

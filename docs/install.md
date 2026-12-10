@@ -292,7 +292,7 @@ The prompt and description are saved with each video, but they don't steer the c
 - **Warning triangle:** something needs a look, such as a share that isn't mounted, the server out of reach, or the worker stopped. The menu says which.
 
 **The menu:**
-- **Pause the worker / Resume the worker:** pausing stops it at once. A job it had goes back to the queue.
+- **Pause the worker / Resume the worker:** pausing stops it at once. A job it had goes back to the queue within 10 minutes, for any Mac.
 - **Open server page**, **Open live page**, **Show the worker's log**.
 - **Setup…:** change the server, shares, edits folder or name, then **Save and restart the worker**.
 - **Quit:** the worker keeps running. Only the menu, and remounting the shares, stop.

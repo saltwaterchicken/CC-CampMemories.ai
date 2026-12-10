@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 from xml.sax.saxutils import quoteattr
 
+from . import analyze as A
 from .config import Config
 from .media import Probe
 
@@ -93,18 +94,27 @@ def render(edl: dict, out: Path, cfg: Config, progress=None) -> None:
     total = max(0.1, float(edl.get("length") or 0))
     cmd[1:1] = ["-progress", "pipe:1", "-nostats"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as p:
-        last = 0.0
-        for line in p.stdout:
-            if line.startswith("out_time_us="):
-                try:
-                    done = int(line.split("=", 1)[1]) / 1e6
-                except ValueError:
-                    continue
-                if time.monotonic() - last >= 3:
-                    last = time.monotonic()
-                    progress(min(1.0, done / total))
+        try:
+            _follow(p, total, progress)
+        except BaseException:  # e.g. the server took the job back: stop the encode rather than wait for it
+            p.kill()
+            raise
     if p.returncode:
         raise subprocess.CalledProcessError(p.returncode, cmd)
+
+
+def _follow(p, total: float, progress) -> None:
+    last = 0.0
+    for line in p.stdout:
+        if line.startswith("out_time_us="):
+            A.tick()
+            try:
+                done = int(line.split("=", 1)[1]) / 1e6
+            except ValueError:
+                continue
+            if time.monotonic() - last >= 3:
+                last = time.monotonic()
+                progress(min(1.0, done / total))
 
 
 def _music_mix(edl: dict, music_input: int, cfg: Config) -> list[str]:

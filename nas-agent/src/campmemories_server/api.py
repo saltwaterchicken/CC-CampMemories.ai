@@ -25,7 +25,10 @@ POST /api/jobs                            {"kind": "edit", "params": {...}}  edi
 POST /api/jobs/claim                      {"worker": "studio-mac", "kinds": ["index"], "caps": {...}} -> job or null
                                           With several Macs, each gets only jobs it can do in full (caps
                                           {"can": {"speech", "vision", "subjects", "edits"}}; none sent = any job)
-POST /api/jobs/<id>/heartbeat             {"worker": ...}  keeps the claim while working
+POST /api/jobs/<id>/heartbeat             {"worker": ..., "progress": "<mark>"}  keeps the claim while working; a
+                                          job whose mark doesn't change for CAMPMEMORIES_STALL goes to another Mac
+                                          (the old Mac's next heartbeat gets 409 and drops it)
+POST /api/jobs/<id>/handon                takes a running job from its Mac for another one (the page's button)
 POST /api/jobs/<id>/complete              {"worker": ..., "results": {"<layer>": {"version": ..., "data": ...}}}
                                           index jobs: the results are also written to .cc-index beside the clip
 POST /api/jobs/<id>/fail                  {"worker": ..., "error": "..."}  retried once, then "review"
@@ -39,7 +42,8 @@ POST /api/edits                           {"title", "description", "prompt", "le
                                            "edit_for": "horizontal"|"vertical", "export_both": bool,
                                            "keywords": [...] (only clips tagged with any of them; "only #tag"
                                            in the prompt adds to these),
-                                           "interpreter": "simple" (reads the prompt on the Mac)}
+                                           "interpreter": "simple" (reads the prompt on the Mac),
+                                           "run_on": a Mac's worker name, or null for any Mac}
                                            Clips rated as rejects (-1 stars) are never used.
 GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: keywords on pooled clips
                                            one job per variant; every video's A runs before any B, and one variant
@@ -153,6 +157,7 @@ class App:
             ("POST", re.compile(r"/api/jobs/(\d+)/fail"), self.fail),
             ("POST", re.compile(r"/api/jobs/(\d+)/retry"), self.retry),
             ("POST", re.compile(r"/api/jobs/(\d+)/dismiss"), self.dismiss),
+            ("POST", re.compile(r"/api/jobs/(\d+)/handon"), self.hand_on),
             ("POST", re.compile(r"/api/jobs/(\d+)/cancel"), self.cancel),
             ("GET", re.compile(r"/api/edits"), self.edits),
             ("POST", re.compile(r"/api/edits"), self.add_edit),
@@ -182,6 +187,7 @@ class App:
     # --- routes ----------------------------------------------------------------------
 
     def status(self, query, body):
+        self._sweep()
         return {"version": __version__, "api": API_VERSION, "catalog": self.store.counts(),
                 "folders": [str(p) for p in self.settings.roots()], "workers": self._workers(),
                 **self.status_extra()}
@@ -279,8 +285,17 @@ class App:
         def can_do(kind, params):
             return matching.can_do(caps, kind, params, need)
 
-        job = self.store.claim(self._worker(body), self.settings.lease_s, now(), body.get("kinds"),
-                               can_do if matching.has(caps) is not None else None)
+        me = self._worker(body)
+        self._sweep()
+
+        def others_can(row) -> bool:
+            """Whether a connected Mac other than this one, and not one the job stalled on, could take it."""
+            skip = set(json.loads(row["skip"] or "[]"))
+            return any(w["name"] != me and w["name"] not in skip and w["online"]
+                       and matching.can_do(w["caps"], row["kind"], row["params"], need) for w in self._macs())
+
+        job = self.store.claim(me, self.settings.lease_s, now(), body.get("kinds"),
+                               can_do if matching.has(caps) is not None else None, others_can)
         if job is not None:
             job["clip"] = self.store.clip(job["fp"]) if job["fp"] else None
             job["params"] = json.loads(job["params"]) if job.get("params") else {}
@@ -315,8 +330,27 @@ class App:
 
     def heartbeat(self, job_id, query, body):
         w = self._worker(body)
-        self._job_call(lambda: self.store.heartbeat(int(job_id), w, self.settings.lease_s, now()), job_id)
+        progress = body.get("progress")
+        progress = str(progress)[:200] if progress is not None else None
+        self._sweep()
+        self._job_call(lambda: self.store.heartbeat(int(job_id), w, self.settings.lease_s, now(), progress), job_id)
         return {"ok": True}
+
+    def _sweep(self) -> None:
+        """Give stalled jobs to another Mac (see Store.release_stalled)."""
+        for r in self.store.release_stalled(now(), self.settings.stall_s):
+            log.warning("job %s: no progress on %s for %.0f min; %s", r["id"], r["worker"], self.settings.stall_s / 60,
+                        "queued for another Mac" if r["state"] == "queued" else "held for review")
+
+    def hand_on(self, job_id, query, body):
+        self._job_call(lambda: self.store.hand_on(int(job_id), now()), job_id)
+        return {"ok": True}
+
+    def _macs(self) -> list[dict]:
+        t = now()
+        return [{"name": w["name"], "caps": w["report"].get("caps"),
+                 "online": t - w["last_seen"] <= ONLINE_S and w["report"].get("status") != "stopped"}
+                for w in self.store.workers()]
 
     def complete(self, job_id, query, body):
         w = self._worker(body)
@@ -415,12 +449,15 @@ class App:
         edit_for = body.get("edit_for") or "horizontal"
         if edit_for not in SHAPES:
             raise ApiError(400, f"edit_for must be one of {', '.join(SHAPES)}")
+        run_on = body.get("run_on") or None
+        if run_on is not None and run_on not in {w["name"] for w in self.store.workers()}:
+            raise ApiError(400, "run_on must be the name of a Mac that has reported in (or empty for any Mac)")
         group = secrets.token_hex(4)
         shared = {"group": group, "title": title[:120], "description": str(body.get("description") or "")[:4000],
                   "prompt": str(body.get("prompt") or "")[:4000], "length": length, "sources": sources,
                   "variants": variants, "music": music, "music_name": str(body.get("music_name") or "")[:200] or None,
                   "camp_sound": camp, "drone_max": drone, "edit_for": edit_for, "keywords": keywords,
-                  "interpreter": interpreter,
+                  "interpreter": interpreter, "run_on": run_on,
                   "export_both": bool(body.get("export_both"))}
         ids = []
         for i in range(variants):
@@ -439,6 +476,7 @@ class App:
                 "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"), "drone_max": p.get("drone_max"),
                 "edit_for": p.get("edit_for") or "horizontal", "export_both": bool(p.get("export_both")),
                 "keywords": p.get("keywords") or [], "interpreter": p.get("interpreter") or "simple",
+                "run_on": p.get("run_on"),
                 "created": j["created"],
                 "variants": []})
             g["created"] = min(g["created"], j["created"])
@@ -481,6 +519,7 @@ class App:
         return {"ok": True}
 
     def live(self, query, body):
+        self._sweep()
         return live_view(self.store, self.settings, self.status_extra(), self.started, now())
 
     def report(self, query, body):

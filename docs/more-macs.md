@@ -62,6 +62,20 @@ says so, and what's missing.
   MLX Whisper). The likely first job for them would be making 540p proxies, which is most of indexing time; that
   would mean splitting indexing into two jobs, and isn't built.
 
+## A Mac that's stuck, or goes off in the night
+
+- **A Mac that goes off, sleeps or loses the network** stops checking in. After **10 minutes** its job goes back to the
+  queue and the next Mac takes it (`CAMPMEMORIES_LEASE`, in seconds).
+- **A Mac that's on but stuck** (a hung network share, say) keeps checking in, so it also says how far it got: steps
+  done, video encoded, clips gathered, and its own working time. If that doesn't move for **15 minutes**, the job goes to
+  another Mac, and the stuck Mac drops it as soon as it hears (`CAMPMEMORIES_STALL`, in seconds; `0` turns this off).
+  A slow Mac is not stuck: any progress at all resets the clock.
+- A job isn't given back to a Mac it got stuck on while another connected Mac can take it. If none can, it goes back
+  rather than waiting forever. After 3 stalls it's held under **Needs a look**.
+- **Hand to another Mac,** beside a video that's being made on the server page, does the same at once.
+- **Run on** (a video setting) keeps a video on one Mac: only that Mac makes it, and it waits for that Mac. Handing it
+  on then means **Start again** on the same Mac. Leave it on **Any Mac** so a stuck Mac is replaced.
+
 ## A Mac that's gone for good
 
 An offline Mac stays on the pages, with a warning, so a crashed worker gets noticed. If it's gone for good, press

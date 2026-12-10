@@ -77,7 +77,8 @@ class Store:
         row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
         old = int(row[0]) if row else SCHEMA_VERSION
         cols = {r[1] for r in db.execute("PRAGMA table_info(jobs)")}
-        for col, kind in (("priority", "INTEGER DEFAULT 0"), ("params", "TEXT"), ("output", "TEXT")):
+        for col, kind in (("priority", "INTEGER DEFAULT 0"), ("params", "TEXT"), ("output", "TEXT"),
+                          ("progress", "TEXT"), ("progress_at", "REAL"), ("skip", "TEXT"), ("stalls", "INTEGER DEFAULT 0")):
             if col not in cols:
                 db.execute(f"ALTER TABLE jobs ADD COLUMN {col} {kind}")
         if old < 2:
@@ -353,13 +354,26 @@ class Store:
     # --- job queue ---------------------------------------------------------------------
 
     def claim(self, worker: str, lease_s: float, now: float, kinds: list[str] | None = None,
-              can_do=None) -> dict | None:
+              can_do=None, others_can=None) -> dict | None:
         """Hand the next waiting job to a worker: indexing before edits, then oldest first. A running job
         whose lease ran out (the Mac slept or crashed) counts as waiting again. Variants of one video go out
         one at a time, so each can steer clear of the moments the ones before it used.
 
         With several Macs, can_do(kind, params) says whether this one can do a job in full (matching.py);
-        jobs it can't do are left for another Mac, and it gets the next one it can."""
+        jobs it can't do are left for another Mac, and it gets the next one it can. A video set to run on
+        one Mac ("run_on") goes only to that Mac. A job taken back from this Mac (it stalled, or was handed
+        on) goes to it again only if others_can(row) says no other connected Mac can take it."""
+
+        def fits(r) -> bool:
+            if can_do is not None and not can_do(r["kind"], r["params"]):
+                return False
+            run_on = (json.loads(r["params"]) if r["params"] else {}).get("run_on")
+            if run_on:
+                return run_on == worker
+            if worker in json.loads(r["skip"] or "[]"):
+                return others_can is not None and not others_can(r)
+            return True
+
         with self.write() as db:
             q = ("SELECT * FROM jobs WHERE (state='queued' OR (state='running' AND lease_until<?)) "
                  "AND NOT (kind='edit' AND EXISTS (SELECT 1 FROM jobs o WHERE o.kind='edit' AND o.id<>jobs.id "
@@ -372,12 +386,12 @@ class Store:
             cur = db.execute(q + " ORDER BY priority, id", args)
             row = None
             while row is None and (batch := cur.fetchmany(200)):
-                row = next((r for r in batch if can_do is None or can_do(r["kind"], r["params"])), None)
+                row = next((r for r in batch if fits(r)), None)
             cur.close()
             if row is None:
                 return None
-            db.execute("UPDATE jobs SET state='running', worker=?, lease_until=?, attempts=attempts+1, updated=? WHERE id=?",
-                       (worker, now + lease_s, now, row["id"]))
+            db.execute("UPDATE jobs SET state='running', worker=?, lease_until=?, attempts=attempts+1, updated=?, "
+                       "progress=NULL, progress_at=? WHERE id=?", (worker, now + lease_s, now, now, row["id"]))
         return self.job(row["id"])
 
     def earlier_variants(self, job: dict) -> list[dict]:
@@ -402,10 +416,52 @@ class Store:
             raise PermissionError(f"job {job_id} is not running for {worker}")
         return row
 
-    def heartbeat(self, job_id: int, worker: str, lease_s: float, now: float) -> None:
+    def heartbeat(self, job_id: int, worker: str, lease_s: float, now: float, progress: str | None = None) -> None:
+        """The Mac is still on the job. `progress` is its progress mark: a new mark counts as progress. An older
+        worker sends none; then every heartbeat counts, as before (no stall detection for it)."""
         with self.write() as db:
-            self._own(db, job_id, worker)
-            db.execute("UPDATE jobs SET lease_until=?, updated=? WHERE id=?", (now + lease_s, now, job_id))
+            row = self._own(db, job_id, worker)
+            moved = progress is None or progress != row["progress"]
+            db.execute("UPDATE jobs SET lease_until=?, updated=?, progress=?, progress_at=? WHERE id=?",
+                       (now + lease_s, now, progress, now if moved else row["progress_at"], job_id))
+
+    def _give_back(self, db, row, why: str, now: float, max_stalls: int | None = None) -> str:
+        skip = json.loads(row["skip"] or "[]")
+        if row["worker"] and row["worker"] not in skip:
+            skip.append(row["worker"])
+        stalls = (row["stalls"] or 0) + (1 if max_stalls else 0)
+        state = "review" if max_stalls and stalls >= max_stalls else "queued"
+        db.execute("UPDATE jobs SET state=?, worker=NULL, lease_until=NULL, progress=NULL, progress_at=NULL, "
+                   "skip=?, stalls=?, error=?, updated=? WHERE id=?",
+                   (state, json.dumps(skip), stalls, why[:2000], now, row["id"]))
+        return state
+
+    def release_stalled(self, now: float, stall_s: float, max_stalls: int = 3) -> list[dict]:
+        """Running jobs whose Mac keeps checking in but has made no progress for stall_s: back to the queue
+        for another Mac (or held for review after max_stalls). The Mac learns at its next heartbeat."""
+        if not stall_s:
+            return []
+        out = []
+        with self.write() as db:
+            for row in db.execute("SELECT * FROM jobs WHERE state='running' AND progress_at IS NOT NULL "
+                                  "AND progress_at < ? AND lease_until >= ?", (now - stall_s, now)).fetchall():
+                why = f"No progress on {row['worker']} for {round(stall_s / 60)} min, so it went to another Mac"
+                state = self._give_back(db, row, why, now, max_stalls)
+                if state == "review":
+                    why = f"Stalled {max_stalls} times (last on {row['worker']}); held for a look"
+                    db.execute("UPDATE jobs SET error=? WHERE id=?", (why, row["id"]))
+                out.append({"id": row["id"], "worker": row["worker"], "state": state})
+        return out
+
+    def hand_on(self, job_id: int, now: float) -> None:
+        """From the page: take a running job from its Mac and let another one have it."""
+        with self.write() as db:
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                raise KeyError(job_id)
+            if row["state"] != "running":
+                raise PermissionError(f"job {job_id} isn't running")
+            self._give_back(db, row, f"Handed on from {row['worker']} on the server page", now)
 
     def complete(self, job_id: int, worker: str, results: dict, now: float) -> None:
         with self.write() as db:
@@ -471,7 +527,8 @@ class Store:
 
     def retry(self, job_id: int, now: float) -> None:
         with self.write() as db:
-            if db.execute("UPDATE jobs SET state='queued', attempts=0, worker=NULL, lease_until=NULL, updated=? "
+            if db.execute("UPDATE jobs SET state='queued', attempts=0, worker=NULL, lease_until=NULL, skip=NULL, "
+                          "stalls=0, updated=? "
                           "WHERE id=? AND state IN ('review','done','dismissed')", (now, job_id)).rowcount == 0:
                 raise KeyError(job_id)
 
