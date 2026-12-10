@@ -80,7 +80,9 @@ struct SetupView: View {
 
             Section {
                 TextField("This Mac's name on the server", text: $name)
-                if ffmpegFound {
+                if Paths.hasBundledFFmpeg {
+                    Label("ffmpeg included", systemImage: "checkmark.circle").foregroundStyle(.green)
+                } else if ffmpegFound {
                     Label("ffmpeg found", systemImage: "checkmark.circle").foregroundStyle(.green)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {

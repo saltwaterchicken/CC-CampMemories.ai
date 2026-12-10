@@ -66,6 +66,14 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 - **Wake-on-LAN:** `CAMPMEMORIES_MAC_ADDRESS` takes several addresses; all are woken.
 - **Not done:** Windows/Linux workers (the worker needs VideoToolbox, Apple Vision, MLX). The best use for them would be 540p proxies, which means splitting indexing into two jobs. Not tested with two real Macs yet.
 
+**ffmpeg comes with the app: built 2026-12-10.** No Mac needs Homebrew now (the slow setup and the VPN failure both started there).
+- `mac-app/ffmpeg/build-ffmpeg.sh` downloads FFmpeg 9.1 from ffmpeg.org (checked by SHA-256) and builds it LGPL-only, static, with VideoToolbox and AudioToolbox and nothing outside macOS (`--disable-autodetect`; the script checks the libraries and that it isn't a GPL build). About 1 min on the M4 Max; ffmpeg and ffprobe are 21 MB each. The app grew to 73 MB (35 MB zipped).
+- Everything the worker asks of ffmpeg is LGPL: h264/hevc_videotoolbox, the built-in aac, and its filters (no `eq`, no x264, no text). iconv is left out (only for subtitle character sets).
+- The app copies ffmpeg and ffprobe to `worker/bin` in Application Support (removing the download mark, or macOS won't run them from the background worker); the worker's PATH looks there before Homebrew.
+- Checked: all 54 Mac tests pass with only this ffmpeg on PATH; a Canon 4K HEVC 4:2:2 clip made the same proxy as Homebrew's ffmpeg, a little faster (6.8 s against 7.5 s for 20 s).
+- Not checked yet: a fresh Mac with no Homebrew at all, and the first CI build of it (about 5-10 min on GitHub's Mac, then cached).
+- Still downloaded at first setup: Python and the worker's packages (from the internet, a few GB), and the AI models on the first clip.
+
 **Stuck jobs go to another Mac, and Run on: built 2026-12-10.** The user saw an edit sit at "making now" on a Mac far from the NAS, and restarting everything didn't clear it.
 - **Why:** a job was only taken back when its Mac stopped checking in for 30 min (the lease), counted from the last check-in; restarting the NAS didn't reset it. A Mac that's on but stuck kept checking in, so its job was never taken back.
 - **Now:** the lease is 10 min. The heartbeat carries a progress mark: steps logged, ffmpeg progress on proxies and renders, clips restored for an edit, and the process's CPU time in 10 s steps (Whisper and SigLIP run in-process). A mark unchanged for 15 min sends the job back to the queue; it isn't given to the stuck Mac again while another connected Mac can take it; 3 stalls hold it under Needs a look. The stuck Mac's next heartbeat gets 409 and it drops the job at once, even mid-encode (a signal to its main thread). Older workers send no mark and are never taken for stalled.

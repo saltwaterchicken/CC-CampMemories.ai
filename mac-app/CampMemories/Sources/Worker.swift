@@ -84,6 +84,18 @@ enum Worker {
         try fm.createDirectory(at: Paths.worker, withIntermediateDirectories: true)
         if fm.fileExists(atPath: Paths.source.path) { try fm.removeItem(at: Paths.source) }
         try fm.copyItem(at: Paths.bundledWorker, to: Paths.source)
+        if Paths.hasBundledFFmpeg {
+            log("Copying ffmpeg…")
+            if fm.fileExists(atPath: Paths.workerBin.path) { try fm.removeItem(at: Paths.workerBin) }
+            try fm.createDirectory(at: Paths.workerBin, withIntermediateDirectories: true)
+            for name in ["ffmpeg", "ffprobe"] {
+                let dest = Paths.workerBin.appending(path: name)
+                try fm.copyItem(at: Paths.bundledBin.appending(path: name), to: dest)
+                // A copy out of a downloaded app keeps the download mark, and macOS would refuse to run it from
+                // the background worker; the app itself was already opened and approved.
+                removexattr(dest.path, "com.apple.quarantine", 0)
+            }
+        }
         try Token.save(token)
 
         log("Setting up Python and the worker's packages (the first time downloads a few GB)…")

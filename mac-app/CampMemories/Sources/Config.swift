@@ -25,9 +25,18 @@ enum Paths {
     static var bundledWorker: URL { resources.appending(path: "worker") }
     static var bundledUV: URL { resources.appending(path: "bin/uv") }
 
-    /// ffmpeg: the app's own copy once it carries one, otherwise Homebrew's.
+    /// The ffmpeg and ffprobe this app carries (an LGPL build, mac-app/ffmpeg/build-ffmpeg.sh).
+    static var bundledBin: URL { resources.appending(path: "ffmpeg") }
+    /// Where the worker finds them: copied out of the app, so the background worker doesn't depend on where the
+    /// app is kept. `campmemories service` puts this folder first on the worker's PATH.
+    static var workerBin: URL { worker.appending(path: "bin") }
+    static var hasBundledFFmpeg: Bool {
+        FileManager.default.isExecutableFile(atPath: bundledBin.appending(path: "ffmpeg").path)
+    }
+
+    /// ffmpeg: the app's own copy, otherwise Homebrew's (a build without one, for development).
     static var ffmpeg: URL? {
-        [resources.appending(path: "bin/ffmpeg"), URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
+        [bundledBin.appending(path: "ffmpeg"), URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg"),
          URL(fileURLWithPath: "/usr/local/bin/ffmpeg")]
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }

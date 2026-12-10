@@ -1,16 +1,17 @@
 #!/bin/bash
 # Builds "CC CampMemories.ai.app", the Mac's menu-bar app (setup, shares, background worker, status).
 #
-# The app carries what the Mac needs besides ffmpeg:
+# The app carries everything the Mac needs, so no Mac needs Homebrew:
 #   - the worker's code (prototype/: pyproject.toml, uv.lock, src), which it installs into Application Support;
 #   - uv, which sets up Python 3.12 and the worker's packages there. It's copied from this Mac's uv (Homebrew's
-#     is a single file that uses only macOS's own libraries; the build checks that), with its licences.
-# ffmpeg still comes from Homebrew for now (brew install ffmpeg).
+#     is a single file that uses only macOS's own libraries; the build checks that), with its licences;
+#   - ffmpeg and ffprobe: an LGPL build from source by mac-app/ffmpeg/build-ffmpeg.sh (built once, then reused
+#     from mac-app/build/ffmpeg), with its licences and where its source is.
 #
 # Usage: mac-app/CampMemories/build.sh [destination folder] [--zip]
 #   default destination: mac-app/build (not in git). Drag the app from there into Applications.
 #   --zip also makes "CC CampMemories.ai.zip" beside it, to copy to another Mac.
-# Needs: Xcode's command-line tools (swiftc), uv.
+# Needs: Xcode's command-line tools (swiftc, clang, make), uv. No Homebrew ffmpeg.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -51,10 +52,20 @@ for f in "$(dirname "$uv")"/../LICENSE*; do [ -f "$f" ] && cp "$f" "$res/license
 ls "$res/licenses/uv" | grep -q . || echo "uv is MIT or Apache-2.0 licensed: https://github.com/astral-sh/uv" \
   > "$res/licenses/uv/README.txt"
 
+echo "Adding ffmpeg…"
+"$repo/mac-app/ffmpeg/build-ffmpeg.sh" "${FFMPEG_BUILD:-$repo/mac-app/build/ffmpeg}"
+ff="${FFMPEG_BUILD:-$repo/mac-app/build/ffmpeg}"
+mkdir -p "$res/ffmpeg" "$res/licenses/ffmpeg"
+cp "$ff/bin/ffmpeg" "$ff/bin/ffprobe" "$res/ffmpeg/"
+codesign --force --sign - "$res/ffmpeg/ffmpeg" "$res/ffmpeg/ffprobe"  # Apple Silicon runs only signed code
+cp "$ff/licenses/"* "$res/licenses/ffmpeg/"
+
 echo "Adding the worker…"
 cp "$repo/prototype/pyproject.toml" "$repo/prototype/uv.lock" "$res/worker/"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$repo/prototype/src" "$res/worker/"
-# The app installs the worker again whenever this changes, i.e. whenever the worker's files change.
+# The ffmpeg version goes in too, so a new ffmpeg also reaches installed Macs.
+cp "$ff/VERSION" "$res/worker/ffmpeg-version"
+# The app installs the worker again whenever this changes, i.e. whenever the worker's files or ffmpeg change.
 (cd "$res/worker" && find . -type f -not -name .stamp | LC_ALL=C sort | xargs shasum | shasum | cut -c1-12) \
   > "$res/worker/.stamp"
 

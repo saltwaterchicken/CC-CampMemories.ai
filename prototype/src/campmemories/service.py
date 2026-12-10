@@ -27,7 +27,8 @@ VENV = APP_DIR / "venv"
 TOKEN = APP_DIR / "token"
 PLIST = HOME / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 LOG = HOME / "Library" / "Logs" / "CampMemories" / "worker.log"
-PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+BIN = APP_DIR / "bin"  # the ffmpeg and ffprobe the Mac app carries, copied here; found before Homebrew's
+PATH = f"{BIN}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 PROJECT = Path(__file__).resolve().parents[2]  # the prototype folder of this checkout
 
 
@@ -68,7 +69,8 @@ def plist(args) -> dict:
 
 def install(args) -> int:
     if not shutil.which("ffmpeg", path=PATH):
-        print("campmemories service: ffmpeg isn't installed (brew install ffmpeg)", file=sys.stderr)
+        print("campmemories service: ffmpeg isn't installed (the Mac app brings its own; from a checkout: "
+              "brew install ffmpeg)", file=sys.stderr)
         return 2
     uv = shutil.which("uv") or shutil.which("uv", path=PATH)
     if not uv and not args.no_sync:

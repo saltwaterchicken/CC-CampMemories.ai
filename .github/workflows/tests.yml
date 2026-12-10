@@ -17,15 +17,26 @@ jobs:
       - run: uv sync --locked --extra music
       - run: uv run --no-sync pytest -q
 
-  # The Mac app (CC CampMemories.ai): it must compile and pack uv and the worker. Download the zip from the run's
-  # page to try a build without Xcode.
+  # The Mac app (CC CampMemories.ai): it must compile and pack uv, the worker and its own LGPL ffmpeg. Download the
+  # zip from the run's page to try a build without Xcode. ffmpeg is built from source once per version, then cached.
   mac-app:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: brew install uv
+      - uses: actions/cache@v4
+        with:
+          path: mac-app/build/ffmpeg
+          key: ffmpeg-${{ hashFiles('mac-app/ffmpeg/build-ffmpeg.sh') }}
       - run: mac-app/CampMemories/build.sh --zip
+      - name: the app's ffmpeg uses only macOS and is LGPL
+        run: |
+          ff="mac-app/build/CC CampMemories.ai.app/Contents/Resources/ffmpeg"
+          "$ff/ffmpeg" -hide_banner -version | head -1
+          "$ff/ffmpeg" -hide_banner -buildconf | grep -q -- --enable-gpl && exit 1
+          "$ff/ffmpeg" -v error -f lavfi -i testsrc=duration=1:size=320x240:rate=25 -c:v mpeg4 -f null -
+          "$ff/ffprobe" -v error -show_format -f lavfi testsrc=duration=1 >/dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: CC CampMemories.ai

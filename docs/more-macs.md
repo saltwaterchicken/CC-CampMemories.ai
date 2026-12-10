@@ -8,7 +8,7 @@ Macs, because moving pieces of a video over the network costs more than it saves
 
 ## Adding a Mac
 
-1. On the new Mac, follow **Part 2** of [install.md](install.md) (settings, ffmpeg, the app, setup) with the same
+1. On the new Mac, follow **Part 2** of [install.md](install.md) (settings, the app, setup; ffmpeg comes with the app) with the same
    server address and token.
 2. Give it **its own worker name** in the setup window. The name comes from the Mac's computer name, so two Macs
    with the same name (two "Mac mini"s, say) must be renamed, or they'd take over each other's jobs.

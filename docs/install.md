@@ -206,14 +206,12 @@ In **System Settings**:
   - **Prevent automatic sleeping when the display is off:** on.
 - Use **wired Ethernet**.
 
-### 2.2 Install ffmpeg
+### 2.2 ffmpeg
 
-The app uses ffmpeg to read and write video. For now it comes from Homebrew; a later version of the app will carry its own.
-1. Open **Terminal** (Applications → Utilities).
-2. Install Homebrew: copy the one-line command from [brew.sh](https://brew.sh), paste it into Terminal and press Return.
-   - It asks for your Mac password, and may ask to install Apple's Command Line Tools. Say yes.
-   - At the end it shows **Next steps**: two or three commands to copy and run, so `brew` works. Run them.
-3. Run `brew install ffmpeg`. It takes a few minutes.
+Nothing to do. The app uses ffmpeg to read and write video, and it carries its own (an LGPL build; its licence is in
+the app under `Contents/Resources/licenses/ffmpeg`). No Homebrew or Terminal is needed.
+- A Mac set up with an older version of the app may still have Homebrew's ffmpeg. It can stay; the worker uses the
+  app's copy first. To remove it: `brew uninstall ffmpeg`.
 
 ### 2.3 Get the app
 
@@ -245,7 +243,7 @@ The **CC CampMemories.ai Setup** window opens by itself. Work down its five sect
 
 **4. This Mac**
 - **This Mac's name on the server:** keep the suggested name, or give it a clear one such as `beta-mac`. This is how it shows on the live page.
-- It should say **ffmpeg found**. If not, finish step 2.2 and click **Check again**.
+- It should say **ffmpeg included**.
 
 **5. Install**
 1. Leave **Open CC CampMemories.ai at login** on. The app keeps the shares mounted.
