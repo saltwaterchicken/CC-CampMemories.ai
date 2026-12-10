@@ -5,6 +5,41 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+**Platform intelligence (PI) planning session: notes from 2026-12-09.** Talk first, no code. The first edits from the beta Mac weren't great; that's expected, since the planner is still rule-based (edit quality was parked on 12-02).
+- **The term:** "platform intelligence" (PI) means everything that judges footage: Whisper, SigLIP, Apple Vision, the rules, and any AI model added later, at ingest or at edit time.
+- **The split:**
+  - **Ingest** is *what's in the shot*: facts that hold for every video, judged once per clip (per ~4 s moment, not per clip).
+  - **Edit** is *whether it fits this video*: order, repeats, the Prompt, length, music.
+  - Every PI request gets tagged Ingest, Edit or Both before it's built, and a misplaced one is flagged first.
+- **Ingest isn't done.** Its judgment can keep improving. Each ingest step has its own version, so only the changed step reruns, mostly from the 540p proxies in `.cc-index`.
+  - **Missing:** the server queues indexing only for clips with no results, so it doesn't notice clips judged by older PI.
+  - **Plan:** a "re-judge" job. The server queues out-of-date clips after new indexing; the Mac reruns only the changed step and sends the results back; the pages show progress. Build it with the first ingest improvement.
+- **The user's notes on the first edits, tagged:**
+  1. **"No clips with text overlays": Both.**
+     - Ingest: detect on-screen text per moment (Apple Vision text recognition, cheap, like the people detection).
+     - Edit: whether text is allowed is a rule per video (a title card might be fine in a recap, never in a social cut).
+  2. **An exciting clip (people running down a hill) was used, but the moment picked was a sheet of paper blocking the lens: Ingest.**
+     - Moments are judged separately, so PI could have told them apart. It judged badly: paper flapping in front of the lens reads as lots of motion, and motion scores high.
+     - Fix: judgment that knows what's in frame (people? lens blocked?). Apple Vision's people detection already runs for vertical crops, but the scoring doesn't use it yet.
+     - Already indexed clips would need re-judging.
+  3. **"Start soft with slow motion, peak in the middle with high action, wind down with sunsets and campfires" wasn't followed: Both, mostly Edit. Not built.**
+     - Edit: the Simple interpreter understands only "start on…" and "end at…", and the rest stays in the order it was filmed. A shape across the whole video needs a language-model interpreter in the slot.
+     - Ingest: each moment needs an energy level (motion is a crude start) and a slow-motion flag (high-frame-rate files are known from the probe).
+  4. **Benchmarks the user likes: Apple Photos "Memories" (iPhone) and DJI's auto-edits.**
+     - Both make curated picks, with timing locked to the music and a shape to the sequence. DJI's cut can then be tweaked, like our Premiere XML.
+     - Apple's Photos analyzes the library in the background ahead of time (as far as is public), which is the same split as ours.
+     - A yardstick for judging edits: would this hold up next to an iPhone Memory of the same footage?
+- **Where it points:**
+  - At ingest, judgment needs to understand **what's in frame**, not just motion and sharpness.
+  - At edit time, the **interpreter needs a language model** to follow a described shape.
+  - These may be the first PI pieces to choose.
+- **Still to decide in the session:**
+  - which models do which part (an LLM reading transcripts and tags, or a vision-language model looking at frames);
+  - local or cloud;
+  - which Mac and how much memory (16 GB beta Mac; 64 GB test cap);
+  - how to score an edit, so "better" can be measured.
+- **Inputs:** the user's Hugging Face research, and more notes on the edits (what was wrong, sorted into "never use this shot", an ingest problem, and "good shot, used badly", an edit problem).
+
 **First real install: 2026-12-07 night.** Fresh NAS (old shares and docker folders removed) and a new beta Mac (Mac mini M2, 16 GB, macOS Tahoe 26.7), following `docs/install.md`.
 - **It works end to end:** the server runs in Docker on the NAS, the Mac app set up the worker, clips are indexed, and `.cc-index` folders appear beside them.
 - **First clip took about 16 min for 3.4 min of footage.** The Mac was nearly idle the whole time (load under 2, GPU about 1%), so it was waiting, not working. The cause was the one-time model download (Whisper about 1.6 GB, SigLIP about 0.8 GB) on a slow internet link. The page only said "analyzing" the whole time.
