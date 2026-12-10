@@ -57,6 +57,14 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 - **Wake-on-LAN:** `CAMPMEMORIES_MAC_ADDRESS` takes several addresses; all are woken.
 - **Not done:** Windows/Linux workers (the worker needs VideoToolbox, Apple Vision, MLX). The best use for them would be 540p proxies, which means splitting indexing into two jobs. Not tested with two real Macs yet.
 
+**Keywords in the Prompt: built 2026-12-09.** The user wanted the tags visible and in one field with the Prompt.
+- The **Only clips tagged** box is gone. Under the Prompt, every keyword on pooled clips is a chip with its clip count (40 shown, then "+N more"); click or drag one in and it becomes `#tag` (`#color-war` for "Color War"; spaces, hyphens, underscores and case don't matter).
+- A `#tag` steers like a phrase: moments of clips with that tag match it fully ("start on #sunset", "lots of #waterfront"). With words beside it ("kids jumping at #waterfront"), the words are matched by picture and speech, only in tagged clips. For first and last, among equally strong matches the best-scoring moment wins.
+- `only #tag` (any of several) is the hard filter: the server reads it from the prompt into the edit's keywords and hands the Mac only those clips; the rest of the prompt still steers within them. "only" without a #tag is reported as not understood. The page's hint says so.
+- Brief version 2 adds `only`. The report shows the filter and, per tag phrase, how many clips have the tag.
+- A tag is on a whole clip, so inside a tagged clip the moment is still PI's choice (the green-paper problem is ingest judgment).
+- Not built: the live "how CampMemories reads it" preview from the mock-up (it would need a second copy of the interpreter on the page).
+
 **Done 2026-12-08:**
 - **Stray `prototype/:8750`** deleted (a one-line log from a mistyped command).
 - **"Needs a look" for indexing jobs:** after each scan, failed (or set-aside) indexing jobs whose clip is missing are cleared; if the file comes back, the pool queues it again. Waiting and running jobs are left alone, because a clip being moved is briefly missing between scans (a first version cleared those and broke a move test). A new **dismissed** state ("set aside" on the page): not a problem, not queued again, still retryable (`POST /api/jobs/<id>/dismiss`). The server page shows a **Needs a look** card, only when there's something in it, with Try again and Dismiss.

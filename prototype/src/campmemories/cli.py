@@ -86,7 +86,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     scored = pool_scores(rows, cfg)
     apply_stars(scored, clips, cfg)
     brief = B.interpret(prompt, interpreter)
-    matched = B.match(brief, scored, cache_root, cfg, log) if brief["wants"] else None
+    matched = B.match(brief, scored, cache_root, cfg, log, clips) if brief["wants"] else None
     if seed:
         rng = random.Random(seed)
         for m in scored:
@@ -114,7 +114,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         for s in sources.values():
             s["crop"] = {"top": 0, "bottom": 0}
     edl = make_edl(sources, edl_clips, length, "pool-heuristic-v1")
-    if brief["wants"] or brief["ignored"]:
+    if brief["wants"] or brief["ignored"] or brief.get("only"):
         edl["brief"] = {**brief, "matched": matched}
     if track:
         add_music(edl, track, slots[:len(edl_clips)], cache_root, camp_sound, cfg)
@@ -305,13 +305,19 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
     if b:
         m = b.get("matched") or {}
         lines += ["", f"## Prompt ({b['interpreter']} interpreter)", "", f"> {b['prompt']}", ""]
+        if b.get("only"):
+            lines.append(f"- **Only clips tagged** {', '.join('#' + t for t in b['only'])}: "
+                         f"{len(clips)} clip(s) had one of them")
+        tagged = m.get("tags") or {}
         for w in b["wants"]:
             tag = " (opens the video)" if w["text"] == b.get("first") else " (closes the video)" if w["text"] == b.get("last") else ""
             lines.append(f"- **{w['text']}**{tag}: weight {w['weight']:g}, "
-                         f"{(m.get('phrases') or {}).get(w['text'], 0)} good match(es) in the sources, "
+                         + (f"{tagged[w['text']]} clip(s) with the tag, " if w["text"] in tagged else "")
+                         + f"{(m.get('phrases') or {}).get(w['text'], 0)} good match(es) in the sources, "
                          f"{sum(1 for c in edl['clips'] if (c.get('prompt') or {}).get('phrase') == w['text'])} used")
         if b.get("ignored"):
-            lines.append(f"- Not understood (this interpreter only knows phrases and start/end): {'; '.join(b['ignored'])}")
+            lines.append(f"- Not understood (this interpreter knows phrases, start/end, #tags and \"only #tag\"): "
+                         f"{'; '.join(b['ignored'])}")
         if m and not m.get("picture"):
             lines.append("- Picture matching was off on this Mac (no vision extra); only speech was matched.")
         for place in ("first", "last"):

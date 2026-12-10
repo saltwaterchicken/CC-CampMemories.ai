@@ -83,6 +83,12 @@
   .tags { margin-left: 8px; color: var(--accent); font-size: 12px; }
   .eform .checkrow { display: flex; gap: 6px; align-items: flex-start; }
   .eform .checkrow input { width: 16px; height: 16px; flex: none; margin: 1px 0 0; padding: 0; }
+  .tagchips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tagchip { display: inline-flex; gap: 5px; align-items: baseline; font: inherit; font-size: 13px; padding: 3px 9px;
+    border-radius: 6px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: grab; width: auto; }
+  .tagchip:hover { border-color: var(--accent); }
+  .tagchip .n { color: var(--muted); font-size: 12px; }
+  .tagchip.more { cursor: pointer; color: var(--muted); }
   .eform .pair input { width: 90px; flex: none; }
   .eform .pair select { flex: 1; }
   .edit { border-top: 1px solid var(--line); padding: 12px 0; }
@@ -157,10 +163,14 @@
           <span class="note checkrow" style="margin:0"><input type="checkbox" id="e-both" aria-label="Export both shapes">
             <span id="e-both-text">Export both: also a vertical copy</span></span></label>
         <label class="wide">Description<textarea id="e-desc" maxlength="4000" placeholder="Who it's for and what it should feel like"></textarea></label>
-        <label class="wide">Prompt<textarea id="e-prompt" maxlength="4000" placeholder="e.g. start on the lake at sunrise, lots of color war, end at the campfire"></textarea>
+        <label class="wide">Prompt<textarea id="e-prompt" maxlength="4000" placeholder="e.g. start on the lake at sunrise, lots of #color-war, end at the campfire"></textarea>
           <span class="note" style="margin:0">Steers the cut: moments that look or sound like each phrase are favoured.
             Separate phrases with commas. "Start on …" and "end at …" choose the first and last moments; "lots of …"
-            counts a phrase more, "a little …" less. The report shows what each pick matched.</span></label>
+            counts a phrase more, "a little …" less. A #keyword favours clips tagged with it. Use
+            <b>"only #keyword"</b> for a stronger filter: only clips with that keyword are used, and the rest of the
+            prompt picks within them. The report shows what each pick matched.</span></label>
+        <div class="wide"><div class="note" style="margin:0 0 6px" id="e-tags-note">Keywords on your clips</div>
+          <div class="tagchips" id="e-tag-chips"></div></div>
         <label>Interpreter
           <select id="e-interp"><option value="simple">Simple: phrases and start/end</option></select>
           <span class="note" style="margin:0">How the prompt is read. Local and cloud language models will be added here.</span></label>
@@ -170,11 +180,6 @@
           <label class="whole"><input type="checkbox" id="e-all"> The whole pool</label>
           <div class="tree" id="src-tree" style="max-height:380px"></div>
           <div class="sub" id="e-src-sum" style="margin-top:6px"></div></div>
-        <label class="wide">Only clips tagged (optional)
-          <input id="e-tags" list="e-tag-list" maxlength="400" placeholder="e.g. Color War, Lake" autocomplete="off">
-          <datalist id="e-tag-list"></datalist>
-          <span class="note" style="margin:0" id="e-tags-note">Keywords added in CC Media Sherpa or Premiere. Separate them
-            with commas; a clip with any of them is used. Clips marked as rejects are never used.</span></label>
         <label>Most drone footage
           <span class="pair"><input id="e-drone" type="number" min="0" step="1" value="20" aria-label="Drone amount">
             <select id="e-drone-unit" aria-label="Drone unit"><option value="pct">% of the video</option>
@@ -617,7 +622,7 @@
       var src = g.sources.length ? g.sources.map(function (s) { return s.root + (s.path ? "/" + s.path : ""); }).join(", ") : "whole pool";
       meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") +
         (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
-        (g.keywords && g.keywords.length ? " · tagged " + g.keywords.join(", ") : "") +
+        (g.keywords && g.keywords.length ? " · only clips tagged " + g.keywords.map(function (k) { return "#" + tagToken(k); }).join(", ") : "") +
         (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
         " · queued " + fmtWhen(g.created);
       box.appendChild(meta);
@@ -689,8 +694,7 @@
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
         music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value, drone_max: drone,
-        edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value,
-        keywords: $("e-tags").value.split(",").map(function (k) { return k.trim(); }).filter(Boolean) });
+        edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
       $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); showShape(); srcTree.draw(); refresh();
@@ -698,19 +702,47 @@
       .then(function () { $("e-submit").disabled = false; });
   });
 
-  // --- keywords on pooled clips, offered in "Only clips tagged" ----------------------------------
+  // --- keywords on pooled clips, as chips that go into the Prompt as #tags ------------------------
+  // "Color War" becomes #color-war: spaces, hyphens and underscores count the same, and case is ignored.
+  function tagToken(name) { return name.trim().toLowerCase().replace(/[\s_-]+/g, "-").replace(/^#+|^-+|-+$/g, ""); }
+  var promptCaret = null, allTags = [], showAllTags = false;
+  $("e-prompt").addEventListener("blur", function () { promptCaret = this.selectionStart; });
+  function addTag(token) {
+    var el = $("e-prompt"), v = el.value, at = promptCaret == null ? v.length : Math.min(promptCaret, v.length);
+    var before = v.slice(0, at), after = v.slice(at);
+    var lead = !before.trim() || /\s$/.test(before) ? "" : /[,;]$/.test(before) ? " " : ", ";
+    var ins = lead + token;
+    // A tag that starts a new phrase ends it too, when more prompt follows; one typed into a phrase ("start on ") doesn't
+    var fresh = lead !== "" || !before.trim() || /[,;]\s*$/.test(before);
+    var tail = !after.trim() ? "" : fresh && !/^\s*[,;.]/.test(after) ? "," + (/^\s/.test(after) ? "" : " ")
+      : /^\s/.test(after) ? "" : " ";
+    el.value = before + ins + tail + after;
+    promptCaret = (before + ins).length;
+    el.focus(); el.setSelectionRange(promptCaret, promptCaret);
+  }
   function renderKeywords(list) {
-    var dl = $("e-tag-list");
-    dl.textContent = "";
-    list.forEach(function (k) {
-      var o = document.createElement("option"); o.value = k.name; o.label = k.clips + " clip" + (k.clips === 1 ? "" : "s");
-      dl.appendChild(o);
+    allTags = list;
+    var box = $("e-tag-chips"), max = showAllTags ? list.length : 40;
+    box.textContent = "";
+    list.slice(0, max).forEach(function (k) {
+      var b = document.createElement("button"), token = "#" + tagToken(k.name);
+      b.type = "button"; b.className = "tagchip"; b.draggable = true; b.title = "Add " + token + " to the Prompt (click or drag)";
+      var n = document.createElement("span"); n.textContent = "#" + k.name;
+      var c = document.createElement("span"); c.className = "n"; c.textContent = k.clips;
+      b.append(n, c);
+      b.addEventListener("click", function () { addTag(token); });
+      b.addEventListener("dragstart", function (e) { e.dataTransfer.setData("text/plain", token + " "); e.dataTransfer.effectAllowed = "copy"; });
+      box.appendChild(b);
     });
-    $("e-tags-note").textContent = (list.length
-      ? "Keywords added in CC Media Sherpa or Premiere (" + list.slice(0, 6).map(function (k) { return k.name; }).join(", ") +
-        (list.length > 6 ? ", …" : "") + "). Separate them with commas; a clip with any of them is used. "
-      : "No keywords on pooled clips yet. Keywords added in CC Media Sherpa or Premiere show up here. ")
-      + "Clips marked as rejects are never used.";
+    if (list.length > max) {
+      var more = document.createElement("button"); more.type = "button"; more.className = "tagchip more";
+      more.textContent = "+" + (list.length - max) + " more";
+      more.addEventListener("click", function () { showAllTags = true; renderKeywords(allTags); });
+      box.appendChild(more);
+    }
+    $("e-tags-note").textContent = list.length
+      ? "Keywords on your clips (from CC Media Sherpa or Premiere), with how many clips have each. Click or drag one into the Prompt. Clips marked as rejects are never used."
+      : "No keywords on pooled clips yet. Keywords added in CC Media Sherpa or Premiere show up here, ready to add to the Prompt. Clips marked as rejects are never used.";
   }
 
   // --- the Macs that work for this server, and what each takes -----------------------------------

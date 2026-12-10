@@ -37,7 +37,8 @@ POST /api/edits                           {"title", "description", "prompt", "le
                                            "variants": 1-5, "music": id or null, "camp_sound",
                                            "drone_max": {"unit": "pct"|"min", "value"} or null; left out = the default,
                                            "edit_for": "horizontal"|"vertical", "export_both": bool,
-                                           "keywords": [...] (only clips tagged with any of them),
+                                           "keywords": [...] (only clips tagged with any of them; "only #tag"
+                                           in the prompt adds to these),
                                            "interpreter": "simple" (reads the prompt on the Mac)}
                                            Clips rated as rejects (-1 stars) are never used.
 GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: keywords on pooled clips
@@ -93,6 +94,26 @@ VARIANTS = "ABCDE"
 CAMP_SOUND = ("duck", "low", "mute")
 SHAPES = ("horizontal", "vertical")
 INTERPRETERS = ("simple",)  # how the Mac reads a video's Prompt; local and cloud language models come later
+TAG = re.compile(r"#([^\s,;.!?#]+)")
+PHRASES = re.compile(r"[,;.\n!?]+|\bthen\b")
+ONLY = re.compile(r"^(?:(?:and|also|plus)\s+)*only\s+(.+)$")
+
+
+def tag_key(tag: str) -> str:
+    """One spelling for a keyword: "#Color War", "color-war" and "color_war" are all "color-war".
+    The Mac's brief.tag_key uses the same rule."""
+    return re.sub(r"[\s_-]+", "-", tag.strip().lstrip("#").casefold()).strip("-")
+
+
+def only_tags(prompt: str) -> list[str]:
+    """The tags of every "only #tag" phrase in a Prompt (the hard filter); the Mac's interpreter reads the same."""
+    out: list[str] = []
+    for part in PHRASES.split(prompt.lower()):
+        m = ONLY.match(part.strip(" -–—:'\""))
+        for t in TAG.findall(m.group(1)) if m else []:
+            if tag_key(t) and tag_key(t) not in out:
+                out.append(tag_key(t))
+    return out
 DRONE_DEFAULT = {"unit": "pct", "value": 20.0}  # until someone saves their own default
 
 
@@ -271,13 +292,13 @@ class App:
                 found = self.store.indexed_clips_under(job["params"].get("sources") or [])
                 drones = self.store.drone_fps(list(found))
                 tags = self.store.tags_for(list(found))
-                wanted = {k.casefold() for k in job["params"].get("keywords") or []}
+                wanted = {tag_key(k) for k in job["params"].get("keywords") or []}
                 job["clips"] = []
                 for fp, paths in found.items():
                     t = tags.get(fp, {"keywords": [], "stars": None})
                     if t["stars"] == -1:  # marked as a reject in Media Sherpa or Premiere
                         continue
-                    if wanted and not wanted & {k.casefold() for k in t["keywords"]}:
+                    if wanted and not wanted & {tag_key(k) for k in t["keywords"]}:
                         continue
                     job["clips"].append({"fp": fp, "paths": paths, "drone": fp in drones, **t})
                 # What the finished variants of this video used, whichever Mac made them
@@ -385,7 +406,9 @@ class App:
         if not (isinstance(keywords, list) and len(keywords) <= 20
                 and all(isinstance(k, str) and 0 < len(k.strip()) <= 100 for k in keywords)):
             raise ApiError(400, "keywords is a list of up to 20 words or phrases")
-        keywords = list(dict.fromkeys(k.strip() for k in keywords))
+        keywords = list(dict.fromkeys([k.strip() for k in keywords] + only_tags(str(body.get("prompt") or "")[:4000])))
+        if len(keywords) > 20:
+            raise ApiError(400, "only up to 20 tags can limit a video")
         interpreter = body.get("interpreter") or "simple"
         if interpreter not in INTERPRETERS:
             raise ApiError(400, f"interpreter must be one of {', '.join(INTERPRETERS)}")

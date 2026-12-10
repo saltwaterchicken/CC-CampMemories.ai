@@ -4,12 +4,21 @@ An interpreter turns the Prompt into a brief; the rest (matching moments, pickin
 reads the brief. Today there is one interpreter, "simple" (phrases and start/end words, no language model).
 A local or cloud language model can be added later as another interpreter that fills the same brief.
 
-Brief, version 1:
+Keywords (tags from CC Media Sherpa or Premiere) are written in the Prompt as #tags: "#waterfront", or
+"#color-war" for "color war" (spaces, hyphens and underscores count the same, case is ignored).
+- A #tag in a phrase steers like any phrase: moments of clips with that tag match it ("start on #sunset",
+  "lots of #waterfront"). With other words beside it ("kids jumping at #waterfront"), those words are matched by
+  picture and speech, and only in clips with the tag.
+- "only #tag" (any of several) is the hard filter: the edit uses only clips with one of those tags. The server
+  applies it before the clips reach the Mac (it reads the same syntax), and the brief records it for the report.
+
+Brief, version 2:
 {
-  "version": 1, "interpreter": "simple", "prompt": "<as typed>",
-  "wants": [{"text": "lake at sunrise", "weight": 1.0}, ...],   # what to look and listen for
+  "version": 2, "interpreter": "simple", "prompt": "<as typed>",
+  "wants": [{"text": "lake at sunrise", "weight": 1.0}, ...],   # what to look and listen for (may hold #tags)
   "first": "lake at sunrise" | null,                            # the phrase the video should open on
   "last": "campfire" | null,                                    # ... and end on
+  "only": ["waterfront", ...],                                  # "only #tag": tag keys, see tag_key()
   "ignored": ["..."]                                            # parts this interpreter couldn't use
 }
 """
@@ -24,7 +33,10 @@ import numpy as np
 from .config import Config
 from .media import ClipCache
 
-BRIEF_VERSION = 1
+BRIEF_VERSION = 2
+
+TAG = re.compile(r"#([^\s,;.!?#]+)")
+ONLY = re.compile(r"^only\s+(.+)$")
 
 FIRST = re.compile(r"^(?:start|starting|begin|beginning|open|opening|kick off)(?: (?:it|the video|the edit|things))?"
                    r"(?: (?:on|with|at|by|from))?\s+(.+)$")
@@ -36,15 +48,28 @@ FILLER = re.compile(r"^(?:and|then|also|plus|with|show|include|including|use|get
 STOP = {"the", "a", "an", "of", "on", "at", "in", "with", "and", "to", "for", "our", "some", "lots", "from", "into"}
 
 
+def tag_key(tag: str) -> str:
+    """One spelling for a keyword: "#Color War", "color-war" and "color_war" are all "color-war".
+    The server's matching uses the same rule (campmemories_server.api.tag_key)."""
+    return re.sub(r"[\s_-]+", "-", tag.strip().lstrip("#").casefold()).strip("-")
+
+
+def _rest(text: str) -> str | None:
+    """A phrase without its #tags, or None when nothing worth matching by picture or speech is left."""
+    rest = re.sub(r"\s+", " ", TAG.sub(" ", text)).strip()
+    return rest if [w for w in re.findall(r"[a-z0-9']+", rest.lower()) if w not in STOP] else None
+
+
 def empty(prompt: str = "", interpreter: str = "simple") -> dict:
     return {"version": BRIEF_VERSION, "interpreter": interpreter, "prompt": prompt, "wants": [],
-            "first": None, "last": None, "ignored": []}
+            "first": None, "last": None, "only": [], "ignored": []}
 
 
 def simple(prompt: str) -> dict:
     """Commas, semicolons, full stops and "then" separate phrases. "Start on / open with ..." and "end at /
     finish with ..." set the first and last moments. "Lots of / more ..." weighs a phrase up, "a little / some
-    ..." down. Nothing else is understood (mood, who, how many): those need a language model."""
+    ..." down. "#tag" matches clips with that keyword; "only #tag" keeps the edit to them. Nothing else is
+    understood (mood, who, how many): those need a language model."""
     brief = empty(prompt, "simple")
     parts = re.split(r"[,;.\n!?]+|\bthen\b|\band then\b", prompt.lower())
     for raw in parts:
@@ -55,6 +80,14 @@ def simple(prompt: str) -> dict:
                 break
             text = t
         if not text:
+            continue
+        m = ONLY.match(text)
+        if m:  # "only #tag": the filter, not something to look for
+            tags = [tag_key(t) for t in TAG.findall(m.group(1))]
+            if tags:
+                brief["only"] += [t for t in tags if t and t not in brief["only"]]
+            else:
+                brief["ignored"].append(raw.strip())
             continue
         place = None
         for rx, where in ((FIRST, "first"), (LAST, "last")):
@@ -108,30 +141,39 @@ def _heard(phrase: str, segments: list[dict], a: float, b: float, pad: float = 2
     return want <= said
 
 
-def match(brief: dict, scored: list[dict], cache_root: Path, cfg: Config, log=print) -> dict:
-    """How well each moment matches each wanted phrase, by picture (SigLIP) and by speech (Whisper).
+def match(brief: dict, scored: list[dict], cache_root: Path, cfg: Config, log=print,
+          clips: dict | None = None) -> dict:
+    """How well each moment matches each wanted phrase, by picture (SigLIP), by speech (Whisper) and by its
+    clip's keywords (#tags; `clips` maps fp -> {"keywords": [...]}).
     Sets m["prompt"] = {"phrase", "how", "strength"} for its best match and boosts m["score"]; marks the best
     moment for the first and last phrases. Returns a summary for the report."""
     from . import analyze as A
     from . import embed as E
 
     wants = brief.get("wants") or []
-    summary = {"phrases": {w["text"]: 0 for w in wants}, "picture": False, "speech": False}
+    summary = {"phrases": {w["text"]: 0 for w in wants}, "picture": False, "speech": False, "tags": {}}
     if not wants or not scored:
         return summary
     n, k = len(scored), len(wants)
     rel = np.zeros((n, k))
     how = np.full((n, k), "", dtype=object)
-    if E.available():
+    tags = [{tag_key(t) for t in TAG.findall(w["text"])} - {""} for w in wants]
+    rest = [_rest(w["text"]) for w in wants]
+    text_j = [j for j in range(k) if rest[j]]
+    if E.available() and text_j:
         vecs = [m.get("desc") for m in scored]
         ok = np.array([v is not None and len(v) == E.DIM for v in vecs])
         if ok.any():
             D = np.stack([v.astype(np.float32) for v, o in zip(vecs, ok) if o])
-            Q = np.stack([E.embed_text(w["text"]) for w in wants]).astype(np.float32)
-            sims = D @ Q.T                                     # moments x phrases
+            Q = np.stack([E.embed_text(rest[j]) for j in text_j]).astype(np.float32)
+            sims = D @ Q.T                                     # moments x phrases with words
             r = np.clip((sims - cfg.prompt_sim_lo) / (cfg.prompt_sim_hi - cfg.prompt_sim_lo), 0, 1)
-            rel[ok] = r
-            how[ok] = np.where(r > 0, "picture", "")
+            sub = rel[ok]
+            sub[:, text_j] = r
+            rel[ok] = sub
+            hsub = how[ok]
+            hsub[:, text_j] = np.where(r > 0, "picture", "")
+            how[ok] = hsub
             summary["picture"] = True
     speech: dict[str, list] = {}
     for i, m in enumerate(scored):
@@ -141,9 +183,21 @@ def match(brief: dict, scored: list[dict], cache_root: Path, cfg: Config, log=pr
         if not segs:
             continue
         summary["speech"] = True
-        for j, w in enumerate(wants):
-            if _heard(w["text"], segs, m["start"], m["end"]):
+        for j in text_j:
+            if _heard(rest[j], segs, m["start"], m["end"]):
                 rel[i, j], how[i, j] = 1.0, "speech" if how[i, j] != "picture" else "picture and speech"
+    if any(tags):  # #tags: only moments of clips with one of the phrase's tags match it
+        keys = {fp: {tag_key(t) for t in (c.get("keywords") or [])} for fp, c in (clips or {}).items()}
+        for j in range(k):
+            if not tags[j]:
+                continue
+            on = np.array([bool(keys.get(m["fp"], set()) & tags[j]) for m in scored])
+            if rest[j]:
+                rel[:, j] *= on
+                how[:, j] = np.where(on & (rel[:, j] > 0), np.char.add("tag and ", how[:, j].astype(str)), "")
+            else:
+                rel[:, j], how[:, j] = on.astype(float), np.where(on, "tag", "")
+            summary["tags"][wants[j]["text"]] = len({m["fp"] for m, o in zip(scored, on) if o})
     weights = np.array([w["weight"] for w in wants])
     weighted = rel * weights
     for i, m in enumerate(scored):
@@ -159,7 +213,8 @@ def match(brief: dict, scored: list[dict], cache_root: Path, cfg: Config, log=pr
         if not phrase:
             continue
         j = next(i for i, w in enumerate(wants) if w["text"] == phrase)
-        best = int(rel[:, j].argmax())
+        # The strongest match; among equals (every moment of a tagged clip), the best-scoring one
+        best = int(np.lexsort((-np.array([m["score"] for m in scored]), -rel[:, j]))[0])
         if rel[best, j] >= cfg.prompt_min_rel:
             scored[best]["_must"] = place
             scored[best].setdefault("prompt", {"phrase": phrase, "how": how[best, j],

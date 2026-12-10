@@ -785,6 +785,7 @@ def test_edits_use_keywords_and_skip_rejects(env):
         app.add_edit({}, {"title": "x", "keywords": "Color War"})          # must be a list
     app.add_edit({}, {"title": "War", "keywords": [" color war "]})
     app.add_edit({}, {"title": "All"})
+    app.add_edit({}, {"title": "Only", "prompt": "start on the lake, then only #COLOR_war, lots of #lake"})
     clips = {}
     while (r := app.claim({}, {"worker": "mac", "kinds": ["edit"]})["job"]) is not None:
         clips[r["params"]["title"]] = {c["paths"][0]["rel"]: c for c in r["clips"]}
@@ -792,7 +793,17 @@ def test_edits_use_keywords_and_skip_rejects(env):
     assert set(clips["War"]) == {"tagged.mp4"}                     # keyword match ignores case; the reject is out
     assert set(clips["All"]) == {"tagged.mp4", "plain.mp4"}
     assert clips["War"]["tagged.mp4"]["stars"] == 4 and clips["All"]["plain.mp4"]["keywords"] == []
-    assert app.edits({}, {})["edits"][1]["keywords"] == ["color war"]
+    edits = {e["title"]: e for e in app.edits({}, {})["edits"]}
+    assert edits["War"]["keywords"] == ["color war"]
+    assert set(clips["Only"]) == {"tagged.mp4"} and edits["Only"]["keywords"] == ["color-war"]   # from "only #tag"
+
+
+def test_only_tags_in_the_prompt():
+    from campmemories_server.api import only_tags, tag_key
+    assert tag_key("#Color  War") == tag_key("color-war") == tag_key("color_war") == "color-war"
+    assert only_tags("start on #sunset, only #Waterfront #color-war. And only #lake; lots of #campfire") == [
+        "waterfront", "color-war", "lake"]
+    assert only_tags("lots of #lake, the only way") == [] and only_tags("") == []
 
 
 FULL = {"can": {"speech": True, "vision": True, "subjects": True, "edits": True}, "machine": {"chip": "Apple M4 Max"}}

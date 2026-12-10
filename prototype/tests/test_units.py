@@ -357,3 +357,28 @@ def test_prompt_matches_speech_and_sets_first_and_last(tmp_path):
     assert by[40.0]["_must"] == "last" and "_must" not in by[10.0]
     picked = [{"_m": by[a]} for a in (0.0, 10.0, 40.0, 20.0)]
     assert [p["_m"]["start"] for p in arrange(picked)] == [0.0, 10.0, 20.0, 40.0]
+
+
+def test_tags_in_the_prompt_steer_and_only_filters(tmp_path):
+    from campmemories.brief import interpret, match, tag_key
+    from campmemories.media import ClipCache
+    from campmemories.analyze import SPEECH_VERSION
+    cfg = Config()
+    b = interpret("Start on #Sunset, only #color-war #Lake, lots of kids jumping at #waterfront; only dancing")
+    assert b["only"] == ["color-war", "lake"] and b["first"] == "#sunset" and b["version"] == 2
+    assert [(w["text"], w["weight"]) for w in b["wants"]] == [("#sunset", 1.0), ("kids jumping at #waterfront", 1.5)]
+    assert b["ignored"] == ["only dancing"]                     # "only" needs a #tag
+    assert tag_key("Color War") == tag_key("#color_war") == "color-war"
+
+    ClipCache(tmp_path, "w").save("speech", SPEECH_VERSION, [{"start": 0.0, "end": 2.0, "text": "kids jumping in!"}])
+    ClipCache(tmp_path, "x").save("speech", SPEECH_VERSION, [{"start": 0.0, "end": 2.0, "text": "kids jumping in!"}])
+    clips = {"s": {"keywords": ["Sunset"]}, "w": {"keywords": ["Waterfront"]}, "x": {"keywords": []}}
+    scored = [{"fp": fp, "start": a, "end": a + 4, "score": sc, "desc": None}
+              for fp, a, sc in (("s", 0.0, 1.0), ("s", 10.0, 2.0), ("w", 0.0, 1.0), ("w", 20.0, 1.0), ("x", 0.0, 1.0))]
+    summary = match(b, scored, tmp_path, cfg, log=lambda m: None, clips=clips)
+    by = {(m["fp"], m["start"]): m for m in scored}
+    assert by[("s", 0.0)]["prompt"] == {"phrase": "#sunset", "how": "tag", "strength": 1.0}
+    assert by[("s", 10.0)]["_must"] == "first" and "_must" not in by[("s", 0.0)]     # equal matches: the better score
+    assert by[("w", 0.0)]["prompt"]["how"] == "tag and speech"                      # words heard, in a tagged clip
+    assert "prompt" not in by[("w", 20.0)] and "prompt" not in by[("x", 0.0)]       # not heard / not tagged
+    assert summary["tags"] == {"#sunset": 1, "kids jumping at #waterfront": 1}
