@@ -29,7 +29,7 @@ if [ -x "$out/bin/ffmpeg" ] && [ "$(cat "$out/VERSION" 2>/dev/null)" = "$VERSION
 fi
 
 if [ ! -f "$tarball" ] || [ "$(shasum -a 256 "$tarball" | cut -d' ' -f1)" != "$SHA256" ]; then
-  echo "Downloading $URL…"
+  echo "Downloading ${URL}…"
   curl -fL --retry 3 -o "$tarball.part" "$URL"
   mv "$tarball.part" "$tarball"
 fi
