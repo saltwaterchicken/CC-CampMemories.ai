@@ -135,6 +135,14 @@
     return d.toDateString() === today.toDateString() ? clock(t)
       : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + clock(t);
   }
+  // Whether the NAS runs the server code from the same build as the connected Macs (each Mac's build records it).
+  function codeMatch(d) {
+    var macs = d.macs.filter(function (m) { return m.online && m.server_code; });
+    if (!macs.length || !d.server.code) { return ""; }
+    var off = macs.filter(function (m) { return m.server_code !== d.server.code; });
+    return off.length ? " · " + status("warning", "differs from " + off.map(function (m) { return m.name; }).join(", "))
+      : " · " + status("good", "matches the Macs' build");
+  }
   function row(k, v) { return '<div class="row"><span>' + esc(k) + "</span><span>" + v + "</span></div>"; }
   function num(v, unit, digits) { return v == null ? "—" : (+v).toFixed(digits == null ? 0 : digits) + " " + unit; }
   function base(name) { return name ? String(name).split("/").pop() : ""; }
@@ -216,7 +224,15 @@
       h += row("Last check-in", ago(m.ago_s) + " ago");
       if (m.mac.disk_free_gb != null) { h += row("Mac disk free", num(m.mac.disk_free_gb, "GB")); }
       if (m.mac.load != null) { h += row("Load (1 min)", num(m.mac.load, "", 2)); }
-      if (m.version) { h += row("Worker version", esc(m.version)); }
+      if (m.build) { h += row("Build", esc(m.build)); } else if (m.version) { h += row("Worker version", esc(m.version)); }
+      if (m.server_code && d.server.code && m.server_code !== d.server.code) {
+        h += row("NAS", status("warning", "runs different server code than this build"));
+      }
+      if (m.models && m.models.length) {
+        h += row("AI models", esc(m.models.map(function (x) {
+          return x.role + (x.downloaded ? " ✓" : " (downloads with the first clip)");
+        }).join(", ")));
+      }
       var mc = m.machine || {};
       if (mc.chip || mc.memory_gb) {
         h += row("Machine", esc([mc.chip, mc.memory_gb ? mc.memory_gb + " GB" : ""].filter(Boolean).join(" · ")));
@@ -263,7 +279,7 @@
       }).join("") : "");
 
     var s = d.server;
-    var sh = row("Container", status("good", "Running")) + row("Up for", ago(s.uptime_s)) + row("Version", esc(s.version)) +
+    var sh = row("Container", status("good", "Running")) + row("Up for", ago(s.uptime_s)) + row("Version", esc(s.version)) + row("Code", esc(s.code || "—") + codeMatch(d)) +
       row("Last folder scan", s.last_scan ? when(Date.parse(s.last_scan) / 1000) : "—");
     s.disks.forEach(function (k) {
       var used = k.total_gb ? Math.round((1 - k.free_gb / k.total_gb) * 100) : 0;

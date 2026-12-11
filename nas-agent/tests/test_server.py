@@ -958,3 +958,29 @@ def test_run_on_one_mac_and_hand_on_from_the_page(env):
     assert claim("mini")["id"] == j["id"]
     with pytest.raises(Exception):
         app.handle("POST", f"/api/jobs/{j['id']}/heartbeat", {}, {"worker": "big", "progress": "1.0"})
+
+
+def test_macs_report_their_build_models_and_the_server_code_they_expect(env):
+    from campmemories_server import code_id
+    from campmemories_server.live import live_view
+
+    footage, s, store, scan = env
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    assert code_id() == code_id() and len(code_id()) == 8          # the same every time: no clock, no paths
+    st = app.handle("GET", "/api/status", {}, {})
+    assert st["code"] == code_id()
+    app.handle("POST", "/api/workers/report", {}, {
+        "worker": "mini", "status": "idle", "build": "abc1234, built 2026-12-10", "server_code": code_id(),
+        "models": [{"role": "Whisper", "model": "mlx-community/whisper-large-v3-turbo", "downloaded": True},
+                   {"role": "SigLIP", "model": "google/siglip-base-patch16-224", "downloaded": False, "junk": 1}]})
+    app.handle("POST", "/api/workers/report", {}, {"worker": "old-mac", "status": "idle", "build": "0" * 500,
+                                                   "server_code": "deadbeef", "models": "not a list"})
+    w = {x["name"]: x for x in app.handle("GET", "/api/status", {}, {})["workers"]}
+    assert w["mini"]["build"].startswith("abc1234") and w["mini"]["server_code"] == code_id()
+    assert w["mini"]["models"][1] == {"role": "SigLIP", "model": "google/siglip-base-patch16-224", "downloaded": False}
+    assert len(w["old-mac"]["build"]) == 120 and w["old-mac"]["models"] == []
+    import time
+    v = live_view(store, s, {}, 0, time.time())
+    assert v["server"]["code"] == code_id()
+    macs = {m["name"]: m for m in v["macs"]}
+    assert macs["mini"]["models"][0]["downloaded"] and macs["old-mac"]["server_code"] == "deadbeef"

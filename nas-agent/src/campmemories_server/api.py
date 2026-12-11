@@ -76,7 +76,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import API_VERSION, __version__, matching
+from . import API_VERSION, __version__, code_id, matching
 from .library import LibraryError
 from .live import ONLINE_S, live_view
 from .store import JOB_STATES, SPEED_KINDS, now
@@ -139,6 +139,7 @@ class App:
         self.store, self.settings, self.library = store, settings, library
         self.trigger_scan, self.status_extra, self.waker = scanner_trigger, status_extra, waker
         self.started = now()
+        self.code = code_id()
         self.routes: list[tuple[str, re.Pattern, Callable]] = [
             ("GET", re.compile(r"/api/status"), self.status),
             ("GET", re.compile(r"/api/clips"), self.list_clips),
@@ -188,7 +189,7 @@ class App:
 
     def status(self, query, body):
         self._sweep()
-        return {"version": __version__, "api": API_VERSION, "catalog": self.store.counts(),
+        return {"version": __version__, "api": API_VERSION, "code": self.code, "catalog": self.store.counts(),
                 "folders": [str(p) for p in self.settings.roots()], "workers": self._workers(),
                 **self.status_extra()}
 
@@ -202,6 +203,7 @@ class App:
             out.append({"name": w["name"], "last_seen": w["last_seen"], "status": r.get("status"),
                         "online": t - w["last_seen"] <= ONLINE_S and r.get("status") != "stopped",
                         "machine": caps.get("machine") or {},
+                        "build": r.get("build"), "server_code": r.get("server_code"), "models": r.get("models") or [],
                         "takes": matching.takes(caps, self.settings.index_needs)})
         return out
 
@@ -526,6 +528,13 @@ class App:
         """A Mac checking in: what it is doing, its own state, and new measurements of the link."""
         w = self._worker(body)
         keep = {k: body.get(k) for k in ("status", "job", "mac", "link", "version", "caps") if body.get(k) is not None}
+        for k, n in (("build", 120), ("server_code", 16)):   # which build the Mac runs, and the server code it expects
+            if isinstance(body.get(k), str):
+                keep[k] = body[k][:n]
+        if isinstance(body.get("models"), list):              # its AI models, and whether each is downloaded
+            keep["models"] = [{"role": str(m.get("role", ""))[:40], "model": str(m.get("model", ""))[:120],
+                               "downloaded": bool(m.get("downloaded"))}
+                              for m in body["models"][:8] if isinstance(m, dict)]
         if len(json.dumps(keep)) > MAX_REPORT:
             raise ApiError(413, "report too large")
         samples = []

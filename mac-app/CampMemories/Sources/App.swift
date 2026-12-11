@@ -81,6 +81,7 @@ struct MenuView: View {
         Button("Setup…", action: showSetup)
         Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.setLoginItem($0) }))
         Button("Licences") { NSWorkspace.shared.open(Paths.resources.appending(path: "licenses")) }
+        Text("Build " + Paths.build)
         Divider()
         Button(model.config.isSetUp ? "Quit (the worker keeps running)" : "Quit") { NSApp.terminate(nil) }
     }

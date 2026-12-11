@@ -81,6 +81,12 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 - **Wake-on-LAN:** `CAMPMEMORIES_MAC_ADDRESS` takes several addresses; all are woken.
 - **Not done:** Windows/Linux workers (the worker needs VideoToolbox, Apple Vision, MLX). The best use for them would be 540p proxies, which means splitting indexing into two jobs. Not tested with two real Macs yet.
 
+**What's installed where, and a status report race: built 2026-12-10.** The user wanted an easy way to confirm the last pushes were installed; the worker reported "0.1.0" on every build.
+- Each Mac now reports its **build** (the commit the app was built from, e.g. `d783819, built 2026-12-10`, the same short code GitHub shows) and its **AI models** (Whisper, SigLIP, with ✓ once downloaded). The live page and the server page show them; the app's menu shows its build.
+- The NAS shows a **code** fingerprint of its server code. Each Mac's build records the fingerprint of the server code from the same commit, so the live page says "matches the Macs' build" or "differs from <Mac>": a NAS update that didn't take shows at a glance.
+- **CI failure fixed:** a worker that stopped right after starting could send "stopped" before an "idle" report its background thread already had on the way (seen on GitHub's slow Mac). The final report now waits up to 5 s for it. On the live page this could have shown a paused Mac as idle for up to 90 s.
+- The new Qwen3-VL 8B describer is **not** in the installs; the AI models row will list it once it's wired into indexing.
+
 **ffmpeg comes with the app: built 2026-12-10.** No Mac needs Homebrew now (the slow setup and the VPN failure both started there).
 - `mac-app/ffmpeg/build-ffmpeg.sh` downloads FFmpeg 9.1 from ffmpeg.org (checked by SHA-256) and builds it LGPL-only, static, with VideoToolbox and AudioToolbox and nothing outside macOS (`--disable-autodetect`; the script checks the libraries and that it isn't a GPL build). About 1 min on the M4 Max; ffmpeg and ffprobe are 21 MB each. The app grew to 73 MB (35 MB zipped).
 - Everything the worker asks of ffmpeg is LGPL: h264/hevc_videotoolbox, the built-in aac, and its filters (no `eq`, no x264, no text). iconv is left out (only for subtitle character sets).

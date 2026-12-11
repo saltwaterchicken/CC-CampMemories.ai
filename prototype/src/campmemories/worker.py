@@ -272,13 +272,77 @@ def read_speed(src: Path, n: int = 64 * 1024 * 1024) -> float | None:
     return got / 1e6 / max(time.perf_counter() - t, 1e-6)
 
 
+def build_info() -> str:
+    """Which build of the worker this is, for the pages: the commit the Mac app was built from (written by its
+    build.sh into _build.py), or, run from a checkout, "dev <commit>"."""
+    try:
+        from ._build import BUILD  # type: ignore[import-not-found]
+        return str(BUILD)
+    except ImportError:
+        pass
+    here = str(Path(__file__).resolve().parent)
+    try:
+        h = subprocess.run(["git", "-C", here, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+        if h.returncode == 0 and h.stdout.strip():
+            dirty = subprocess.run(["git", "-C", here, "status", "--porcelain", "--", "."], capture_output=True,
+                                   text=True, timeout=5).stdout.strip()
+            return f"dev {h.stdout.strip()}" + (" + local changes" if dirty else "")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "unknown"
+
+
+def expected_server_code() -> str | None:
+    """The fingerprint of the server code this worker was built with (see campmemories_server.code_id), or,
+    run from a checkout, that of the checkout's nas-agent."""
+    try:
+        from ._build import SERVER_CODE  # type: ignore[import-not-found]
+        return str(SERVER_CODE)
+    except ImportError:
+        pass
+    src = Path(__file__).resolve().parents[3] / "nas-agent" / "src"
+    if not (src / "campmemories_server" / "__init__.py").is_file():
+        return None
+    try:
+        r = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); "
+                            "import campmemories_server as s; print(s.code_id())", str(src)],
+                           capture_output=True, text=True, timeout=10)
+        return r.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def hf_cache() -> Path:
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"])
+    return Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub"
+
+
+def models_state(models: list[tuple[str, str]]) -> list[dict]:
+    """The AI models this worker uses (role, Hugging Face name) and whether each is downloaded yet. A model
+    downloads the first time a clip needs it."""
+    out = []
+    for role, name in models:
+        snaps = hf_cache() / f"models--{name.replace('/', '--')}" / "snapshots"
+        try:
+            have = snaps.is_dir() and any(snaps.iterdir())
+        except OSError:
+            have = False
+        out.append({"role": role, "model": name, "downloaded": have})
+    return out
+
+
 class Reporter:
     """Tells the server what this Mac is doing and how the link is, every `every` seconds, for the live
     status page. Everything here swallows its own errors: a job never stops because reporting failed."""
 
     def __init__(self, server: Server, worker: str, disk: Path, every: float = 30.0, speed_every: float = 900.0,
-                 speed_bytes: int = 32 * 1024 * 1024, caps: dict | None = None):
+                 speed_bytes: int = 32 * 1024 * 1024, caps: dict | None = None,
+                 models: list[tuple[str, str]] | None = None):
         self.server, self.worker, self.disk, self.caps = server, worker, disk, caps
+        self.models = models or []
+        self.build = build_info()
+        self.server_code = expected_server_code()
         self.every, self.speed_every, self.speed_bytes = every, speed_every, speed_bytes
         self.lock = threading.Lock()
         self.status, self.job = "idle", None
@@ -346,7 +410,9 @@ class Reporter:
             self._log(str(e))
         with self.lock:
             body = {"worker": self.worker, "status": status or self.status, "job": self.job, "link": dict(self.link),
-                    "mac": self.mac_state(), "version": __version__, "samples": list(self.samples)}
+                    "mac": self.mac_state(), "version": __version__, "build": self.build,
+                    "server_code": self.server_code,
+                    "models": models_state(self.models), "samples": list(self.samples)}
             if self.caps:
                 body["caps"] = self.caps
             sent = len(self.samples)
@@ -382,6 +448,10 @@ class Reporter:
     def __exit__(self, *exc):
         self.stop_event.set()
         self.speed_bytes = 0
+        # A report the thread already has on its way must land first, or the server could hear "stopped" and then
+        # "idle". A few seconds at most: launchd allows a stopping worker about 20.
+        if self.thread.is_alive() and self.thread is not threading.current_thread():
+            self.thread.join(timeout=5)
         try:
             self.send("stopped")
         except Exception:  # noqa: BLE001
@@ -722,7 +792,10 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
     args = (server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out, caps)
     if not report_every:
         return _work(*args, _NoReport())
-    with Reporter(server, worker, cache_root, every=report_every, caps=caps) as reporter:
+    from . import embed as E
+    models = ([("Whisper", cfg.whisper_model)] if caps["can"]["speech"] else []) + \
+             ([("SigLIP", E.MODEL)] if caps["can"]["vision"] else [])
+    with Reporter(server, worker, cache_root, every=report_every, caps=caps, models=models) as reporter:
         return _work(*args, reporter)
 
 

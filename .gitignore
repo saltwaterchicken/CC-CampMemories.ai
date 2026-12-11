@@ -28,3 +28,4 @@ xcuserdata/
 
 # the Mac app build
 mac-app/build/
+prototype/src/campmemories/_build.py

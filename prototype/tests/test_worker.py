@@ -324,3 +324,27 @@ def test_progress_marks_and_dropping_a_job_taken_back(tmp_path):
     W._drop_job[0] = 7
     W._on_drop(None, None)
     assert W._drop_job[0] is None
+
+
+def test_the_stopped_report_comes_after_one_already_on_its_way(tmp_path):
+    import time as _time
+
+    from campmemories import worker as W
+
+    order = []
+
+    class Slow:  # the first report (from the reporter's thread) is slow to arrive, as on a busy Mac
+        timeout = 5
+
+        def rtt_ms(self):
+            return 1.0
+
+        def _req(self, method, path, body=None, timeout=None):
+            if body["status"] != "stopped" and not order:
+                _time.sleep(0.5)
+            order.append(body["status"])
+
+    with W.Reporter(Slow(), "mac", tmp_path, every=30, speed_bytes=0, models=[("SigLIP", "nobody/nothing")]) as r:
+        _time.sleep(0.05)
+    assert order == ["idle", "stopped"]
+    assert r.build and W.models_state(r.models) == [{"role": "SigLIP", "model": "nobody/nothing", "downloaded": False}]

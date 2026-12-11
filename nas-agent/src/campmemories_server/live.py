@@ -14,7 +14,9 @@ import json
 import shutil
 from pathlib import Path
 
-from . import __version__, matching
+from . import __version__, code_id, matching
+
+CODE = code_id()
 from .store import SPEED_KINDS
 
 ONLINE_S = 90           # a Mac that reported within this long counts as connected
@@ -60,6 +62,7 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
         macs.append({"name": w["name"], "online": online, "last_seen": w["last_seen"],
                      "ago_s": round(t - w["last_seen"]), "status": r.get("status"), "job": r.get("job"),
                      "mac": r.get("mac") or {}, "link": r.get("link") or {}, "version": r.get("version"),
+                     "build": r.get("build"), "server_code": r.get("server_code"), "models": r.get("models") or [],
                      "machine": (r.get("caps") or {}).get("machine") or {},
                      "takes": matching.takes(r.get("caps"), need)})
 
@@ -100,7 +103,7 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
 
     return {
         "at": t,
-        "server": {"version": __version__, "uptime_s": round(t - started), "started": started, "disks": disks,
+        "server": {"version": __version__, "code": CODE, "uptime_s": round(t - started), "started": started, "disks": disks,
                    "last_scan": last_scan.get("at"), "scan_seconds": last_scan.get("seconds"),
                    "nas": extra.get("nas"), "wake": extra.get("wake")},
         "macs": macs,

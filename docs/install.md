@@ -313,6 +313,20 @@ The prompt and description are saved with each video, but they don't steer the c
   The catalog, token and music in `docker/campmemories` are kept. To check it worked, the live page's **Server (Docker) → Up for** should show minutes, and new options should appear on the server page.
 - **Mac:** quit the app from its menu, replace it in Applications with the new one, and open it. It updates the worker by itself and keeps every setting.
 
+### Is everything on the latest version?
+
+Open the live page (`http://<nas>:8750/live`):
+- **Each Mac → Build** shows the commit its app was built from, for example `d783819, built 2026-12-10`. It's the same
+  short code GitHub shows beside each commit, so every Mac should show the newest one. The app's menu shows it too
+  (**Build …**, near the bottom). "+ local changes" means the app was built from a checkout with uncommitted changes.
+- **Server (Docker) → Code** is a fingerprint of the server's code. **matches the Macs' build** means the NAS runs the
+  server code from the same commit as the Macs; **differs from …** means the NAS (or that Mac) still needs updating.
+  The server page shows the same code at the top, and warns beside any Mac whose build expects different server code.
+- **Each Mac → AI models** lists the models it uses (Whisper, SigLIP) with a ✓ once downloaded. They download with
+  the first clip a Mac indexes.
+
+Macs on an app from before 2026-12-10 show only **Worker version 0.1.0**: they need the new app.
+
 ## Removing it from a Mac
 
 1. In the menu, turn off **Open at login**, quit the app, and delete it from Applications.

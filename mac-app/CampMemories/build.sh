@@ -63,6 +63,16 @@ cp "$ff/licenses/"* "$res/licenses/ffmpeg/"
 echo "Adding the worker…"
 cp "$repo/prototype/pyproject.toml" "$repo/prototype/uv.lock" "$res/worker/"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$repo/prototype/src" "$res/worker/"
+# Which commit this is built from, for the live page and the app's menu ("+ local changes" if the checkout differs).
+commit="$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if [ -n "$(git -C "$repo" status --porcelain -- prototype mac-app nas-agent 2>/dev/null)" ]; then
+  commit="$commit + local changes"
+fi
+# ... and the fingerprint of the server code from the same checkout, so the pages can tell if the NAS matches.
+server_code="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import campmemories_server as s; print(s.code_id())' \
+  "$repo/nas-agent/src")"
+printf 'BUILD = "%s, built %s"\nSERVER_CODE = "%s"\n' "$commit" "$(date +%Y-%m-%d)" "$server_code" \
+  > "$res/worker/src/campmemories/_build.py"
 # The ffmpeg version goes in too, so a new ffmpeg also reaches installed Macs.
 cp "$ff/VERSION" "$res/worker/ffmpeg-version"
 # The app installs the worker again whenever this changes, i.e. whenever the worker's files or ffmpeg change.
@@ -80,6 +90,7 @@ done
 iconutil -c icns "$work/AppIcon.iconset" -o "$res/AppIcon.icns"
 
 cp "$here/Info.plist" "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :CampMemoriesBuild string $commit" "$app/Contents/Info.plist"
 # Signed for this Mac only (no Apple Developer account): other Macs open it with right-click → Open the first time.
 codesign --force --deep --sign - "$app" >/dev/null 2>&1 || echo "(not signed; it still runs on this Mac)"
 

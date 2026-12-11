@@ -41,6 +41,11 @@ enum Paths {
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
+    /// The commit this app was built from (build.sh), shown in the menu.
+    static var build: String {
+        Bundle.main.object(forInfoDictionaryKey: "CampMemoriesBuild") as? String ?? "development"
+    }
+
     /// Which build of the worker this app carries (written by build.sh), to know when to update the installed one.
     static var bundleStamp: String {
         (try? String(contentsOf: bundledWorker.appending(path: ".stamp"), encoding: .utf8))?

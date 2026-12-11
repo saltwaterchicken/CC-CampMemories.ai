@@ -327,7 +327,8 @@
 
   function render(st, clips, problems) {
     var c = st.catalog;
-    $("subtitle").textContent = "Version " + st.version + " · watching " + st.folders.length + " folder" +
+    serverCode = st.code;
+    $("subtitle").textContent = "Version " + st.version + (st.code ? " · code " + st.code : "") + " · watching " + st.folders.length + " folder" +
       (st.folders.length === 1 ? "" : "s");
     $("clips").textContent = c.clips.toLocaleString();
     $("clips-sub").textContent = c.hours + " h of footage · " + fmtBytes(c.bytes) +
@@ -769,6 +770,8 @@
     sel.value = list.some(function (w) { return w.name === keep; }) ? keep : "";
   }
 
+  var serverCode = null;   // this server's code fingerprint (from /api/status)
+
   function renderWorkers(list) {
     renderRunOn(list);
     var el = $("workers");
@@ -788,6 +791,13 @@
       var t = w.takes || {};
       var lines = [];
       if (info) { lines.push(info); }
+      if (w.build) { lines.push("Build " + w.build); }
+      if (w.models && w.models.length) {
+        lines.push("AI: " + w.models.map(function (x) { return x.role + (x.downloaded ? " ✓" : " (not downloaded yet)"); }).join(", "));
+      }
+      if (w.server_code && serverCode && w.server_code !== serverCode) {
+        lines.push("⚠ This Mac's build expects different server code (" + w.server_code + "); update the NAS or this Mac");
+      }
       if (t.known) {
         lines.push("Takes: " + (t.yes.join(", ") || "nothing yet"));
         t.no.forEach(function (x) { lines.push("No " + x.work + ": needs " + x.needs); });
