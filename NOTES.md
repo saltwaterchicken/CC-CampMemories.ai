@@ -327,6 +327,10 @@ It cut the top off 2 of 59 trial clips that had no timecode: a daytime shot in f
 
 ## Decisions
 
+- 2026-12-10: **the describing model is Qwen3-VL 8B Instruct** (MLX 4-bit, `mlx-community/Qwen3-VL-8B-Instruct-4bit`), locked in by the user after two test runs. It describes only (what's happening, who, where, readable text); it gives no quality score. Judging comes from the pipeline's technical scores and the brain. Not wired into indexing yet.
+- 2026-12-10: quality over quantity: fewer videos a night is acceptable if they beat DJI's and Apple Memories' automatic edits; favour stronger PI models over speed.
+- 2026-12-10: the text model (Prompt reader and editor brain) is chosen by a blind test on the user's Prompts (`docs/brain-test-prompts.md`); shortlist under "PI model choices".
+
 - 2026-12-02: the server app must run on Synology Container Manager and on similar Docker tools, e.g. UGREEN UGOS and Unraid (the user's requirement). Plain Docker, amd64 and arm64.
 - 2026-12-02 (Claude's choice, open to change): the server catalog is SQLite in one container rather than the plan's PostgreSQL, for a simpler install on every NAS. It could move to PostgreSQL behind the same API.
 
