@@ -14,7 +14,7 @@ from .hardware import capabilities
 from .library import Library
 from .scan import Scanner
 from .settings import Settings, with_old_names
-from .store import Store, now
+from .store import INDEX_LAYER, INDEX_LAYERS, Store, now
 from .wake import next_wake, send_wake
 
 log = logging.getLogger("campmemories")
@@ -25,7 +25,8 @@ class Service:
         self.settings = settings
         self.settings.data.mkdir(parents=True, exist_ok=True)
         self.token = settings.ensure_token()
-        self.store = Store(settings.db_path)
+        # Describing is part of indexing unless CAMPMEMORIES_INDEX_NEEDS leaves it out.
+        self.store = Store(settings.db_path, INDEX_LAYERS if "describe" in settings.index_needs else (INDEX_LAYER,))
         self.library = Library(self.store, settings)
         self.scanner = Scanner(self.store, settings, self.library.adopt)
         self.stop = threading.Event()

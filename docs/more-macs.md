@@ -36,10 +36,11 @@ Each worker tells the server what it can do, every time it asks for a job:
 The server hands each Mac the first waiting job it can do **in full**, so indexing still goes before edits, but a
 Mac that can't index picks up an edit instead of sitting idle.
 
-**Why indexing needs both models:** a clip is indexed once and the results are kept for good. A Mac without Whisper
-(any Intel Mac: MLX needs Apple Silicon) would index clips with no speech, and they'd never get it. So by default
-only Macs with Whisper and SigLIP index. `CAMPMEMORIES_INDEX_NEEDS` changes that (`"vision"`, or `""` for any
-Mac); leave it alone unless you know you want it.
+**Why indexing needs all three models:** a clip is indexed once and the results are kept for good. A Mac without
+Whisper or the describer (any Intel Mac: MLX needs Apple Silicon) would index clips with no speech or no shot
+descriptions, and they'd never get them. So by default only Macs with Whisper, SigLIP and Qwen3-VL (describing) index.
+`CAMPMEMORIES_INDEX_NEEDS` changes that (`"speech,vision"` to index without descriptions, or `""` for any Mac); leave
+it alone unless you know you want it.
 
 An older worker that doesn't report what it can do is treated as able to do everything, as before.
 
@@ -48,10 +49,11 @@ says so, and what's missing.
 
 ## What helps, and what doesn't
 
-- **Apple Silicon and memory count most.** Whisper and SigLIP run on the GPU and Neural Engine through unified
-  memory. An M-series Mac with 16 GB or more does far more than an older Intel Mac.
+- **Apple Silicon and memory count most.** Whisper, SigLIP and the describer run on the GPU and Neural Engine
+  through unified memory; the describer alone uses about 7 GB while it runs. An M-series Mac with 16 GB or more does far more than an older Intel Mac.
 - **An Intel Mac** can still make edits (horizontal, vertical, and with a Prompt) from clips another Mac indexed.
-- **Each Mac downloads its own copy of the models** (about 2.4 GB) the first time it indexes. Allow for the disk
+- **Each Mac downloads its own copy of the models** (about 8 GB: Whisper, SigLIP and the 5.8 GB describer) the
+  first time it indexes. Allow for the disk
   space and a slow first clip.
 - **Variants of one video go out one at a time,** whichever Mac takes them, so each can avoid the moments the
   earlier ones used. With two Macs and one video of five variants, the second Mac works on other videos (or

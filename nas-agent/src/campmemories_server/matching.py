@@ -5,8 +5,9 @@ Every worker says what it can do (its "caps") when it claims a job and in its st
 edits folder. A job names what it needs, and a worker only gets jobs it can do in full.
 
 That matters most for indexing. A clip is indexed once and the results are kept for good ("index once"), so a
-Mac without Whisper or SigLIP must not index: its clips would never have speech or picture search. By default
-indexing needs both (CAMPMEMORIES_INDEX_NEEDS="speech,vision"; empty lets any worker index).
+Mac without Whisper, SigLIP or the describer must not index: its clips would never have speech, picture search
+or shot descriptions. By default indexing needs all three (CAMPMEMORIES_INDEX_NEEDS="speech,vision,describe";
+empty lets any worker index). Leaving "describe" out also stops the server asking for descriptions.
 
 Edits read the stored analysis, so they need less: an edits folder, Apple Vision when the video is vertical (or
 exports both shapes), and SigLIP when it has a Prompt (text-to-picture matching).
@@ -24,10 +25,11 @@ import json
 CAPS = {
     "speech": "speech to text (Whisper)",
     "vision": "picture search (SigLIP)",
+    "describe": "describing shots (Qwen3-VL)",
     "subjects": "finding people for vertical crops (Apple Vision)",
     "edits": "an edits folder",
 }
-DEFAULT_INDEX_NEEDS = ("speech", "vision")
+DEFAULT_INDEX_NEEDS = ("speech", "vision", "describe")
 
 
 def parse_needs(text: str | None) -> tuple[str, ...]:

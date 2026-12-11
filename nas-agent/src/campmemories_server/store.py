@@ -17,11 +17,15 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import re
 import time
 from pathlib import Path
 
 SCHEMA_VERSION = 3
 INDEX_LAYER = "moments"
+# What a clip needs before it counts as indexed: the analysis, and one description per shot (Qwen3-VL). A clip
+# indexed before describing existed lacks "describe", so it's queued again and fully re-indexed.
+INDEX_LAYERS = (INDEX_LAYER, "describe")
 # Lower runs first: indexing new footage always goes ahead of making edits.
 PRIORITY = {"index": 0, "edit": 10}
 
@@ -54,7 +58,13 @@ CREATE INDEX IF NOT EXISTS speeds_at ON speeds(at);
 # True when path row p sits in the pool: its share, a folder above it, or the file itself was added.
 POOLED = ("EXISTS (SELECT 1 FROM pool q WHERE q.root=p.root AND (q.rel='' OR q.rel=p.rel "
           "OR substr(p.rel, 1, length(q.rel) + 1) = q.rel || '/'))")
-INDEXED = f"EXISTS (SELECT 1 FROM results r WHERE r.fp=p.fp AND r.layer='{INDEX_LAYER}')"
+
+
+def indexed_sql(layers: tuple[str, ...]) -> str:
+    """True when path row p's clip has every layer it needs to count as indexed."""
+    return "(" + " AND ".join(f"EXISTS (SELECT 1 FROM results r WHERE r.fp=p.fp AND r.layer='{x}')"
+                              for x in layers) + ")"
+
 
 JOB_STATES = ("queued", "running", "done", "review", "dismissed")  # dismissed: a review job set aside by hand
 # What a Mac may report about its link to the server, and how long the history is kept.
@@ -63,8 +73,11 @@ SPEED_KEEP_S = 7 * 86400
 
 
 class Store:
-    def __init__(self, path: Path | str):
+    def __init__(self, path: Path | str, index_layers: tuple[str, ...] = INDEX_LAYERS):
         self.path = str(path)
+        assert all(re.fullmatch(r"[a-z_]+", x) for x in index_layers)
+        self.index_layers = index_layers
+        self.indexed = indexed_sql(index_layers)
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self._lock = threading.Lock()  # one writer at a time; reads stay concurrent
@@ -217,7 +230,7 @@ class Store:
                 f"INSERT INTO jobs (kind, fp, state, priority, created, updated) "
                 f"SELECT 'index', fp, 'queued', {PRIORITY['index']}, ?, ? FROM ("
                 f"  SELECT DISTINCT p.fp FROM paths p JOIN clips c ON c.fp=p.fp WHERE c.missing=0 AND {POOLED} "
-                f"  AND NOT {INDEXED} AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.fp=p.fp AND j.kind='index' "
+                f"  AND NOT {self.indexed} AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.fp=p.fp AND j.kind='index' "
                 f"  AND j.state IN ('queued','running','review','dismissed')) ORDER BY p.root, p.rel)",
                 (now, now)).rowcount
 
@@ -227,24 +240,24 @@ class Store:
 
     def unindexed_paths(self) -> list[dict]:
         return [dict(r) for r in self.read(f"SELECT p.root, p.rel, p.fp FROM paths p JOIN clips c ON c.fp=p.fp "
-                                           f"WHERE c.missing=0 AND NOT {INDEXED} ORDER BY p.root, p.rel")]
+                                           f"WHERE c.missing=0 AND NOT {self.indexed} ORDER BY p.root, p.rel")]
 
     def pooled_indexed(self) -> list[str]:
         return [r["fp"] for r in self.read(f"SELECT DISTINCT p.fp FROM paths p JOIN clips c ON c.fp=p.fp "
-                                           f"WHERE c.missing=0 AND {POOLED} AND {INDEXED}")]
+                                           f"WHERE c.missing=0 AND {POOLED} AND {self.indexed}")]
 
     def is_pooled(self, root: str, rel: str) -> bool:
         return bool(self.read(f"SELECT 1 FROM (SELECT ? root, ? rel) p WHERE {POOLED}", (root, rel)))
 
     def is_indexed(self, fp: str) -> bool:
-        return bool(self.read("SELECT 1 FROM results WHERE fp=? AND layer=?", (fp, INDEX_LAYER)))
+        return bool(self.read(f"SELECT 1 FROM (SELECT ? fp) p WHERE {self.indexed}", (fp,)))
 
     def file_states(self, root: str, rels: list[str]) -> dict[str, dict]:
         """For the browser: each file's clip and where it stands."""
         out: dict[str, dict] = {}
         for i in range(0, len(rels), 500):
             part = rels[i:i + 500]
-            q = (f"SELECT p.rel, p.fp, {POOLED} in_pool, {INDEXED} has_index, "
+            q = (f"SELECT p.rel, p.fp, {POOLED} in_pool, {self.indexed} has_index, "
                  f"(SELECT j.state FROM jobs j WHERE j.fp=p.fp AND j.kind='index' ORDER BY j.id DESC LIMIT 1) job, "
                  f"c.probe FROM paths p JOIN clips c ON c.fp=p.fp WHERE p.root=? AND p.rel IN ({','.join('?' * len(part))})")
             for r in self.read(q, (root, *part)):
@@ -315,8 +328,8 @@ class Store:
     def folder_summary(self, root: str, rel: str) -> dict:
         """Clips in a folder and everything below it: how many, how many pooled and indexed."""
         where, args = ("p.root=?", [root]) if not rel else             ("p.root=? AND substr(p.rel, 1, length(?) + 1) = ? || '/'", [root, rel, rel])
-        r = self.read(f"SELECT COUNT(*) n, COALESCE(SUM({POOLED}),0) in_pool, COALESCE(SUM({INDEXED}),0) has_index, "
-                      f"COALESCE(SUM({POOLED} AND {INDEXED}),0) ready, "
+        r = self.read(f"SELECT COUNT(*) n, COALESCE(SUM({POOLED}),0) in_pool, COALESCE(SUM({self.indexed}),0) has_index, "
+                      f"COALESCE(SUM({POOLED} AND {self.indexed}),0) ready, "
                       f"COALESCE(SUM(json_extract(c.probe,'$.duration')),0) secs "
                       f"FROM paths p JOIN clips c ON c.fp=p.fp WHERE {where}", tuple(args))[0]
         return {"clips": r["n"], "pooled_clips": r["in_pool"], "indexed": r["has_index"], "ready": r["ready"],
@@ -506,7 +519,7 @@ class Store:
         """Indexed, present, pooled clips in the given folders or files ({root, path}; path "" = the whole
         share), or in the whole pool when sources is empty. Pooled copies of each clip come first."""
         base = (f"SELECT DISTINCT p.fp, p.root, p.rel, {POOLED} AS pooled FROM paths p JOIN clips c ON c.fp=p.fp "
-                f"WHERE c.missing=0 AND {INDEXED}")
+                f"WHERE c.missing=0 AND {self.indexed}")
         rows = []
         if not sources:
             rows = self.read(base + f" AND {POOLED}")
@@ -563,9 +576,8 @@ class Store:
             jobs[r["state"]] = r["n"]
         problems = self.read("SELECT COUNT(*) n FROM problems")[0]["n"]
         pool = self.read(f"SELECT COUNT(DISTINCT p.fp) n FROM paths p JOIN clips c ON c.fp=p.fp "
-                         f"WHERE c.missing=0 AND ({POOLED} OR {INDEXED})")[0]["n"]  # what edits can draw on
-        indexed = self.read("SELECT COUNT(*) n FROM results r JOIN clips c ON c.fp=r.fp "
-                            "WHERE r.layer=? AND c.missing=0", (INDEX_LAYER,))[0]["n"]
+                         f"WHERE c.missing=0 AND ({POOLED} OR {self.indexed})")[0]["n"]  # what edits can draw on
+        indexed = self.read(f"SELECT COUNT(*) n FROM clips p WHERE p.missing=0 AND {self.indexed}")[0]["n"]
         return {"clips": c["n"] - c["m"], "missing": c["m"], "bytes": c["b"], "hours": round(hours / 3600, 2),
                 "jobs": jobs, "problems": problems, "pool": {"clips": pool, "indexed": indexed}}
 

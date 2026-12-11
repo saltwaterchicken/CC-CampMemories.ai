@@ -17,6 +17,7 @@ import numpy as np
 
 from . import analyze as A
 from . import subjects as S
+from . import describe as D
 from . import embed as E
 from .catalog import Catalog
 from .config import Config
@@ -29,7 +30,8 @@ MOMENTS_VERSION = 4
 
 
 def analysis_version() -> str:
-    return f"s{A.SHOTS_VERSION}.v{A.VISUAL_VERSION}.a{A.AUDIO_VERSION}.sp{A.SPEECH_VERSION}.m{MOMENTS_VERSION}.e{E.EMBED_VERSION if E.available() else 0}"
+    return (f"s{A.SHOTS_VERSION}.v{A.VISUAL_VERSION}.a{A.AUDIO_VERSION}.sp{A.SPEECH_VERSION}.m{MOMENTS_VERSION}"
+            f".e{E.EMBED_VERSION if E.available() else 0}.d{D.DESCRIBE_VERSION if D.available() else 0}")
 
 
 def find_videos(paths: list[Path]) -> list[Path]:
@@ -106,6 +108,8 @@ def analyze_clip(f: Path, info: Probe, fp: str, cache_root: Path, cfg: Config, u
         desc = E.clip_embeddings(proxy, visual["desc_t"], cache, crop_rows)
     else:
         desc = np.load(cache.path("desc.npy")) if cache.path("desc.npy").exists() else np.zeros((0, 1))
+    if D.available():
+        D.clip_descriptions(proxy, shots, info.duration, cache, cfg, crop_rows)
     rows = window_rows(shots, visual, audio, cues, desc, cfg)
     luma = np.asarray(visual["luma"])
     hi = np.asarray(visual.get("luma_hi", visual["luma"]))

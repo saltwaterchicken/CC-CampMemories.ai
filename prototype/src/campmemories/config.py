@@ -114,4 +114,11 @@ class Config:
 
     # Speech
     whisper_model: str = "mlx-community/whisper-large-v3-turbo"
+
+    # Describing (describe.py: Qwen3-VL writes a description of each shot)
+    describe_frames: int = 3          # frames per description: start, middle, end
+    describe_max_s: float = 15.0      # longer shots are split into equal pieces no longer than this
+    describe_min_s: float = 1.0       # shorter shots (flash frames, cut-ins) aren't described
+    describe_max_side: int = 768      # frames are scaled down to this long side (the proxy is 960x540)
+    describe_max_tokens: int = 256
     no_speech_max: float = 0.6        # drop segments Whisper thinks are not speech

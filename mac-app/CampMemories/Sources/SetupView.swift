@@ -139,7 +139,7 @@ struct SetupView: View {
                 Text("5. Install")
             } footer: {
                 Text("The first install downloads Python and the worker's packages (a few GB); the first clip it "
-                     + "indexes downloads the speech and vision models (about 2.4 GB).").foregroundStyle(.secondary)
+                     + "indexes downloads the speech, picture and describing models (about 8 GB).").foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

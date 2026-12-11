@@ -193,9 +193,14 @@ def cache_files(cache: ClipCache) -> dict:
 def results_for(clip: dict, rows: list[dict], cache: ClipCache) -> dict:
     v = clip["analysis_version"]
     shared = {k: val for k, val in clip.items() if k != "path"}  # the Mac's own path means nothing to the server
-    return {"clip": {"version": v, "data": shared},
-            "moments": {"version": v, "data": encode_rows(rows)},
-            "cache": {"version": f"files{LAYERS_VERSION}", "data": cache_files(cache)}}
+    out = {"clip": {"version": v, "data": shared},
+           "moments": {"version": v, "data": encode_rows(rows)},
+           "cache": {"version": f"files{LAYERS_VERSION}", "data": cache_files(cache)}}
+    from . import describe as D
+    described = cache.load("describe", D.DESCRIBE_VERSION)
+    if isinstance(described, dict):  # one description per shot (describe.py); the server needs it to call a clip indexed
+        out["describe"] = {"version": f"{D.MODEL}@{D.DESCRIBE_VERSION}", "data": described["shots"]}
+    return out
 
 
 # --- what this Mac can do -------------------------------------------------------------------
@@ -226,13 +231,14 @@ def machine_info() -> dict:
 
 def capabilities(transcribe: bool, edits_out: Path | None) -> dict:
     """What this Mac can do, sent with each claim so the server only hands it jobs it can do in full:
-    speech (Whisper), vision (SigLIP picture search), subjects (Apple Vision, for vertical crops), edits (an
+    speech (Whisper), vision (SigLIP picture search), describe (Qwen3-VL shot descriptions), subjects (Apple Vision, for vertical crops), edits (an
     edits folder). Checked once at start: installing an extra means restarting the worker anyway."""
+    from . import describe as D
     from . import embed as E
     from . import subjects as S
 
     return {"can": {"speech": bool(transcribe and A.speech_available()), "vision": E.available(),
-                    "subjects": S.available(), "edits": edits_out is not None},
+                    "describe": D.available(), "subjects": S.available(), "edits": edits_out is not None},
             "machine": machine_info()}
 
 
@@ -783,7 +789,8 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
     queue is empty, unless watch is set. report_every=0 turns off status reports to the server."""
     worker = worker or socket.gethostname().split(".")[0]
     caps = capabilities(transcribe, edits_out)
-    names = {"speech": "Whisper", "vision": "SigLIP", "subjects": "Apple Vision", "edits": "an edits folder"}
+    names = {"speech": "Whisper", "vision": "SigLIP", "describe": "Qwen3-VL (describing)", "subjects": "Apple Vision",
+             "edits": "an edits folder"}
     has = [n for k, n in names.items() if caps["can"][k]]
     print(f"  this Mac has: {', '.join(has) or 'none of Whisper, SigLIP, Apple Vision'}; the server hands it only "
           "jobs it can do in full", flush=True)
@@ -792,9 +799,11 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
     args = (server, shares, catalog, cache_root, cfg, worker, transcribe, watch, limit, idle_s, edits_out, caps)
     if not report_every:
         return _work(*args, _NoReport())
+    from . import describe as D
     from . import embed as E
     models = ([("Whisper", cfg.whisper_model)] if caps["can"]["speech"] else []) + \
-             ([("SigLIP", E.MODEL)] if caps["can"]["vision"] else [])
+             ([("SigLIP", E.MODEL)] if caps["can"]["vision"] else []) + \
+             ([("Qwen3-VL", D.MODEL)] if caps["can"]["describe"] else [])
     with Reporter(server, worker, cache_root, every=report_every, caps=caps, models=models) as reporter:
         return _work(*args, reporter)
 

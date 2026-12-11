@@ -133,7 +133,7 @@ class Library:
             return False
         root = self.roots().get(root_label)
         data = sidecar.read_json(root, rel) if root else None
-        if not data or data.get("fp") != fp or INDEX_LAYER not in (data.get("results") or {}):
+        if not data or data.get("fp") != fp or not set(self.store.index_layers) <= set(data.get("results") or {}):
             return False
         self.store.put_results(fp, data["results"], now)
         log.info("%s: results read from its .cc-index folder; not indexing again", rel)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from campmemories_server import sidecar
+from campmemories_server import matching, sidecar
 from campmemories_server.api import App, make_server
 from campmemories_server.library import Library, LibraryError
 from campmemories_server.media import fingerprint
@@ -136,9 +136,9 @@ def test_queue_claim_lease_fail_and_review(env):
     assert store.fail(job["id"], "other", "boom", 2, 170) == "review"
     store.retry(job["id"], 180)
     j = store.claim("mac", 100, 190)
-    store.complete(j["id"], "mac", {"moments": {"version": "m4", "data": [1, 2]}}, 200)
+    store.complete(j["id"], "mac", {"describe": {"version": "d1", "data": []}, "moments": {"version": "m4", "data": [1, 2]}}, 200)
     assert store.result(j["fp"], "moments")["data"] == [1, 2]
-    assert store.clip(j["fp"])["results"] == {"moments": "m4"}
+    assert store.clip(j["fp"])["results"] == {"describe": "d1", "moments": "m4"}
 
 
 def test_failed_clips_can_be_dismissed_and_clear_when_deleted(env):
@@ -238,7 +238,7 @@ def test_http_api_end_to_end(env):
         assert (footage / "day1" / ".cc-index" / "x.mov.proxy.mp4").read_bytes() == b"proxy-bytes"
         assert call("POST", f"/api/jobs/{job['id']}/complete", {"worker": "intruder"})[0] == 409
         code, done = call("POST", f"/api/jobs/{job['id']}/complete",
-                          {"worker": "mac", "results": {"moments": {"version": "1", "data": {"n": 3}}}})
+                          {"worker": "mac", "results": {"describe": {"version": "d1", "data": []}, "moments": {"version": "1", "data": {"n": 3}}}})
         assert code == 200 and done["sidecars_written"] == 1
         side = json.loads((footage / "day1" / ".cc-index" / "x.mov.json").read_text())
         assert side["fp"] == job["fp"] and side["proxy"] == "x.mov.proxy.mp4"
@@ -282,7 +282,7 @@ def originals(footage: Path) -> dict[str, bytes]:
 def index(store, worker="mac", now=50.0, data=None):
     """Play the Mac: claim the next index job and send back results."""
     job = store.claim(worker, 100, now, ["index"])
-    store.complete(job["id"], worker, {"moments": {"version": "m4", "data": data or [1]}}, now + 1)
+    store.complete(job["id"], worker, {"describe": {"version": "d1", "data": []}, "moments": {"version": "m4", "data": data or [1]}}, now + 1)
     return job
 
 
@@ -588,7 +588,7 @@ def test_edit_queue_variants_music_and_outputs(env):
                 break
             if job["kind"] == "index":
                 call("POST", f"/api/jobs/{job['id']}/complete",
-                     {"worker": "mac", "results": {"moments": {"version": "1", "data": []}}})
+                     {"worker": "mac", "results": {"describe": {"version": "d1", "data": []}, "moments": {"version": "1", "data": []}}})
                 order.append("index")
                 continue
             p = job["params"]
@@ -699,7 +699,7 @@ def test_video_sources_show_and_use_only_pooled_footage(env):
     assert len(lib.browse("Footage", "day1")["files"]) == 2                   # Add footage still shows everything
 
     for fp in [c["fp"] for c in store.clips()]:                               # all three indexed
-        store.put_results(fp, {"moments": {"version": "1", "data": []}}, 30.0)
+        store.put_results(fp, {"describe": {"version": "d1", "data": []}, "moments": {"version": "1", "data": []}}, 30.0)
     assert lib.browse("Footage", "", pooled_only=True)["folders"][0]["ready"] == 1
     used = store.indexed_clips_under([{"root": "Footage", "path": "day1"}, {"root": "Footage", "path": "day2"}])
     assert [p[0]["rel"] for p in used.values()] == ["day1/a.mov"]            # indexed but not pooled: left out
@@ -774,7 +774,7 @@ def test_edits_use_keywords_and_skip_rejects(env):
     settle(scan)
     scan.lib.add_to_pool("Footage", [""], 20.0)
     while (j := store.claim("mac", 100, 30)) is not None:
-        store.complete(j["id"], "mac", {"moments": {"version": "1", "data": []}}, 31)
+        store.complete(j["id"], "mac", {"describe": {"version": "d1", "data": []}, "moments": {"version": "1", "data": []}}, 31)
     assert store.keyword_counts() == [{"name": "Color War", "clips": 2}, {"name": "Lake", "clips": 2}]
     files = {f["name"]: f for f in scan.lib.browse("Footage", "")["files"]}
     assert files["tagged.mp4"]["keywords"] == ["Color War", "Lake"] and files["tagged.mp4"]["stars"] == 4
@@ -806,9 +806,11 @@ def test_only_tags_in_the_prompt():
     assert only_tags("lots of #lake, the only way") == [] and only_tags("") == []
 
 
-FULL = {"can": {"speech": True, "vision": True, "subjects": True, "edits": True}, "machine": {"chip": "Apple M4 Max"}}
-NO_SPEECH = {"can": {"speech": False, "vision": True, "subjects": True, "edits": True}, "machine": {"chip": "Intel"}}
-INDEX_ONLY = {"can": {"speech": True, "vision": True, "subjects": True, "edits": False}}
+FULL = {"can": {"speech": True, "vision": True, "describe": True, "subjects": True, "edits": True},
+        "machine": {"chip": "Apple M4 Max"}}
+NO_SPEECH = {"can": {"speech": False, "vision": True, "describe": False, "subjects": True, "edits": True},
+             "machine": {"chip": "Intel"}}
+INDEX_ONLY = {"can": {"speech": True, "vision": True, "describe": True, "subjects": True, "edits": False}}
 
 
 def test_several_macs_each_get_only_jobs_they_can_do(env):
@@ -844,7 +846,7 @@ def test_several_macs_each_get_only_jobs_they_can_do(env):
     live = app.handle("GET", "/api/live", {}, None)
     intel = next(m for m in live["macs"] if m["name"] == "intel-mac")
     assert intel["machine"]["chip"] == "Intel" and "indexing" not in intel["takes"]["yes"]
-    assert intel["takes"]["no"][0]["needs"] == "speech to text (Whisper)"
+    assert intel["takes"]["no"][0]["needs"] == "describing shots (Qwen3-VL) and speech to text (Whisper)"
     assert "vertical edits" in intel["takes"]["yes"] and "edits with a Prompt" in intel["takes"]["yes"]
     # Tall and Steered are waiting, and intel-mac can take both: nothing to warn about.
     assert not any("edit(s) wait" in p["text"] for p in live["problems"])
@@ -866,7 +868,7 @@ def test_several_macs_each_get_only_jobs_they_can_do(env):
 
 
 def test_index_needs_and_several_wake_addresses():
-    assert Settings.from_env({}).index_needs == ("speech", "vision")
+    assert Settings.from_env({}).index_needs == ("speech", "vision", "describe")
     assert Settings.from_env({"CAMPMEMORIES_INDEX_NEEDS": ""}).index_needs == ()
     assert Settings.from_env({"CAMPMEMORIES_INDEX_NEEDS": "Vision"}).index_needs == ("vision",)
     with pytest.raises(ValueError):
@@ -984,3 +986,27 @@ def test_macs_report_their_build_models_and_the_server_code_they_expect(env):
     assert v["server"]["code"] == code_id()
     macs = {m["name"]: m for m in v["macs"]}
     assert macs["mini"]["models"][0]["downloaded"] and macs["old-mac"]["server_code"] == "deadbeef"
+
+
+def test_clips_indexed_before_describing_are_indexed_again(env, tmp_path):
+    footage, s, store, scan = env
+    make_clip(footage / "a.mov")
+    scan.lib.add_to_pool("Footage", [""], 0.0)
+    settle(scan)
+    (job,) = store.jobs()
+    fp = job["fp"]
+    # An older Mac's results: analysis, but no shot descriptions. Not indexed, so it's queued again.
+    claimed = store.claim("old-mac", 600, 20.0, ["index"])
+    store.complete(claimed["id"], "old-mac", {"moments": {"version": "1", "data": []}}, 21.0)
+    assert not store.is_indexed(fp) and store.counts()["pool"]["indexed"] == 0
+    assert store.queue_pooled(22.0) == 1
+    # A Mac that can't describe doesn't get it; one that can does, and then it's indexed for good.
+    caps_old = {"can": {"speech": True, "vision": True, "subjects": True, "edits": True}}
+    assert not matching.can_do(caps_old, "index", None) and matching.can_do(FULL, "index", None)
+    again = store.claim("studio", 600, 23.0, ["index"])
+    store.complete(again["id"], "studio", {"moments": {"version": "2", "data": []},
+                                           "describe": {"version": "q@1", "data": [{"start": 0, "end": 2}]}}, 24.0)
+    assert store.is_indexed(fp) and store.counts()["pool"]["indexed"] == 1 and store.queue_pooled(25.0) == 0
+    # Leaving describing out of CAMPMEMORIES_INDEX_NEEDS makes the analysis alone enough.
+    lenient = Store(tmp_path / "other.sqlite", ("moments",))
+    assert lenient.index_layers == ("moments",)

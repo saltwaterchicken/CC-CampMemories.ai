@@ -18,6 +18,7 @@ final class AppModel: ObservableObject {
 
     private var timer: Timer?
     private var refreshing = false
+    private var nextStartTry = Date.distantPast   // when to try starting a worker that isn't running again
 
     var server: Server? { Server.address(config.server).map { Server(base: $0, token: token) } }
 
@@ -48,14 +49,25 @@ final class AppModel: ObservableObject {
 
         if let b = busy { return show(b, nil, icon: "arrow.triangle.2.circlepath") }
         if config.paused { return show("Paused", "The worker won't take jobs until you resume it.", icon: "pause.circle") }
+        // A worker that isn't running comes first: missing shares would otherwise hide it.
+        if !state.running {
+            // Not loaded at all (macOS refused to start it, e.g. with no network): try again every 2 minutes, so
+            // the Mac recovers by itself when the connection comes back.
+            if !state.loaded && Paths.testRoot == nil && Date() >= nextStartTry {
+                nextStartTry = Date().addingTimeInterval(120)
+                if await Worker.resume() {
+                    return show("Starting the worker…", "It wasn't running, so the app started it again.",
+                                icon: "arrow.triangle.2.circlepath")
+                }
+            }
+            var why = state.loaded ? "It stopped (exit \(state.lastExit ?? "?")); macOS restarts it shortly."
+                : "macOS didn't start it. The app tries again every 2 minutes; check the network. If it lasts, "
+                  + "choose Setup… → Install and start."
+            if !missing.isEmpty { why += " Also waiting for \(missing.joined(separator: ", ")) to mount." }
+            return show("The worker isn't running", why, icon: "exclamationmark.triangle.fill")
+        }
         if !missing.isEmpty {
             return show("Waiting for \(missing.joined(separator: ", "))", "Not mounted. Is the NAS on the network?",
-                        icon: "exclamationmark.triangle.fill")
-        }
-        if !state.running {
-            return show("The worker isn't running",
-                        state.loaded ? "It stopped (exit \(state.lastExit ?? "?")); macOS restarts it shortly."
-                                     : "Choose Setup… and install it again.",
                         icon: "exclamationmark.triangle.fill")
         }
         guard let live else {

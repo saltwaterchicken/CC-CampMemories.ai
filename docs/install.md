@@ -263,7 +263,7 @@ The **CC CampMemories.ai Setup** window opens by itself. Work down its five sect
 
 1. **Pool one folder first.** On the server page (menu → **Open server page**), under **Add footage**, open the share with its arrow and tick one day's folder. It's added to the pool right away, subfolders included.
 2. **Watch it index** in the menu or on the live page.
-   - The first clip also downloads the speech and vision models, about 2.4 GB.
+   - The first clip also downloads the speech, picture and describing models, about 8 GB.
    - Note roughly how long one long clip takes.
 3. **Queue a video** under **Videos**:
    - a title, a length (for example 1 minute) and 1 to 5 variants;

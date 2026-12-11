@@ -5,6 +5,14 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+**GUI session (planned, after the next real test).** The screens work but were never designed; the server page grew one feature at a time. Collect what bothers the user here as it comes up:
+
+**Tested on the real setup 2026-12-11:** Run on and Hand to another Mac work; the Mac mini indexes with the app's own ffmpeg and no Homebrew ffmpeg. Still to test: the stuck-job hand-off (eject a share mid-job, wait 15 min), the MacBook once its VPN is back, `#tags` with real Media Sherpa keywords, and the music retest.
+
+**"Bootstrap failed: 5" when installing the worker (2026-12-11).** Off site with the VPN down, the MacBook's Install and start failed with this launchctl error; the user reproduced it by dropping the connection, and it starts normally when connected. Likely cause (not confirmed): macOS checks the unsigned worker online before letting it run in the background. No code fix; if it shows up, check the network first. A Developer ID signature would probably remove it. Still worth adding: a "Worker not running" line in the app's menu, since nothing showed the worker wasn't running.
+
+**Describing is part of indexing (built 2026-12-11, Ingest).** `describe.py`: Qwen3-VL 8B writes one description per shot (three proxy frames: start, middle, end; shots over 15 s split, under 1 s skipped) with description, activity, setting, people, time of day and readable text. No score. A clip counts as indexed on the server only once it has descriptions, so **every pooled clip is re-indexed once** after the NAS update (the Mac's own cache keeps proxies and other stages it already has, so a Mac that indexed a clip before redoes only the describing). Only Macs with the describer index; each downloads it once (5.8 GB). Timing, first real run (Canon reel, 35 clips, 8.4 min of night and evening footage, M4 Max): 83 descriptions, 0 failures, about 2.65 s each, so describing takes about 0.44 x the footage's length (a 3 h day: about 80 min on the M4 Max on top of the rest of indexing; the mini not measured yet, likely 2-3 times slower). Peak memory 6.9 GB. The descriptions read well: night and campfire scenes, candles shaped as a letter, a counselor speaking while the camera pans to the listeners. Not yet: using descriptions anywhere (the brain test reads them first).
+
 **Summer pilot: the platform's own NAS (decided 2026-12-10).** A small 2-bay NAS running Unraid replaces the test NAS for the season. Details of the hardware are in `CLAUDE.local.md`.
 - **Roles:** the camp's archive NAS keeps the originals and years of history; CampMemories never touches it. This season's footage is *copied* to the platform's NAS, which runs the server, the catalog and the edits, as the test NAS does now. Selected outputs are copied back to the archive. At season's end the platform's NAS is wiped for the next season.
 - **Disks:** two hard drives in Unraid's array with parity (with two disks that's effectively a mirror): half the space, and a dead disk causes no interruption. A season is under 4 TB, so it fits. Unraid's array doesn't stripe, with or without parity: each file sits on one disk, so reads run at one disk's speed, which is plenty (one Mac indexing reads about 80 MB/s).
@@ -85,7 +93,7 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 - Each Mac now reports its **build** (the commit the app was built from, e.g. `d783819, built 2026-12-10`, the same short code GitHub shows) and its **AI models** (Whisper, SigLIP, with ✓ once downloaded). The live page and the server page show them; the app's menu shows its build.
 - The NAS shows a **code** fingerprint of its server code. Each Mac's build records the fingerprint of the server code from the same commit, so the live page says "matches the Macs' build" or "differs from <Mac>": a NAS update that didn't take shows at a glance.
 - **CI failure fixed:** a worker that stopped right after starting could send "stopped" before an "idle" report its background thread already had on the way (seen on GitHub's slow Mac). The final report now waits up to 5 s for it. On the live page this could have shown a paused Mac as idle for up to 90 s.
-- The new Qwen3-VL 8B describer is **not** in the installs; the AI models row will list it once it's wired into indexing.
+- The Qwen3-VL 8B describer is part of indexing from the build after 3593b20; the AI models row lists it as **Qwen3-VL**.
 
 **ffmpeg comes with the app: built 2026-12-10.** No Mac needs Homebrew now (the slow setup and the VPN failure both started there).
 - `mac-app/ffmpeg/build-ffmpeg.sh` downloads FFmpeg 9.1 from ffmpeg.org (checked by SHA-256) and builds it LGPL-only, static, with VideoToolbox and AudioToolbox and nothing outside macOS (`--disable-autodetect`; the script checks the libraries and that it isn't a GPL build). About 1 min on the M4 Max; ffmpeg and ffprobe are 21 MB each. The app grew to 73 MB (35 MB zipped).
@@ -333,6 +341,7 @@ It cut the top off 2 of 59 trial clips that had no timecode: a daytime shot in f
 
 ## Decisions
 
+- 2026-12-11: **re-indexing is fine.** Keeping what's already indexed is not a goal; whenever re-indexing all footage makes the app or its PI better, do it (say how long it will take). So describing went into indexing itself, and every clip is re-indexed once.
 - 2026-12-10: **the describing model is Qwen3-VL 8B Instruct** (MLX 4-bit, `mlx-community/Qwen3-VL-8B-Instruct-4bit`), locked in by the user after two test runs. It describes only (what's happening, who, where, readable text); it gives no quality score. Judging comes from the pipeline's technical scores and the brain. Not wired into indexing yet.
 - 2026-12-10: quality over quantity: fewer videos a night is acceptable if they beat DJI's and Apple Memories' automatic edits; favour stronger PI models over speed.
 - 2026-12-10: the text model (Prompt reader and editor brain) is chosen by a blind test on the user's Prompts (`docs/brain-test-prompts.md`); shortlist under "PI model choices".

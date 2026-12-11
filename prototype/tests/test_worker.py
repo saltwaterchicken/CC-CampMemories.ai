@@ -194,7 +194,7 @@ def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
         # Each claim says what this Mac can do, so the server hands it only jobs it can do in full
         can = claims[0]["caps"]["can"]
         assert can["edits"] is True and can["speech"] is False          # transcribe=False: no Whisper, so no indexing
-        assert set(can) == {"speech", "vision", "subjects", "edits"} and claims[0]["caps"]["machine"]["cores"] > 0
+        assert set(can) == {"speech", "vision", "describe", "subjects", "edits"} and claims[0]["caps"]["machine"]["cores"] > 0
         folder = next(out.iterdir())
         assert folder.name.endswith(" Week 2 Lake Dock")                 # dated, and safe on any share
         a = folder / "Week 2 Lake Dock A"

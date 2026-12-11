@@ -12,6 +12,7 @@ dependencies = [
 
 [project.optional-dependencies]
 speech = ["mlx-whisper>=0.4"]
+describe = ["mlx-vlm>=0.8.4"]
 music = [
     "librosa>=0.11",
 ]
