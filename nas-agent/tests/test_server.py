@@ -618,6 +618,12 @@ def test_edit_queue_variants_music_and_outputs(env):
         assert len({v["seed"] for v in week_v}) == 3
         dock_b = edits[0]["variants"][1]
         assert dock_b["state"] == "review" and dock_b["error"] == "no usable moments"
+        # A failed edit is in the one Needs a look list, by name, and the live page names it and links there
+        review = call("GET", "/api/jobs?state=review")[1]["jobs"]
+        assert [(j["kind"], j["title"]) for j in review] == [("edit", "Dock (B)")] and review[0]["reason"]
+        live = call("GET", "/api/live")[1]
+        p = next(p for p in live["problems"] if "failed twice" in p["text"])
+        assert p["text"] == "1 edit of Dock failed twice and need a look." and p["link"]["href"] == "/#needs-a-look"
         assert call("POST", f"/api/jobs/{dock_b['id']}/cancel")[0] == 200
         assert len(call("GET", "/api/edits")[1]["edits"][0]["variants"]) == 1
         assert call("POST", f"/api/jobs/{week_v[0]['id']}/cancel")[0] == 404      # finished: nothing to cancel
@@ -1010,3 +1016,13 @@ def test_clips_indexed_before_describing_are_indexed_again(env, tmp_path):
     # Leaving describing out of CAMPMEMORIES_INDEX_NEEDS makes the analysis alone enough.
     lenient = Store(tmp_path / "other.sqlite", ("moments",))
     assert lenient.index_layers == ("moments",)
+
+
+def test_failures_get_a_plain_reason():
+    from campmemories_server.live import plain_reason
+    fire = ("LibsndfileError: Error opening '/Users/x/Library/Caches/CampMemories/music/a2d5.m4a': "
+            "Format not recognised.")
+    assert plain_reason(fire) == "The music file couldn't be read."
+    assert "damaged" in plain_reason("ffmpeg: moov atom not found")
+    assert plain_reason("Stalled 3 times (last on mac); held for a look").startswith("It stopped making progress")
+    assert plain_reason("no usable moments") == "Something went wrong; the details are below."

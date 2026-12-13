@@ -57,6 +57,21 @@ def test_tempo_and_beats(click):
     assert abs(np.median(np.diff(t.beats)) - 0.5) < 0.02
 
 
+def test_m4a_tracks_are_read(click, tmp_path):
+    """libsndfile can't open M4A/AAC (the Fire edits failed on one); ffmpeg decodes it."""
+    m4a = tmp_path / "click.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(click), "-c:a", "aac", "-b:a", "128k", str(m4a)], check=True)
+    t = analyze_track(str(m4a))
+    assert t.path == str(m4a) and abs(t.tempo - 120) < 4
+
+
+def test_unreadable_music_says_so(tmp_path):
+    bad = tmp_path / "song.m4a"
+    bad.write_bytes(b"not audio")
+    with pytest.raises(ValueError, match="music file couldn't be read"):
+        analyze_track(str(bad))
+
+
 def test_music_reel_end_to_end(click, tmp_path):
     src = tmp_path / "2026-07-01-ES_1.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30000/1001:d=60",

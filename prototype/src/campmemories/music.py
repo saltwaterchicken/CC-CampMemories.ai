@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass
 
 import numpy as np
@@ -19,12 +20,25 @@ class Track:
     downbeat: int           # index (0-3) of the first likely bar start, assuming 4/4
 
 
+def load_audio(path: str, sr: int = 22050) -> np.ndarray:
+    """The track as mono float samples at `sr`, decoded by ffmpeg. libsndfile (librosa's reader) can't open
+    M4A/AAC, and librosa 1.0 no longer falls back to another reader, so ffmpeg reads every format."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", path, "-map", "0:a:0", "-ac", "1",
+                          "-ar", str(sr), "-f", "f32le", "-"], capture_output=True)
+    y = np.frombuffer(out.stdout, dtype="<f4")
+    if out.returncode or not len(y):
+        why = out.stderr.decode(errors="replace").strip().splitlines()
+        raise ValueError(f"The music file couldn't be read: {path}" + (f" ({why[-1]})" if why else ""))
+    return y.astype(np.float32)
+
+
 def analyze_track(path: str) -> Track:
     import librosa
 
     from .moments import rank
 
-    y, sr = librosa.load(path, sr=22050, mono=True)
+    sr = 22050
+    y = load_audio(path, sr)
     onset = librosa.onset.onset_strength(y=y, sr=sr)
     _, frames = librosa.beat.beat_track(onset_envelope=onset, sr=sr)
     beats = librosa.frames_to_time(frames, sr=sr)

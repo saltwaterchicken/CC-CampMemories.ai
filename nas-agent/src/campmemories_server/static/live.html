@@ -209,7 +209,8 @@
       : d.problems.length ? status("warning", "Mostly fine") : status("good", "All good")) + "</span>";
     $("problems").innerHTML = d.problems.map(function (p) {
       return '<div class="problem ' + (p.level === "bad" ? "bad" : "") + '"><b>' + (p.level === "bad" ? "✕" : "!") +
-        "</b><span>" + esc(p.text) + "</span></div>"; }).join("");
+        "</b><span>" + esc(p.text) + (p.link && !d.view_only ? ' <a href="' + esc(p.link.href) + '">' + esc(p.link.text) + "</a>" : "") +
+        "</span></div>"; }).join("");
 
     $("macs").innerHTML = d.macs.length ? d.macs.map(function (m) {
       var st = !m.online ? status("off", "Offline") : m.status === "idle" ? status("good", "Connected, idle")

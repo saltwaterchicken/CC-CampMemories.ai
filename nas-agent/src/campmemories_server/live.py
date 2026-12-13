@@ -33,12 +33,64 @@ def _disk(name: str, path: Path) -> dict | None:
             "free_share": round(u.free / u.total, 3) if u.total else None}
 
 
+# A failed job's error is a Python or ffmpeg message; the pages lead with one of these plain reasons instead.
+REASONS = (
+    (("music file couldn't be read", "libsndfile"), "The music file couldn't be read."),
+    (("stalled",), "It stopped making progress on every Mac that tried it."),
+    (("no space left",), "The Mac ran out of disk space."),
+    (("memoryerror", "out of memory", "cannot allocate memory"), "The Mac ran out of memory."),
+    (("invalid data found", "moov atom", "error opening input", "could not find codec", "end of file"),
+     "The video file couldn't be read: it may be damaged, or wasn't finished copying."),
+    (("no such file", "filenotfounderror", "can't find"), "A file it needed couldn't be found."),
+    (("timed out", "timeout", "connection", "unreachable"), "The Mac lost its connection to the NAS."),
+)
+
+
+def plain_reason(error: str | None) -> str:
+    low = (error or "").lower()
+    for keys, text in REASONS:
+        if any(k in low for k in keys):
+            return text
+    return "Something went wrong; the details are below." if low else "No reason was given."
+
+
+def job_title(j: dict) -> str | None:
+    """An edit's name as the pages show it: "Fire (E)"."""
+    params = json.loads(j["params"]) if j.get("params") else {}
+    t, v = params.get("title"), params.get("variant")
+    return f"{t} ({v})" if t and v else t
+
+
+def review_summary(store) -> str | None:
+    """One line for the live page: what failed twice, by name where it's an edit."""
+    jobs = store.jobs("review", 1000)
+    if not jobs:
+        return None
+    clips = [j for j in jobs if j["kind"] == "index"]
+    edits = [j for j in jobs if j["kind"] == "edit"]
+    titles: list[str] = []
+    for j in edits:
+        t = (json.loads(j["params"]) if j.get("params") else {}).get("title") or "a video"
+        if t not in titles:
+            titles.append(t)
+    parts = []
+    if edits:
+        parts.append(f"{len(edits)} edit{'s' if len(edits) != 1 else ''} of " + ", ".join(titles[:3])
+                     + (f" and {len(titles) - 3} more" if len(titles) > 3 else ""))
+    if clips:
+        parts.append(f"{len(clips)} clip{'s' if len(clips) != 1 else ''} to index")
+    other = len(jobs) - len(edits) - len(clips)
+    if other:
+        parts.append(f"{other} other job{'s' if other != 1 else ''}")
+    return " and ".join(parts) + " failed twice and need a look."
+
+
 def _job(store, j: dict, reports: dict) -> dict:
     params = json.loads(j["params"]) if j.get("params") else {}
     out = {"id": j["id"], "kind": j["kind"], "state": j["state"], "worker": j["worker"], "updated": j["updated"],
            "created": j["created"], "attempts": j["attempts"], "clip": store.clip_name(j["fp"]),
-           "title": (f"{params['title']} ({params['variant']})" if params.get("title") and params.get("variant")
-                     else params.get("title")), "error": (j["error"] or "")[:300] or None}
+           "title": job_title(j), "error": (j["error"] or "")[:300] or None,
+           "reason": plain_reason(j["error"]) if j["state"] == "review" else None}
     if j["kind"] == "edit" and j.get("output"):
         data = (json.loads(j["output"]).get("edit") or {}).get("data") or {}
         out["folder"] = data.get("folder")          # where the export landed, relative to the edits share
@@ -91,7 +143,8 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
             problems.append({"level": "bad", "text": f"{m['name']} is {m['status']}. Mount the share on the Mac."})
     problems += _unmatched(store, [w["report"].get("caps") for w, m in zip(workers, macs) if m["online"]], need)
     if counts["jobs"]["review"]:
-        problems.append({"level": "bad", "text": f"{counts['jobs']['review']} job(s) failed twice and need a look: try again or dismiss them on the server page."})
+        problems.append({"level": "bad", "text": review_summary(store) or "Some jobs failed twice and need a look.",
+                         "link": {"href": "/#needs-a-look", "text": "See why, try again or dismiss"}})
     if counts["problems"]:
         problems.append({"level": "warn", "text": f"{counts['problems']} file(s) on the shares couldn't be read."})
     for f in last_scan.get("folders") or []:

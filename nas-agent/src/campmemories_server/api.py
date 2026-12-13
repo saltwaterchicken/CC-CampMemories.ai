@@ -78,7 +78,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import API_VERSION, __version__, code_id, matching
 from .library import LibraryError
-from .live import ONLINE_S, live_view
+from .live import ONLINE_S, job_title, live_view, plain_reason
 from .store import JOB_STATES, SPEED_KINDS, now
 
 log = logging.getLogger("campmemories.api")
@@ -269,9 +269,12 @@ class App:
         if state and state not in JOB_STATES:
             raise ApiError(400, f"state must be one of {', '.join(JOB_STATES)}")
         jobs = self.store.jobs(state)
-        for j in jobs:  # which file a clip's job is about, for the page
+        for j in jobs:  # which file a clip's job is about, which video an edit is, and why it failed, for the page
             if j.get("fp"):
                 j["paths"] = self.store.paths_for(j["fp"])[:3]
+            j["title"] = job_title(j)
+            if j["state"] in ("review", "dismissed"):
+                j["reason"] = plain_reason(j["error"])
         return {"jobs": jobs}
 
     def _worker(self, body) -> str:
@@ -484,6 +487,7 @@ class App:
             g["created"] = min(g["created"], j["created"])
             g["variants"].append({"id": j["id"], "variant": p.get("variant"), "seed": p.get("seed"), "state": j["state"],
                                   "worker": j["worker"], "updated": j["updated"], "error": j["error"],
+                                  "reason": plain_reason(j["error"]) if j["state"] == "review" else None,
                                   "output": json.loads(j["output"]) if j.get("output") else None})
         out = sorted(groups.values(), key=lambda g: -g["created"])
         for g in out:

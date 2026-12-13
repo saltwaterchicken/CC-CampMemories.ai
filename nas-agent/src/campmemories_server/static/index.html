@@ -132,6 +132,17 @@
       <button class="tab" id="tab-videos" role="tab" type="button">Videos</button>
     </nav>
 
+    <section class="card" id="needs-a-look" hidden>
+      <h2>Needs a look</h2>
+      <p class="note" style="margin-top:0">These failed twice, so no Mac will try them again until you say. Fix what the
+        reason says, then choose Try again; or Dismiss one to stop it counting as a problem (you can still try it
+        again later). Clips whose file was deleted are cleared on their own.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>What</th><th>Why</th><th>When</th><th></th></tr></thead>
+        <tbody id="review"></tbody>
+      </table></div>
+    </section>
+
     <div class="grid">
       <div class="card"><h2>Clips</h2><div class="big" id="clips">–</div><div class="sub" id="clips-sub"></div></div>
       <div class="card"><h2>Pool</h2><div class="big" id="pool">–</div><div class="sub" id="pool-sub"></div></div>
@@ -139,7 +150,7 @@
         <div class="row"><span>Waiting</span><span id="q-queued">–</span></div>
         <div class="row"><span>Working</span><span id="q-running">–</span></div>
         <div class="row"><span>Done</span><span id="q-done">–</span></div>
-        <div class="row"><span>Needs review</span><span id="q-review">–</span></div>
+        <div class="row"><span>Needs a look</span><span id="q-review">–</span></div>
       </div>
       <div class="card"><h2>Last scan</h2><div class="big" id="scan-when">–</div><div class="sub" id="scan-sub"></div></div>
       <div class="card"><h2>Macs</h2><div id="workers"></div><div id="wake" style="margin-top:8px"></div></div>
@@ -219,17 +230,6 @@
       <div class="table-wrap"><table>
         <thead><tr><th>Folder</th><th>Video files</th><th>Waiting to settle</th><th>Can't read</th><th>Note</th></tr></thead>
         <tbody id="folders"></tbody>
-      </table></div>
-    </section>
-
-    <section class="card" id="review-card" hidden>
-      <h2>Needs a look</h2>
-      <p class="note" style="margin-top:0">These clips failed to index twice. Try again once the file is fixed or reachable,
-        or dismiss one to stop it counting as a problem (it won't be tried again unless you ask). Clips whose file was
-        deleted are cleared on their own.</p>
-      <div class="table-wrap"><table>
-        <thead><tr><th>File</th><th>Why</th><th>When</th><th></th></tr></thead>
-        <tbody id="review"></tbody>
       </table></div>
     </section>
 
@@ -648,7 +648,7 @@
             + (short ? " of " + fmtLen(g.length) + " asked: too little footage, see its report" : "");
           if (short) { where.className = "where warn"; }
         }
-        else if (v.state === "review" && v.error) { where.textContent = v.error; where.className = "where warn"; }
+        else if (v.state === "review") { where.textContent = (v.reason || v.error || "") + " See Needs a look at the top."; where.className = "where warn"; }
         else if (v.state === "running" && v.worker) { where.textContent = "on " + v.worker; }
         else if (v.state === "queued" && v.error) { where.textContent = v.error; where.className = "where warn"; }
         row.appendChild(where);
@@ -813,15 +813,27 @@
     });
   }
 
-  // --- index jobs that failed twice: try again or set aside --------------------------------------
+  // --- jobs that failed twice (indexing and edits): one list above both views ----------------------
+  var reviewSeen = false;
   function renderReview(jobs) {
-    jobs = jobs.filter(function (j) { return j.kind === "index"; });   // edits have their own buttons under Videos
-    $("review-card").hidden = !jobs.length;
+    $("needs-a-look").hidden = !jobs.length;
+    $("q-review").parentNode.title = jobs.length ? "Listed under Needs a look, at the top" : "";
     var rows = jobs.map(function (j) {
       var tr = document.createElement("tr");
       var p = (j.paths || [])[0];
-      cell(tr, p ? p.root + " / " + p.rel : "clip " + j.fp, "name");
-      cell(tr, j.error || "", "name");
+      var what = document.createElement("td"); what.className = "name";
+      var name = document.createElement("div");
+      name.textContent = j.kind === "edit" ? (j.title || "an edit") : p ? p.root + " / " + p.rel : "clip " + j.fp;
+      var kind = document.createElement("span"); kind.className = "chip"; kind.style.marginLeft = "8px";
+      kind.textContent = j.kind === "edit" ? "edit" : j.kind === "index" ? "indexing" : j.kind;
+      name.appendChild(kind); what.appendChild(name); tr.appendChild(what);
+      var why = document.createElement("td"); why.className = "name";
+      var r = document.createElement("div"); r.textContent = j.reason || ""; why.appendChild(r);
+      if (j.error) {
+        var d = document.createElement("div"); d.className = "sub"; d.style.fontSize = "12px"; d.style.wordBreak = "break-all";
+        d.textContent = j.error.length > 400 ? j.error.slice(0, 400) + "…" : j.error; why.appendChild(d);
+      }
+      tr.appendChild(why);
       cell(tr, fmtWhen(j.updated));
       var td = document.createElement("td"); td.style.whiteSpace = "nowrap";
       [["Try again", "retry"], ["Dismiss", "dismiss"]].forEach(function (b, i) {
@@ -834,6 +846,9 @@
       return tr;
     });
     fill($("review"), rows, 4, "None.");
+    if (!reviewSeen && jobs.length && location.hash === "#needs-a-look") {   // from the live page's link
+      reviewSeen = true; $("needs-a-look").scrollIntoView({ block: "start" });
+    }
   }
 
   var timer = null;
@@ -886,12 +901,14 @@
 
   // --- the switch at the top: Add footage | Videos --------------------------------------------
   var view = location.hash === "#videos" ? "videos" : "pool";
+  var landedOnReview = location.hash === "#needs-a-look";
   function setView(v) {
     view = v;
     $("view-pool").hidden = v !== "pool"; $("view-videos").hidden = v !== "videos";
     $("tab-pool").classList.toggle("on", v === "pool"); $("tab-videos").classList.toggle("on", v === "videos");
     $("tab-pool").setAttribute("aria-selected", v === "pool"); $("tab-videos").setAttribute("aria-selected", v === "videos");
-    history.replaceState(null, "", v === "videos" ? "#videos" : "#footage");
+    if (!landedOnReview) { history.replaceState(null, "", v === "videos" ? "#videos" : "#footage"); }
+    landedOnReview = false;
     if (token) { (v === "pool" ? poolTree : srcTree).load().catch(function () { /* shown on the next refresh */ }); }
   }
   $("tab-pool").addEventListener("click", function () { setView("pool"); });
