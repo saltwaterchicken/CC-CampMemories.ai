@@ -18,6 +18,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/campmemories_server"]
+# The logo's icons stay out of git (static/brand/, made by scripts/brand-icons.py) but go into the
+# server when they're there.
+artifacts = ["src/campmemories_server/static/brand/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

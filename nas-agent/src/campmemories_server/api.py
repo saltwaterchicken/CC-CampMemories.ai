@@ -4,6 +4,8 @@ GET  /                                    no token; the status page (it asks for
 GET  /live                                no token; the live status page (asks for the token here)
 GET  /mesh                                no token; the mesh view, the landing page (asks for the token here)
 GET  /health                              no token; for Docker health checks
+GET  /manifest.webmanifest, /favicon.png, /apple-touch-icon.png, /icon-192.png, /icon-512.png
+                                          no token, both ports; the web app manifest and the logo's icons (if built in)
 GET  /api/live                            everything the live page shows: Macs, link speed, ingest, edits, problems
 POST /api/workers/report                  the Mac every 30 s: {"worker", "status", "job", "mac", "link", "samples",
                                           "caps"}  (caps: what it can do, see matching.py)
@@ -59,7 +61,7 @@ GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
 POST /api/wake                            send Wake-on-LAN to every Mac now (CAMPMEMORIES_MAC_ADDRESS, comma-separated)
 
-The view-only port (CAMPMEMORIES_VIEW_PORT, off unless set) serves only /, /mesh, /live, /health and /api/live, with no
+The view-only port (CAMPMEMORIES_VIEW_PORT, off unless set) serves only /, /mesh, /live, /health, /api/live, the icons and the manifest, with no
 token, and listens on 127.0.0.1 unless CAMPMEMORIES_VIEW_HOST says otherwise. It is for a Cloudflare tunnel on the
 same NAS, published behind Cloudflare Access. Never publish it without Access in front.
 """
@@ -89,6 +91,15 @@ MAX_PROXY = 16 * 1024 ** 3
 STATUS_PAGE = (Path(__file__).parent / "static" / "index.html").read_bytes()
 LIVE_PAGE = (Path(__file__).parent / "static" / "live.html").read_bytes()
 MESH_PAGE = (Path(__file__).parent / "static" / "mesh.html").read_bytes()
+# The logo's icons (static/brand/, kept out of the public repo; none in a build without them) and the web app
+# manifest, so "Add to Home Screen" on an iPhone or iPad gets the icon and opens the mesh view full screen.
+BRAND = {f"/{p.name}": p.read_bytes() for p in sorted((Path(__file__).parent / "static" / "brand").glob("*.png"))}
+MANIFEST = json.dumps({
+    "name": "CampMemories.ai", "short_name": "CampMemories", "start_url": "/mesh", "scope": "/",
+    "display": "standalone", "background_color": "#04060b", "theme_color": "#04060b",
+    "icons": [{"src": f"/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png"} for n in (192, 512)
+              if f"/icon-{n}.png" in BRAND],
+}).encode()
 MAX_SPEEDTEST = 64 * 1024 * 1024
 MAX_REPORT = 32 * 1024
 FP = r"([0-9a-f]{24})"
@@ -609,10 +620,23 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
             self.end_headers()
             self.wfile.write(page)
 
+        def _send_file(self, data: bytes, kind: str) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=86400")
+            self.end_headers()
+            self.wfile.write(data)
+
         def _do(self, method: str) -> None:
             url = urlparse(self.path)
             if method == "GET" and url.path == "/health":
                 return self._send(200, {"ok": True, "version": __version__})
+            # Icons and the web app manifest: no token on either port (pictures and names only, no data)
+            if method == "GET" and url.path in BRAND:
+                return self._send_file(BRAND[url.path], "image/png")
+            if method == "GET" and url.path == "/manifest.webmanifest":
+                return self._send_file(MANIFEST, "application/manifest+json")
             if view_only:
                 self.close_connection = True
                 if method != "GET":

@@ -79,8 +79,18 @@ cp "$ff/VERSION" "$res/worker/ffmpeg-version"
 (cd "$res/worker" && find . -type f -not -name .stamp | LC_ALL=C sort | xargs shasum | shasum | cut -c1-12) \
   > "$res/worker/.stamp"
 
-echo "Drawing the icon…"
-swift "$repo/mac-app/mockup-viewer/icon.swift" "$work/icon.png"
+# The logo stays out of the public repo: brand/icon-1024.png on the build Mac. Without it (CI, a fresh
+# checkout) the app draws its own icon. The NAS pages' icons come from the same file (scripts/brand-icons.py).
+if [ -f "$repo/brand/icon-1024.png" ]; then
+  echo "Icon: the logo in brand/"
+  cp "$repo/brand/icon-1024.png" "$work/icon.png"
+  uv run --project "$repo/prototype" --no-sync python -I "$repo/scripts/brand-icons.py" || echo "  (web icons not made)"
+  # The menu bar's CC mark (a template image, one tone), also kept in brand/
+  [ -f "$repo/brand/menubar.png" ] && cp "$repo/brand/menubar.png" "$res/MenuIcon.png"
+else
+  echo "Drawing the icon (no logo in brand/)…"
+  swift "$repo/mac-app/mockup-viewer/icon.swift" "$work/icon.png"
+fi
 mkdir "$work/AppIcon.iconset"
 for s in 16 32 128 256 512; do
   sips -z "$s" "$s" "$work/icon.png" --out "$work/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null

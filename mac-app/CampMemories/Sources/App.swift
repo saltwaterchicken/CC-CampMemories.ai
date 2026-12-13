@@ -51,7 +51,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct MenuIcon: View {
     @ObservedObject var model: AppModel
-    var body: some View { Image(systemName: model.icon) }
+    var body: some View {
+        // The CC mark (brand/menubar.png, carried only by builds made with the logo) for the normal states: full
+        // while working, dimmed when idle. Paused, busy and problems keep their symbols so they stand out.
+        if model.icon.hasPrefix("mountain.2"), let mark = MenuIcon.mark {
+            Image(nsImage: model.icon == "mountain.2.fill" ? mark : MenuIcon.dimmed ?? mark)
+        } else {
+            Image(systemName: model.icon)
+        }
+    }
+
+    static let mark: NSImage? = {
+        guard let i = NSImage(contentsOf: Paths.resources.appending(path: "MenuIcon.png")) else { return nil }
+        i.size = NSSize(width: 18, height: 18)   // 36 px drawn for Retina
+        i.isTemplate = true                       // macOS colours it for a light or dark menu bar
+        return i
+    }()
+
+    static let dimmed: NSImage? = mark.map { m in
+        let i = NSImage(size: m.size, flipped: false) { r in m.draw(in: r, from: .zero, operation: .sourceOver, fraction: 0.55); return true }
+        i.isTemplate = true
+        return i
+    }
 }
 
 struct MenuView: View {

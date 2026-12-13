@@ -516,6 +516,16 @@ def test_live_status_reports_and_speed_test(env):
         for url in (base + "/mesh", vbase + "/", vbase + "/mesh"):
             code, page = call("GET", url, token="")
             assert code == 200 and b"The mesh view (/mesh)" in page
+        # The web app manifest and the logo's icons need no token on either port (the icons are there only in a
+        # build made with the logo; the manifest lists just the ones it has). Home Screen opens the mesh view.
+        for b in (base, vbase):
+            code, got = call("GET", b + "/manifest.webmanifest", token="")
+            man = json.loads(got)
+            assert code == 200 and man["start_url"] == "/mesh" and man["display"] == "standalone"
+            for icon in man["icons"]:
+                code, png = call("GET", b + icon["src"], token="")
+                assert code == 200 and png[:8] == b"\x89PNG\r\n\x1a\n"
+        assert call("GET", base + "/nothing.png", token="")[0] == 401        # anything else still needs the token
         code, got = call("GET", vbase + "/api/live", token="")
         assert code == 200 and json.loads(got)["macs"][0]["name"] == "mac"
         # ...and nothing else: no catalog, no queue, no writes, no speed test, even with the token.

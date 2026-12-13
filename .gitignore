@@ -29,3 +29,9 @@ xcuserdata/
 # the Mac app build
 mac-app/build/
 prototype/src/campmemories/_build.py
+
+# The logo stays out of this public repo: the master lives in brand/ on the build Mac, and the icons made from it
+# (scripts/brand-icons.py) go beside the server's pages. Without them the app draws its own icon and the pages have none.
+brand/
+neural network/
+nas-agent/src/campmemories_server/static/brand/
