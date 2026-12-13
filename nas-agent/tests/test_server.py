@@ -508,17 +508,21 @@ def test_live_status_reports_and_speed_test(env):
         assert call("GET", base + "/api/speedtest?bytes=3000000", token="")[0] == 401
         assert len(call("GET", base + "/api/speedtest?bytes=999999999999")[1]) == 64 * 1024 * 1024
 
-        # Both ports serve the live page; only the view port serves its data without a token.
-        for url in (base + "/live", vbase + "/", vbase + "/live"):
+        # Both ports serve the live page and the mesh view (the view port opens on the mesh); only the view
+        # port serves their data without a token.
+        for url in (base + "/live", vbase + "/live"):
             code, page = call("GET", url, token="")
             assert code == 200 and b"CampMemories.ai Live" in page
+        for url in (base + "/mesh", vbase + "/", vbase + "/mesh"):
+            code, page = call("GET", url, token="")
+            assert code == 200 and b"The mesh view (/mesh)" in page
         code, got = call("GET", vbase + "/api/live", token="")
         assert code == 200 and json.loads(got)["macs"][0]["name"] == "mac"
         # ...and nothing else: no catalog, no queue, no writes, no speed test, even with the token.
         for path in ("/api/status", "/api/clips", "/api/jobs", "/api/speedtest", "/api/browse"):
             assert call("GET", vbase + path)[0] == 404
         for method, path in (("POST", "/api/jobs/claim"), ("POST", "/api/workers/report"), ("POST", "/api/wake"),
-                             ("POST", "/api/workers/forget"),
+                             ("POST", "/api/workers/forget"), ("POST", "/api/workers/label"),
                              ("PUT", "/api/speedtest"), ("POST", "/api/pool")):
             assert call(method, vbase + path, {"worker": "x"})[0] == 405
     finally:
@@ -622,6 +626,7 @@ def test_edit_queue_variants_music_and_outputs(env):
         review = call("GET", "/api/jobs?state=review")[1]["jobs"]
         assert [(j["kind"], j["title"]) for j in review] == [("edit", "Dock (B)")] and review[0]["reason"]
         live = call("GET", "/api/live")[1]
+        assert live["review"] == 1
         p = next(p for p in live["problems"] if "failed twice" in p["text"])
         assert p["text"] == "1 edit of Dock failed twice and need a look." and p["link"]["href"] == "/#needs-a-look"
         assert call("POST", f"/api/jobs/{dock_b['id']}/cancel")[0] == 200
@@ -871,6 +876,35 @@ def test_several_macs_each_get_only_jobs_they_can_do(env):
     with pytest.raises(Exception) as e:
         app.handle("POST", "/api/workers/forget", {}, {"worker": "bare-mac"})
     assert getattr(e.value, "status", None) == 404
+
+    # The admin renames a Mac: the label shows on the pages, the computer name stays its identity, and the
+    # label survives Forget so a returning Mac comes back named. Empty (or its own name) goes back to the name.
+    store.report_worker("bare-mac", {"status": "idle"}, [], __import__("time").time())
+    assert app.handle("POST", "/api/workers/label", {}, {"worker": "bare-mac", "label": "  Office   mini "}) == \
+        {"ok": True, "label": "Office mini"}
+    (m,) = app.handle("GET", "/api/live", {}, None)["macs"]
+    assert (m["name"], m["label"]) == ("bare-mac", "Office mini")
+    assert app.handle("GET", "/api/status", {}, None)["workers"][0]["label"] == "Office mini"
+    store.forget_worker("bare-mac")
+    store.report_worker("bare-mac", {"status": "idle"}, [], __import__("time").time())
+    assert app.handle("GET", "/api/live", {}, None)["macs"][0]["label"] == "Office mini"
+    with pytest.raises(Exception) as e:
+        app.handle("POST", "/api/workers/label", {}, {"worker": "bare-mac", "label": "x" * 41})
+    assert getattr(e.value, "status", None) == 400
+    app.handle("POST", "/api/workers/label", {}, {"worker": "bare-mac", "label": "bare-mac"})
+    assert app.handle("GET", "/api/live", {}, None)["macs"][0]["label"] is None
+
+
+def test_mesh_reads_what_each_mac_is_doing():
+    from campmemories_server.live import activity
+    assert activity("idle", None) is None
+    assert activity("indexing", {"stage": "speech to text"}) == "speech"
+    assert activity("indexing", {"stage": "describing shots"}) == "describe"
+    assert activity("indexing", {"stage": "reading pictures"}) == "picture"
+    assert activity("indexing", {"stage": "making the proxy"}) == "proxy"
+    assert activity("indexing", {"stage": "uploading the proxy"}) == "proxy"
+    assert activity("exporting", {"stage": "planning and rendering"}) == "edit"
+    assert activity("indexing", {"stage": "checking the file"}) == "work"
 
 
 def test_index_needs_and_several_wake_addresses():

@@ -22,7 +22,7 @@ Mac worker ──LAN, every 30 s──▶ CampMemories.ai server, port 8750 (tok
 ```
 
 - **Port 8750** is the full API and the admin status page. It needs the token, and it stays on your LAN (and on Tailscale, for you).
-- **Port 8751** is the view-only port. It serves only the live page and its data, with no token. It listens on `127.0.0.1`, so only the NAS itself can reach it, and therefore only the tunnel. **Never publish port 8751 without Access in front of it.**
+- **Port 8751** is the view-only port. It serves only the mesh view (its front page), the live page and their data, with no token. It listens on `127.0.0.1`, so only the NAS itself can reach it, and therefore only the tunnel. **Never publish port 8751 without Access in front of it.**
 - **The tunnel** connects outward from the NAS to Cloudflare. No router ports are opened.
 
 **Limit:** if the NAS, the CampMemories.ai container or the tunnel is down, the link doesn't load at all. Cloudflare then shows an error page, and that error is itself the alert. If the Mac is down, the page still loads and says when the Mac last reported.
@@ -86,7 +86,7 @@ uv run campmemories worker --server http://<nas-address>:8750 --token-file <toke
 
 ## Checking it without the tunnel
 
-- On the LAN, `http://<nas-address>:8750/live` shows the same page. It asks for the token once, because port 8750 is the full API.
+- On the LAN, `http://<nas-address>:8750/mesh` is the mesh view (what the menu bar's **Open live page** opens) and `http://<nas-address>:8750/live` the live page with every number. It asks for the token once, because port 8750 is the full API.
 - The admin status page at `http://<nas-address>:8750` links to it.
 - On the test NAS on this Mac, the view-only page is at `http://localhost:8751`.
 

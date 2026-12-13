@@ -6,15 +6,12 @@
 <title>CampMemories.ai Live</title>
 <style>
   :root {
-    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1db; --grid: #efede8;
-    --accent: #2f6f5e; --chip: #eef3f1;
-    --s1: #257de0; --s2: #f47230;
-    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
-    color-scheme: light dark;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --card: #191919; --ink: #ecebe7; --muted: #a29f98; --line: #34322f; --grid: #262523;
-            --accent: #7cc4ae; --chip: #26302d; --s1: #338ced; --s2: #e76624; }
+    /* The black theme shared with the mesh view (mesh.html) */
+    --bg: #04060b; --card: #0b1019; --ink: #e9edf5; --muted: #8b95a8; --line: #1d2534; --grid: #161e2b;
+    --accent: #7fe0a8; --chip: #141c29;
+    --s1: #6aa8ff; --s2: #f2a35a;
+    --good: #7fe0a8; --warning: #f2b45a; --critical: #ff6b5e;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink);
@@ -93,7 +90,8 @@
       </div>
       <div class="head-right">
         <span id="overall" class="status off"><span class="dot"></span><span>…</span></span>
-        <a class="back" id="back" href="/" hidden>&larr; Server page</a>
+        <a class="back" href="/mesh">Mesh view</a>
+        <a class="back" id="back" href="/" hidden>Server page</a>
       </div>
     </header>
     <div class="problems" id="problems"></div>
@@ -140,7 +138,7 @@
     var macs = d.macs.filter(function (m) { return m.online && m.server_code; });
     if (!macs.length || !d.server.code) { return ""; }
     var off = macs.filter(function (m) { return m.server_code !== d.server.code; });
-    return off.length ? " · " + status("warning", "differs from " + off.map(function (m) { return m.name; }).join(", "))
+    return off.length ? " · " + status("warning", "differs from " + off.map(function (m) { return macName(m.name); }).join(", "))
       : " · " + status("good", "matches the Macs' build");
   }
   function row(k, v) { return '<div class="row"><span>' + esc(k) + "</span><span>" + v + "</span></div>"; }
@@ -212,11 +210,14 @@
         "</b><span>" + esc(p.text) + (p.link && !d.view_only ? ' <a href="' + esc(p.link.href) + '">' + esc(p.link.text) + "</a>" : "") +
         "</span></div>"; }).join("");
 
+    labels = {};
+    d.macs.forEach(function (m) { if (m.label) { labels[m.name] = m.label; } });
     $("macs").innerHTML = d.macs.length ? d.macs.map(function (m) {
       var st = !m.online ? status("off", "Offline") : m.status === "idle" ? status("good", "Connected, idle")
         : status("good", "Connected, " + (m.status || "working"));
-      var h = '<div class="row" style="align-items:center"><span style="color:var(--ink);font-weight:600">' + esc(m.name) +
+      var h = '<div class="row" style="align-items:center"><span style="color:var(--ink);font-weight:600">' + esc(macName(m.name)) +
         "</span>" + st + "</div>";
+      if (m.label) { h += row("Computer name", esc(m.name)); }
       if (m.job && m.online) {
         h += row(m.status === "exporting" ? "Exporting" : "Working on", esc(base(m.job.clip) || m.job.title || "job " + m.job.id));
         if (m.job.stage) { h += row("Step", esc(m.job.stage) + (m.job.since ? " · " + ago(now - m.job.since) : "")); }
@@ -242,7 +243,7 @@
         h += row("Takes", esc(m.takes.yes.join(", ") || "nothing yet"));
         m.takes.no.forEach(function (x) { h += '<div class="sub">No ' + esc(x.work) + ": needs " + esc(x.needs) + "</div>"; });
       }
-      return '<div class="job">' + h + "</div>";
+      return '<div class="job" id="mac-' + esc(m.name) + '">' + h + "</div>";
     }).join("") : '<div class="empty">No Mac has reported in yet.</div>';
 
     // One block per Mac, each with its own graphs (with one Mac it looks as before).
@@ -251,8 +252,8 @@
       return { m: m, i: i, lk: (m && links[m.name]) || (several ? {} : d.link), ml: (m && m.link) || {} };
     });
     $("link").innerHTML = blocks.map(function (b) {
-      return (several ? '<div style="margin-top:' + (b.i ? 16 : 0) + 'px;color:var(--ink);font-weight:600">' +
-        esc(b.m.name) + "</div>" : "") + linkRows(b.lk, b.ml, b.i);
+      return '<div id="link-' + esc(b.m ? b.m.name : "") + '">' + (several ? '<div style="margin-top:' + (b.i ? 16 : 0) + 'px;color:var(--ink);font-weight:600">' +
+        esc(macName(b.m.name)) + "</div>" : "") + linkRows(b.lk, b.ml, b.i) + "</div>";
     }).join("");
     blocks.forEach(function (b) {
       var lk = b.lk;
@@ -318,13 +319,17 @@
     if (!list.length) { return '<div class="empty" style="margin-top:8px">' + esc(empty) + "</div>"; }
     return '<div style="margin-top:8px">' + list.map(function (j) {
       return '<div class="job"><div class="name">' + esc(j.kind === "edit" ? (j.title || "Edit " + j.id) : base(j.clip)) +
-        '</div><div class="sub">' + esc(j.worker || "") + (j.stage ? " · " + esc(j.stage) : "") +
+        '</div><div class="sub">' + esc(macName(j.worker) || "") + (j.stage ? " · " + esc(j.stage) : "") +
         (j.stage_since ? " · " + ago(now - j.stage_since) : "") + "</div>" +
         (j.progress != null ? meter(j.progress, "rendered") : "") + "</div>";
     }).join("") + "</div>";
   }
 
+  var labels = {};   // computer name -> the label the admin gave it
+  function macName(n) { return (n && labels[n]) || n; }
+
   // --- loading ---------------------------------------------------------------------------
+  var jumped = false;
   function load() {
     var opts = token ? { headers: { Authorization: "Bearer " + token } } : {};
     fetch("/api/live", opts).then(function (r) {
@@ -335,6 +340,11 @@
       last = d; lastOk = Date.now();
       $("login").hidden = true; $("app").hidden = false; $("body").classList.remove("stale");
       render(d); tick();
+      if (!jumped && location.hash.length > 1) {   // from the mesh: show that Mac's card or link graphs
+        jumped = true; var el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (el) { el.scrollIntoView({ block: "center" }); el.style.outline = "1px solid var(--s1)"; el.style.borderRadius = "8px";
+          setTimeout(function () { el.style.outline = ""; }, 2500); }
+      }
       $("back").hidden = !!d.view_only;     // the tunnel's view-only page has no server page to go back to
     }).catch(function (e) {
       if (e.message === "token") { showLogin(); return; }

@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS problems (root TEXT, rel TEXT, error TEXT, at REAL, P
 CREATE TABLE IF NOT EXISTS pool (root TEXT, rel TEXT, added REAL, PRIMARY KEY (root, rel));
 CREATE TABLE IF NOT EXISTS workers (name TEXT PRIMARY KEY, report TEXT, first_seen REAL, last_seen REAL);
 CREATE TABLE IF NOT EXISTS speeds (at REAL, worker TEXT, kind TEXT, value REAL);
+-- A name the admin gave a Mac (by its computer name). Kept when the Mac is forgotten, so it comes back named.
+CREATE TABLE IF NOT EXISTS labels (name TEXT PRIMARY KEY, label TEXT, updated REAL);
 CREATE INDEX IF NOT EXISTS speeds_at ON speeds(at);
 """
 
@@ -593,6 +595,17 @@ class Store:
                        "last_seen=excluded.last_seen", (name, json.dumps(report), now, now))
             db.executemany("INSERT INTO speeds VALUES (?,?,?,?)", [(now, name, k, v) for k, v in samples])
             db.execute("DELETE FROM speeds WHERE at<?", (now - SPEED_KEEP_S,))
+
+    def set_label(self, name: str, label: str, now: float) -> None:
+        """The name people see for a Mac. An empty label goes back to its computer name."""
+        with self.write() as db:
+            if label:
+                db.execute("INSERT OR REPLACE INTO labels VALUES (?, ?, ?)", (name, label, now))
+            else:
+                db.execute("DELETE FROM labels WHERE name=?", (name,))
+
+    def labels(self) -> dict[str, str]:
+        return {r["name"]: r["label"] for r in self.read("SELECT name, label FROM labels")}
 
     def forget_worker(self, name: str) -> bool:
         """Drop a Mac that's gone for good from the live page (its link history too). Jobs it made are kept.

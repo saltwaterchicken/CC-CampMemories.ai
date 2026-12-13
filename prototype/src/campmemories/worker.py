@@ -565,7 +565,11 @@ def run_job(job: dict, server: Server, worker: str, shares: dict[str, Path], cat
     with Heartbeat(server, job["id"], worker, max(10.0, min(lease_s / 3, 300.0))):
         report.working(job["id"], name, "analyzing")
         info = probe(src)
-        clip, rows = analyze_clip(src, info, fp, cache_root, cfg, transcribe and A.speech_available())
+        A.on_step(lambda s: report.working(job["id"], name, A.STEPS.get(s, s)))
+        try:
+            clip, rows = analyze_clip(src, info, fp, cache_root, cfg, transcribe and A.speech_available())
+        finally:
+            A.on_step(None)
         catalog.put_clip(clip, rows)
         cache = ClipCache(cache_root, fp)
         proxy = cache.path("proxy.mp4")

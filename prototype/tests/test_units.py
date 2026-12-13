@@ -382,3 +382,17 @@ def test_tags_in_the_prompt_steer_and_only_filters(tmp_path):
     assert by[("w", 0.0)]["prompt"]["how"] == "tag and speech"                      # words heard, in a tagged clip
     assert "prompt" not in by[("w", 20.0)] and "prompt" not in by[("x", 0.0)]       # not heard / not tagged
     assert summary["tags"] == {"#sunset": 1, "kids jumping at #waterfront": 1}
+
+
+def test_indexing_steps_reach_the_hook_and_never_break_indexing():
+    from campmemories import analyze as A
+    seen = []
+    A.on_step(seen.append)
+    try:
+        A.step("speech")
+        A.on_step(lambda s: 1 / 0)      # a failing status report is ignored
+        A.step("describe")
+    finally:
+        A.on_step(None)
+    A.step("picture")                   # nobody listening: nothing happens
+    assert seen == ["speech"] and set(A.STEPS) == {"proxy", "picture", "speech", "describe"}

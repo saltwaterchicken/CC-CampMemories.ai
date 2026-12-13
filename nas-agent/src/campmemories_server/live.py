@@ -103,15 +103,31 @@ def _job(store, j: dict, reports: dict) -> dict:
     return out
 
 
+def activity(status, job) -> str | None:
+    """What a Mac's PI is doing, in the few kinds the mesh view draws: proxy, picture, speech, describe, edit,
+    or work (some other step). None when idle. Read from the step the worker reports."""
+    if not job:
+        return None
+    stage = str(job.get("stage") or "").lower()
+    if status == "exporting":
+        return "edit"
+    for key, kind in (("speech", "speech"), ("describ", "describe"), ("picture", "picture"), ("proxy", "proxy")):
+        if key in stage:
+            return kind
+    return "work"
+
+
 def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
     need = getattr(settings, "index_needs", matching.DEFAULT_INDEX_NEEDS)
     workers = store.workers()
     reports = {w["name"]: w["report"] for w in workers}
+    labels = store.labels()
     macs = []
     for w in workers:
         r = w["report"]
         online = t - w["last_seen"] <= ONLINE_S and r.get("status") != "stopped"
-        macs.append({"name": w["name"], "online": online, "last_seen": w["last_seen"],
+        macs.append({"name": w["name"], "label": labels.get(w["name"]), "online": online,
+                     "activity": activity(r.get("status"), r.get("job")) if online else None, "last_seen": w["last_seen"],
                      "ago_s": round(t - w["last_seen"]), "status": r.get("status"), "job": r.get("job"),
                      "mac": r.get("mac") or {}, "link": r.get("link") or {}, "version": r.get("version"),
                      "build": r.get("build"), "server_code": r.get("server_code"), "models": r.get("models") or [],
@@ -138,9 +154,9 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
         if not m["online"]:
             why = (f"stopped its worker {_ago(m['ago_s'])} ago" if m["status"] == "stopped"
                    else f"hasn't reported for {_ago(m['ago_s'])}")
-            problems.append({"level": "bad" if counts["jobs"]["queued"] else "warn", "text": f"{m['name']} {why}."})
+            problems.append({"level": "bad" if counts["jobs"]["queued"] else "warn", "text": f"{m['label'] or m['name']} {why}."})
         elif str(m["status"] or "").startswith("waiting"):
-            problems.append({"level": "bad", "text": f"{m['name']} is {m['status']}. Mount the share on the Mac."})
+            problems.append({"level": "bad", "text": f"{m['label'] or m['name']} is {m['status']}. Mount the share on the Mac."})
     problems += _unmatched(store, [w["report"].get("caps") for w, m in zip(workers, macs) if m["online"]], need)
     if counts["jobs"]["review"]:
         problems.append({"level": "bad", "text": review_summary(store) or "Some jobs failed twice and need a look.",
@@ -168,6 +184,7 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
         "edits": {"queued": store.queued_by_kind().get("edit", 0),
                   "running": [j for j in running if j["kind"] == "edit"]},
         "recent": recent,
+        "review": counts["jobs"]["review"],     # jobs in Needs a look (the mesh's red ember)
         "problems": problems,
     }
 

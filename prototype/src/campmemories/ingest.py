@@ -91,15 +91,19 @@ def ingest(paths: list[Path], catalog: Catalog, cache_root: Path, cfg: Config, t
 
 def analyze_clip(f: Path, info: Probe, fp: str, cache_root: Path, cfg: Config, use_speech: bool):
     cache = ClipCache(cache_root, fp)
+    A.step("proxy")
     proxy, wav = A.make_proxy(f, info, cache, cfg)
     crop = A.detect_burnin(proxy, info, cache, cfg)
     scale = cfg.proxy_height / info.height
     crop_rows = (round(crop["top"] * scale), round(crop["bottom"] * scale)) if cfg.crop_burnins else (0, 0)
+    A.step("picture")
     shots = A.detect_shots(proxy, info, cache, cfg)
     visual = A.visual_features(proxy, cache, cfg, crop_rows)
+    A.step("speech")
     audio = A.audio_features(wav, info.duration, cache, cfg)
     speech = A.transcribe(wav, cache, cfg) if use_speech else []
     cues = A.find_cues(speech, cfg)
+    A.step("picture")
     if S.available():
         A.log("subjects: people, faces, points of interest, one per second")
         S.clip_subjects(proxy, visual["desc_t"], cache)
@@ -109,6 +113,7 @@ def analyze_clip(f: Path, info: Probe, fp: str, cache_root: Path, cfg: Config, u
     else:
         desc = np.load(cache.path("desc.npy")) if cache.path("desc.npy").exists() else np.zeros((0, 1))
     if D.available():
+        A.step("describe")
         D.clip_descriptions(proxy, shots, info.duration, cache, cfg, crop_rows)
     rows = window_rows(shots, visual, audio, cues, desc, cfg)
     luma = np.asarray(visual["luma"])

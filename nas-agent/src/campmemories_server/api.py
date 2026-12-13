@@ -2,11 +2,13 @@
 
 GET  /                                    no token; the status page (it asks for the token, then reads the API)
 GET  /live                                no token; the live status page (asks for the token here)
+GET  /mesh                                no token; the mesh view, the landing page (asks for the token here)
 GET  /health                              no token; for Docker health checks
 GET  /api/live                            everything the live page shows: Macs, link speed, ingest, edits, problems
 POST /api/workers/report                  the Mac every 30 s: {"worker", "status", "job", "mac", "link", "samples",
                                           "caps"}  (caps: what it can do, see matching.py)
 POST /api/workers/forget                  {"worker": name}  drop a Mac that's gone for good from the pages
+POST /api/workers/label                   {"worker": name, "label": "Office mini"}  the name people see; "" for its own
 GET  /api/speedtest?bytes=N               N bytes (up to 64 MB) for the Mac to time a download
 PUT  /api/speedtest                       the Mac sends up to 64 MB to time an upload; they are thrown away
 GET  /api/status                          counts, folders, last scan, wake settings, NAS hardware
@@ -57,7 +59,7 @@ GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
 POST /api/wake                            send Wake-on-LAN to every Mac now (CAMPMEMORIES_MAC_ADDRESS, comma-separated)
 
-The view-only port (CAMPMEMORIES_VIEW_PORT, off unless set) serves only /, /live, /health and /api/live, with no
+The view-only port (CAMPMEMORIES_VIEW_PORT, off unless set) serves only /, /mesh, /live, /health and /api/live, with no
 token, and listens on 127.0.0.1 unless CAMPMEMORIES_VIEW_HOST says otherwise. It is for a Cloudflare tunnel on the
 same NAS, published behind Cloudflare Access. Never publish it without Access in front.
 """
@@ -86,6 +88,7 @@ MAX_BODY = 256 * 1024 * 1024
 MAX_PROXY = 16 * 1024 ** 3
 STATUS_PAGE = (Path(__file__).parent / "static" / "index.html").read_bytes()
 LIVE_PAGE = (Path(__file__).parent / "static" / "live.html").read_bytes()
+MESH_PAGE = (Path(__file__).parent / "static" / "mesh.html").read_bytes()
 MAX_SPEEDTEST = 64 * 1024 * 1024
 MAX_REPORT = 32 * 1024
 FP = r"([0-9a-f]{24})"
@@ -171,6 +174,7 @@ class App:
             ("POST", re.compile(r"/api/settings"), self.settings_set),
             ("POST", re.compile(r"/api/workers/report"), self.report),
             ("POST", re.compile(r"/api/workers/forget"), self.forget_worker),
+            ("POST", re.compile(r"/api/workers/label"), self.label_worker),
         ]
 
     def handle(self, method: str, path: str, query: dict, body: dict | None):
@@ -197,10 +201,11 @@ class App:
         """Each Mac that has reported in, and what work it takes, for the server page."""
         t = now()
         out = []
+        labels = self.store.labels()
         for w in self.store.workers():
             r = w["report"]
             caps = r.get("caps") or {}
-            out.append({"name": w["name"], "last_seen": w["last_seen"], "status": r.get("status"),
+            out.append({"name": w["name"], "label": labels.get(w["name"]), "last_seen": w["last_seen"], "status": r.get("status"),
                         "online": t - w["last_seen"] <= ONLINE_S and r.get("status") != "stopped",
                         "machine": caps.get("machine") or {},
                         "build": r.get("build"), "server_code": r.get("server_code"), "models": r.get("models") or [],
@@ -559,6 +564,17 @@ class App:
             raise ApiError(404, "no Mac by that name")
         return {"ok": True}
 
+    def label_worker(self, query, body):
+        """Rename a Mac on the pages. Its computer name stays its identity for jobs and Run on."""
+        name = self._worker(body)
+        label = " ".join(str(body.get("label") or "").split())
+        if len(label) > 40:
+            raise ApiError(400, "a label is at most 40 characters")
+        if label == name:
+            label = ""
+        self.store.set_label(name, label, now())
+        return {"ok": True, "label": label or None}
+
     def wake(self, query, body):
         if self.waker is None:
             raise ApiError(400, "set CAMPMEMORIES_MAC_ADDRESS to use Wake-on-LAN")
@@ -601,7 +617,9 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                 self.close_connection = True
                 if method != "GET":
                     return self._send(405, {"error": "this port is view-only"})
-                if url.path in ("/", "/live"):
+                if url.path in ("/", "/mesh"):       # the team link opens on the mesh view
+                    return self._send_page(MESH_PAGE)
+                if url.path == "/live":
                     return self._send_page(LIVE_PAGE)
                 if url.path == "/api/live":
                     try:
@@ -615,6 +633,8 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                 return self._send_page(STATUS_PAGE)
             if method == "GET" and url.path == "/live":
                 return self._send_page(LIVE_PAGE)
+            if method == "GET" and url.path == "/mesh":
+                return self._send_page(MESH_PAGE)
             given = self.headers.get("Authorization", "")
             if not hmac.compare_digest(given.encode(), f"Bearer {token}".encode()):
                 return self._send(401, {"error": "missing or wrong token"})

@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CampMemories.ai Mesh (mock-up)</title>
+<!--
+  Mock-up of the /mesh page: the NAS and each Mac drawn as point meshes, real traffic as specks between them.
+  Made-up data only (the scenario script at the bottom). Nothing here talks to a server.
+  The real page would read the same numbers the live page already gets from /api/live every 5 s.
+-->
+<style>
+  :root { --ink: #e9edf5; --dim: #8b95a8; --faint: #4a5468; --ok: #7fe0a8; --warn: #f2b45a; --bad: #ff6b5e; }
+  html, body { margin: 0; height: 100%; background: #04060b; color: var(--ink); overflow: hidden;
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .top { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 22px 28px; pointer-events: none; }
+  .top h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .02em; }
+  .top .sub { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; font-weight: 500;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); backdrop-filter: blur(6px); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  .right { display: flex; gap: 10px; pointer-events: auto; }
+  .right a { color: var(--dim); text-decoration: none; padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,.08); }
+  .right a:hover { color: var(--ink); border-color: rgba(255,255,255,.2); }
+  .bottom { position: fixed; left: 0; right: 0; bottom: 0; padding: 18px 28px; display: flex; justify-content: space-between;
+    align-items: flex-end; pointer-events: none; color: var(--dim); font-size: 12px; }
+  .bottom b { color: var(--ink); font-weight: 600; font-size: 15px; }
+  #tip { position: fixed; pointer-events: none; padding: 6px 10px; border-radius: 6px; background: rgba(10,14,22,.92);
+    border: 1px solid rgba(255,255,255,.12); font-size: 12px; opacity: 0; transition: opacity .12s; white-space: nowrap; }
+  #toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); padding: 9px 16px; border-radius: 8px;
+    background: rgba(20,26,40,.95); border: 1px solid rgba(255,255,255,.14); opacity: 0; transition: opacity .2s; }
+  /* Mock-up controls: not part of the real page */
+  .mock { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 40px); white-space: nowrap; gap: 6px; align-items: center;
+    padding: 6px 8px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px dashed rgba(255,255,255,.14); font-size: 12px; }
+  .mock span { color: var(--faint); margin: 0 4px; }
+  .mock button { font: inherit; color: var(--dim); background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+  .mock button:hover { color: var(--ink); } .mock button.on { color: var(--ink); border-color: rgba(255,255,255,.2); }
+  #legend { position: fixed; right: 28px; bottom: 64px; width: 300px; padding: 14px 16px; border-radius: 10px; display: none;
+    background: rgba(10,14,22,.9); border: 1px solid rgba(255,255,255,.1); color: var(--dim); font-size: 12px; }
+  #legend b { color: var(--ink); font-weight: 500; } #legend p { margin: 0 0 7px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="top">
+  <div><h1>CampMemories.ai</h1><div class="sub" id="scene-name">Live</div></div>
+  <div class="right">
+    <span class="pill" id="health"><span class="dot"></span><span>All good</span></span>
+    <a href="#" data-go="/live">Details</a>
+    <a href="#" data-go="/#footage">Server page</a>
+  </div>
+</div>
+
+<div class="bottom">
+  <div><b id="indexed">–</b><br>pool clips indexed</div>
+  <div style="text-align:right"><b id="macs-count">–</b><br>Macs connected</div>
+</div>
+
+<div id="tip"></div>
+<div id="toast"></div>
+
+<div id="legend">
+  <p><b>Centre mesh:</b> the NAS. Its web is the catalog; it fills in as clips are indexed.</p>
+  <p><b>Loose dust:</b> footage waiting to be indexed. Each speck drawn into the centre is a clip done.</p>
+  <p><b>Smaller meshes:</b> the Macs. They glow while the PI works: a slow wave for speech, a twinkle for pictures,
+    a sweeping band for describing, a tight bright knot while editing.</p>
+  <p><b>Specks between them:</b> real traffic. Outward is footage to the Mac, inward is proxies and results. Thicker
+    is more MB/s, faster is a quicker link; a slow link flickers amber.</p>
+  <p><b>Flare:</b> a job finished. <b>Red ember:</b> jobs in Needs a look.</p>
+  <p style="margin:0">Click anything to open its details.</p>
+</div>
+
+<div class="mock" title="Mock-up controls: not part of the real page">
+  <span>Mock-up</span>
+  <button data-scene="auto" class="on">Auto</button>
+  <button data-scene="0">Indexing</button>
+  <button data-scene="1">Slow link</button>
+  <button data-scene="2">Mac offline</button>
+  <button data-scene="3">Failed jobs</button>
+  <button data-scene="4">Editing</button>
+  <button data-scene="5">Idle</button>
+  <span>|</span>
+  <button data-macs="1">1 Mac</button><button data-macs="2" class="on">2</button><button data-macs="4">4</button>
+  <span>|</span>
+  <button id="legend-btn">What am I seeing?</button>
+  <span id="perf"></span>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var cv = document.getElementById("c"), ctx = cv.getContext("2d");
+  var W = 0, H = 0, DPR = 1;
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    layout();
+  }
+
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+  function mix(c1, c2, t) { return [lerp(c1[0], c2[0], t), lerp(c1[1], c2[1], t), lerp(c1[2], c2[2], t)]; }
+  function rgba(c, a) { return "rgba(" + (c[0] | 0) + "," + (c[1] | 0) + "," + (c[2] | 0) + "," + a.toFixed(3) + ")"; }
+  var WHITE = [225, 235, 255], AMBER = [242, 180, 90], RED = [255, 95, 80], MINT = [150, 240, 200];
+
+  // ---------------------------------------------------------------------------------------------
+  // A mesh: points in and on a rough sphere, each joined to its nearest neighbours (found once).
+  function Mesh(n, k) {
+    var pts = [], golden = Math.PI * (3 - Math.sqrt(5));
+    for (var i = 0; i < n; i++) {
+      var y = 1 - (i / (n - 1)) * 2, r = Math.sqrt(1 - y * y), th = golden * i;
+      var shell = i % 5 === 0 ? rnd(0.35, 0.8) : rnd(0.82, 1.08);    // a few inside, most near the surface
+      pts.push({ x: Math.cos(th) * r * shell, y: y * shell, z: Math.sin(th) * r * shell,
+                 ph: rnd(0, 6.28), tw: rnd(0.6, 1.4), sx: 0, sy: 0, d: 0, b: 0 });
+    }
+    var edges = [];
+    for (i = 0; i < n; i++) {
+      var near = [];
+      for (var j = 0; j < n; j++) {
+        if (i === j) { continue; }
+        var dx = pts[i].x - pts[j].x, dy = pts[i].y - pts[j].y, dz = pts[i].z - pts[j].z;
+        near.push([dx * dx + dy * dy + dz * dz, j]);
+      }
+      near.sort(function (a, b) { return a[0] - b[0]; });
+      for (var m = 0; m < k; m++) { if (i < near[m][1] || m === 0) { edges.push([i, near[m][1]]); } }
+    }
+    this.pts = pts; this.edges = edges;
+    this.rot = rnd(0, 6.28); this.spin = rnd(0.05, 0.09) * (Math.random() < 0.5 ? -1 : 1);
+    this.glow = 0.4; this.fill = 1;      // fill: share of points lit (the NAS fills in as the pool is indexed)
+  }
+
+  // Project the mesh around (cx, cy) with radius R; returns nothing, fills sx/sy/d on each point.
+  Mesh.prototype.project = function (cx, cy, R, t, wobble) {
+    var c = Math.cos(this.rot), s = Math.sin(this.rot), tilt = 0.35, ct = Math.cos(tilt), st = Math.sin(tilt);
+    for (var i = 0; i < this.pts.length; i++) {
+      var p = this.pts[i];
+      var w = 1 + Math.sin(t * 0.9 * p.tw + p.ph) * 0.025 * wobble;
+      var x = p.x * w, y = p.y * w, z = p.z * w;
+      var x1 = x * c + z * s, z1 = -x * s + z * c;
+      var y1 = y * ct - z1 * st, z2 = y * st + z1 * ct;
+      var persp = 3.2 / (3.2 - z2);
+      p.sx = cx + x1 * R * persp; p.sy = cy + y1 * R * persp; p.d = (z2 + 1) / 2;   // d: 0 back, 1 front
+    }
+  };
+
+  Mesh.prototype.draw = function (col, alpha, R, brightFn) {
+    var pts = this.pts, e, a, b, i, lit = Math.floor(pts.length * this.fill);
+    // lines in two passes (back, front) so depth reads without per-line styles
+    for (var pass = 0; pass < 2; pass++) {
+      ctx.beginPath();
+      for (i = 0; i < this.edges.length; i++) {
+        e = this.edges[i]; a = pts[e[0]]; b = pts[e[1]];
+        if (e[0] >= lit || e[1] >= lit) { continue; }
+        if ((a.d + b.d > 1) !== (pass === 1)) { continue; }
+        ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy);
+      }
+      ctx.strokeStyle = rgba(col, alpha * (pass ? 0.34 : 0.12) * (0.6 + this.glow * 0.6));
+      ctx.lineWidth = pass ? 0.7 : 0.5;
+      ctx.stroke();
+    }
+    for (i = 0; i < lit; i++) {
+      var p = pts[i], br = brightFn ? brightFn(p) : 0;
+      var sz = (0.6 + p.d * 1.3) * (R / 120 + 0.5) * (1 + br * 0.9);
+      ctx.fillStyle = rgba(mix(col, [255, 255, 255], br * 0.6), alpha * (0.35 + p.d * 0.65) * (0.55 + this.glow * 0.45 + br * 0.5));
+      ctx.fillRect(p.sx - sz / 2, p.sy - sz / 2, sz, sz);
+    }
+  };
+
+  function glowAt(x, y, r, col, a) {
+    var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, rgba(col, a)); g.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Scene objects
+  var nas = { mesh: new Mesh(340, 3), x: 0, y: 0, R: 120 };
+  var macs = [];          // visual state per Mac, kept across data updates
+  var dust = [], specks = [], flares = [], absorbing = [];
+  var DUST_MAX = 520;
+  for (var i = 0; i < DUST_MAX; i++) {
+    dust.push({ x: Math.random(), y: Math.random(), vx: rnd(-1, 1) * 0.004, vy: rnd(-1, 1) * 0.004,
+                s: rnd(0.5, 1.6), a: rnd(0.25, 0.8), ph: rnd(0, 6.28) });
+  }
+
+  function macVisual(m) {
+    var v = macs.filter(function (x) { return x.name === m.name; })[0];
+    if (!v) { v = { name: m.name, mesh: new Mesh(110, 3), x: 0, y: 0, R: 54, alpha: 0, drift: 0, emitOut: 0, emitIn: 0,
+                    health: 0, pulse: 0, angle: 0 }; macs.push(v); }
+    return v;
+  }
+
+  function layout() {
+    nas.x = W / 2; nas.y = H / 2 + 6; nas.R = Math.min(W, H) * 0.17;
+    var live = data.macs, n = live.length, dist = Math.min(W * 0.36, H * 0.38, 520);
+    live.forEach(function (m, k) {
+      var v = macVisual(m);
+      v.angle = n === 1 ? 0 : n === 2 ? (k === 0 ? Math.PI : 0) + 0.18 : -Math.PI / 2 + (k + 0.5) * (2 * Math.PI / n);
+      v.R = Math.min(W, H) * 0.07;
+      var mx = v.R * 1.9, my = v.R * 2.2;   // keep a Mac and its label on screen, even in a narrow window
+      v.hx = clamp(W / 2 + Math.cos(v.angle) * dist * 1.15, mx, W - mx);
+      v.hy = clamp(H / 2 + Math.sin(v.angle) * dist * 0.78, 90 + v.R, H - 110 - v.R);
+    });
+  }
+
+  // Bezier between the NAS and a Mac, bowed a little so the stream reads as a current, not a wire
+  function pathPoint(v, t, lane) {
+    var ax = nas.x, ay = nas.y, bx = v.x, by = v.y;
+    var mx = (ax + bx) / 2, my = (ay + by) / 2, nx = -(by - ay), ny = bx - ax, L = Math.hypot(nx, ny) || 1;
+    var bow = 0.1 + lane * 0.11;
+    var cx = mx + nx / L * bow * L * 0.5, cy = my + ny / L * bow * L * 0.5;
+    var u = 1 - t;
+    return [u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by];
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Data: made-up here; the real page fills the same shape from /api/live
+  var data = { macs: [], pool: { indexed: 2610, clips: 2793 }, review: 0 };
+  var SCENES = [
+    { name: "Indexing overnight", review: 0, macs: [
+      { name: "MacBook Pro", online: true, stage: "describe", read: 76, up: 40, mbps: 920, rt: 4 },
+      { name: "Mac mini", online: true, stage: "speech", read: 60, up: 30, mbps: 900, rt: 3 }] },
+    { name: "Slow link on the Mac mini", review: 0, macs: [
+      { name: "MacBook Pro", online: true, stage: "picture", read: 70, up: 35, mbps: 900, rt: 5 },
+      { name: "Mac mini", online: true, stage: "speech", read: 9, up: 4, mbps: 85, rt: 140 }] },
+    { name: "The MacBook Pro went offline", review: 0, macs: [
+      { name: "MacBook Pro", online: false, stage: null, read: 0, up: 0, mbps: 0, rt: 0 },
+      { name: "Mac mini", online: true, stage: "describe", read: 55, up: 30, mbps: 880, rt: 4 }] },
+    { name: "Two jobs need a look", review: 2, macs: [
+      { name: "MacBook Pro", online: true, stage: "describe", read: 70, up: 35, mbps: 910, rt: 5 },
+      { name: "Mac mini", online: true, stage: "picture", read: 50, up: 25, mbps: 890, rt: 3 }] },
+    { name: "Editing tonight's videos", review: 0, macs: [
+      { name: "MacBook Pro", online: true, stage: "edit", read: 90, up: 70, mbps: 920, rt: 4 },
+      { name: "Mac mini", online: true, stage: "edit", read: 60, up: 40, mbps: 900, rt: 3 }] },
+    { name: "All done, idle", review: 0, macs: [
+      { name: "MacBook Pro", online: true, stage: null, read: 0, up: 0, mbps: 920, rt: 4 },
+      { name: "Mac mini", online: true, stage: null, read: 0, up: 0, mbps: 900, rt: 3 }] }
+  ];
+  var EXTRA = [{ name: "iMac", online: true, stage: "picture", read: 50, up: 20, mbps: 600, rt: 8 },
+               { name: "Mac Studio", online: true, stage: "describe", read: 80, up: 40, mbps: 940, rt: 2 }];
+  var auto = true, sceneIx = 0, sceneT = 0, macCount = 2, SCENE_S = 10;
+
+  function applyScene(ix) {
+    sceneIx = ix; sceneT = 0;
+    var s = SCENES[ix], list = s.macs.slice(0, Math.min(macCount, 2));
+    if (macCount > 2) { list = list.concat(EXTRA.slice(0, macCount - 2)); }
+    data.macs = list.map(function (m) { return Object.assign({}, m); });
+    data.review = s.review;
+    if (ix === 0) { data.pool.indexed = 2610; }
+    if (ix === 5) { data.pool.indexed = data.pool.clips; }
+    document.getElementById("scene-name").textContent = s.name;
+    macs = macs.filter(function (v) { return data.macs.some(function (m) { return m.name === v.name; }); });
+    layout();
+    // a finished edit sends a flare home a few seconds into Editing
+    if (ix === 4) { setTimeout(function () { data.macs.forEach(function (m) { flare(m.name); }); }, 4500); }
+    renderLabels();
+  }
+
+  function flare(name) {
+    var v = macs.filter(function (x) { return x.name === name; })[0];
+    if (v) { flares.push({ v: v, t: 0 }); }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  function health() {
+    var off = data.macs.filter(function (m) { return !m.online; }).length;
+    var slow = data.macs.filter(function (m) { return m.online && m.rt > 60; }).length;
+    if (data.review) { return ["bad", "Needs a look"]; }
+    if (off || slow) { return ["warn", "Mostly fine"]; }
+    return ["ok", "All good"];
+  }
+
+  function renderLabels() {
+    var h = health(), pill = document.getElementById("health");
+    pill.querySelector(".dot").style.background = pill.querySelector(".dot").style.boxShadow = "";
+    var col = h[0] === "ok" ? "var(--ok)" : h[0] === "warn" ? "var(--warn)" : "var(--bad)";
+    pill.querySelector(".dot").style.background = col; pill.querySelector(".dot").style.boxShadow = "0 0 10px " + col;
+    pill.lastChild.textContent = h[1];
+    document.getElementById("indexed").textContent = data.pool.indexed.toLocaleString() + " / " + data.pool.clips.toLocaleString();
+    var on = data.macs.filter(function (m) { return m.online; }).length;
+    document.getElementById("macs-count").textContent = on + " of " + data.macs.length;
+  }
+
+  var STAGE = { speech: "speech to text", picture: "reading pictures", describe: "describing shots", edit: "editing" };
+
+  // ---------------------------------------------------------------------------------------------
+  var last = 0, acc = 0, frames = 0, perfAt = 0, workMs = 0;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (now - last < 1000 / 31) { return; }          // about 30 frames a second is plenty for drifting specks
+    var dt = Math.min(0.1, (now - (last || now)) / 1000); last = now;
+    var t0 = performance.now(), t = now / 1000;
+
+    if (auto) { sceneT += dt; if (sceneT > SCENE_S) { applyScene((sceneIx + 1) % SCENES.length); } }
+    var indexing = data.macs.some(function (m) { return m.online && m.stage && m.stage !== "edit"; });
+    if (indexing && data.pool.indexed < data.pool.clips && Math.random() < dt * 3) {   // a clip done: a speck goes home
+      data.pool.indexed++; renderLabels();
+      var d = dust[(Math.random() * dust.length) | 0];
+      absorbing.push({ x: d.x * W, y: d.y * H, t: 0 });
+    }
+
+    // background: deep navy with a soft light behind the NAS
+    ctx.fillStyle = "#04060b"; ctx.fillRect(0, 0, W, H);
+    glowAt(nas.x, nas.y, Math.max(W, H) * 0.6, [18, 30, 56], 0.55);
+
+    // dust: footage waiting; the share shown follows the share of the pool not yet indexed
+    var waiting = 1 - data.pool.indexed / data.pool.clips, shown = Math.round(120 + waiting * 8 * (DUST_MAX - 120));
+    shown = Math.min(DUST_MAX, shown);
+    for (var i = 0; i < shown; i++) {
+      var p = dust[i];
+      if (!reduce) { p.x += p.vx * dt; p.y += p.vy * dt; }
+      if (p.x < 0) { p.x += 1; } if (p.x > 1) { p.x -= 1; } if (p.y < 0) { p.y += 1; } if (p.y > 1) { p.y -= 1; }
+      // dust leans slowly toward the NAS while indexing is going on
+      if (indexing && !reduce) { p.x += (0.5 - p.x) * 0.0006 * dt * 30; p.y += (0.5 - p.y) * 0.0006 * dt * 30; }
+      var a = p.a * (0.55 + 0.45 * Math.sin(t * 0.8 + p.ph));
+      ctx.fillStyle = rgba(WHITE, a * 0.8);
+      ctx.fillRect(p.x * W, p.y * H, p.s, p.s);
+    }
+    if (indexing) {   // keep the dust from collapsing: new specks drift in from the edges
+      for (i = 0; i < 2; i++) { var q = dust[(Math.random() * shown) | 0];
+        if (Math.hypot(q.x - 0.5, q.y - 0.5) < 0.12) { q.x = Math.random() < 0.5 ? 0.02 : 0.98; q.y = Math.random(); } }
+    }
+
+    // Macs: ease toward their place (an offline Mac dims and drifts out)
+    data.macs.forEach(function (m) {
+      var v = macVisual(m);
+      v.alpha = lerp(v.alpha, m.online ? 1 : 0.22, dt * 1.5);
+      v.drift = lerp(v.drift, m.online ? 0 : 1, dt * 0.6);
+      var out = 1 + v.drift * 0.18;
+      v.x = W / 2 + (v.hx - W / 2) * out + Math.sin(t * 0.3 + v.angle * 3) * 6;
+      v.y = H / 2 + (v.hy - H / 2) * out + Math.cos(t * 0.25 + v.angle * 2) * 6;
+      v.health = lerp(v.health, !m.online ? 0 : m.rt > 60 ? 1 : 0, dt * 2);
+      v.mesh.glow = lerp(v.mesh.glow, m.online ? (m.stage ? 1 : 0.35) : 0.1, dt * 2);
+      v.mesh.rot += v.mesh.spin * dt * (m.stage ? 2.2 : 1);
+      // traffic: outward specks for footage read, inward for proxies and results; a trickle for the heartbeat
+      if (m.online) {
+        v.emitOut += dt * (m.read > 0 ? 6 + m.read * 0.6 : 0.3);
+        v.emitIn += dt * (m.up > 0 ? 5 + m.up * 0.5 : 0.3);
+        var speed = 0.18 + clamp(m.mbps / 1000, 0.05, 1) * 0.5;
+        while (v.emitOut >= 1) { v.emitOut--; specks.push({ v: v, t: 0, dir: 1, sp: speed * rnd(0.8, 1.2), lane: rnd(-1, 1), s: rnd(0.8, 1.8) }); }
+        while (v.emitIn >= 1) { v.emitIn--; specks.push({ v: v, t: 0, dir: -1, sp: speed * rnd(0.8, 1.2), lane: rnd(-1, 1) - 0.6, s: rnd(0.8, 1.8) }); }
+      }
+    });
+
+    // streams
+    for (i = specks.length - 1; i >= 0; i--) {
+      var s = specks[i], v = s.v, m = data.macs.filter(function (x) { return x.name === v.name; })[0];
+      if (!m) { specks.splice(i, 1); continue; }
+      var stutter = v.health > 0.5 ? (Math.sin(t * 9 + s.lane * 20) > 0.2 ? 0.15 : 1) : 1;   // a slow link hesitates
+      s.t += dt * s.sp * stutter;
+      if (s.t >= 1) { specks.splice(i, 1); continue; }
+      var tt = s.dir > 0 ? s.t : 1 - s.t, pt = pathPoint(v, tt, s.lane);
+      var edge = Math.min(1, s.t * 6, (1 - s.t) * 6), col = mix(WHITE, AMBER, v.health);
+      if (v.health > 0.5) { pt[0] += rnd(-1.5, 1.5); pt[1] += rnd(-1.5, 1.5); }
+      ctx.fillStyle = rgba(col, 0.75 * edge * v.alpha);
+      ctx.fillRect(pt[0] - s.s / 2, pt[1] - s.s / 2, s.s, s.s);
+    }
+
+    // NAS mesh: fills in with the share of the pool indexed; brightens while Macs report work
+    var anyWork = data.macs.some(function (m) { return m.online && m.stage; });
+    nas.mesh.glow = lerp(nas.mesh.glow, anyWork ? 0.9 : 0.55, dt);
+    nas.mesh.fill = 0.35 + 0.65 * (data.pool.indexed / data.pool.clips);
+    nas.mesh.rot += nas.mesh.spin * dt;
+    glowAt(nas.x, nas.y, nas.R * 1.3, [120, 150, 210], 0.16 + nas.mesh.glow * 0.08);
+    nas.mesh.project(nas.x, nas.y, nas.R, t, reduce ? 0 : 1);
+    nas.mesh.draw(WHITE, 1, nas.R, null);
+
+    // a speck going home lands in the NAS with a small flash
+    for (i = absorbing.length - 1; i >= 0; i--) {
+      var ab = absorbing[i]; ab.t += dt * 0.9;
+      var e2 = ab.t * ab.t, ax = lerp(ab.x, nas.x, e2), ay = lerp(ab.y, nas.y, e2);
+      ctx.fillStyle = rgba(WHITE, 0.9 * (1 - ab.t * 0.5)); ctx.fillRect(ax - 1, ay - 1, 2, 2);
+      if (ab.t >= 1) { absorbing.splice(i, 1); glowAt(nas.x, nas.y, nas.R * 0.5, WHITE, 0.08); }
+    }
+
+    // red ember: jobs that need a look
+    if (data.review) {
+      var ex = nas.x + nas.R * 0.55, ey = nas.y - nas.R * 0.45, pulse = 0.6 + 0.4 * Math.sin(t * 2.4);
+      glowAt(ex, ey, 46 + data.review * 6, RED, 0.5 * pulse);
+      glowAt(ex, ey, 14, [255, 170, 150], 0.7 * pulse);
+      for (i = 0; i < 10 + data.review * 6; i++) {
+        var ang = t * 0.7 + i * 2.1, rr = 5 + (i % 6) * 4;
+        ctx.fillStyle = rgba(RED, 0.95 * pulse); ctx.fillRect(ex + Math.cos(ang) * rr, ey + Math.sin(ang * 1.3) * rr, 2.4, 2.4);
+      }
+      nas.ember = [ex, ey];
+    } else { nas.ember = null; }
+
+    // Mac meshes, each with the rhythm of what its PI is doing
+    data.macs.forEach(function (m) {
+      var v = macVisual(m), stage = m.online ? m.stage : null;
+      var scale = stage === "edit" ? 0.82 + 0.04 * Math.sin(t * 3) : 1;
+      var col = mix(stage === "edit" ? [235, 240, 255] : WHITE, AMBER, v.health * 0.7);
+      glowAt(v.x, v.y, v.R * 1.6, stage === "edit" ? [170, 190, 255] : [110, 140, 200], (0.05 + v.mesh.glow * 0.12) * v.alpha);
+      v.mesh.project(v.x, v.y, v.R * scale, t, reduce ? 0 : 1);
+      var band = (t * 0.9) % 2 - 1;
+      var fn = stage === "speech" ? function (p) { return Math.max(0, Math.sin(t * 3 - p.y * 5)) * 0.8; }
+             : stage === "picture" ? function (p) { return Math.sin(t * 7 * p.tw + p.ph * 3) > 0.85 ? 1 : 0; }
+             : stage === "describe" ? function (p) { return Math.max(0, 1 - Math.abs(p.x - band) * 4) * 0.9; }
+             : stage === "edit" ? function (p) { return 0.5 + 0.5 * Math.sin(t * 4 + p.ph); } : null;
+      v.mesh.draw(col, v.alpha, v.R, fn);
+      // label
+      ctx.textAlign = "center"; ctx.font = "600 13px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillStyle = rgba([233, 237, 245], 0.9 * Math.max(v.alpha, 0.5));
+      ctx.fillText(m.name, v.x, v.y + v.R + 26);
+      ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
+      var st = !m.online ? "offline" : m.rt > 60 ? "slow link · " + m.rt + " ms" : stage ? STAGE[stage] : "idle";
+      ctx.fillStyle = !m.online ? "rgba(139,149,168,.7)" : m.rt > 60 ? "rgba(242,180,90,.9)" : "rgba(139,149,168,.9)";
+      ctx.fillText(st, v.x, v.y + v.R + 43);
+    });
+
+    // flares: a finished job, Mac to NAS
+    for (i = flares.length - 1; i >= 0; i--) {
+      var f = flares[i]; f.t += dt * 0.7;
+      if (f.t >= 1) { flares.splice(i, 1); glowAt(nas.x, nas.y, nas.R * 0.9, WHITE, 0.12); continue; }
+      for (var k = 0; k < 10; k++) {
+        var tk = clamp(1 - f.t + k * 0.012, 0, 1), fp = pathPoint(f.v, tk, 0);
+        glowAt(fp[0], fp[1], 10 - k * 0.7, [255, 255, 255], 0.5 * (1 - k / 10));
+      }
+    }
+
+    // NAS label
+    ctx.textAlign = "center"; ctx.font = "600 13px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillStyle = "rgba(233,237,245,.9)"; ctx.fillText("NAS", nas.x, nas.y + nas.R + 34);
+    ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif"; ctx.fillStyle = "rgba(139,149,168,.9)";
+    ctx.fillText(data.pool.indexed < data.pool.clips ? "indexing the pool" : "pool indexed", nas.x, nas.y + nas.R + 51);
+
+    // performance readout (mock-up only)
+    workMs += performance.now() - t0; frames++;
+    if (now - perfAt > 1000) {
+      document.getElementById("perf").textContent = frames + " fps · " + (workMs / frames).toFixed(1) + " ms a frame";
+      frames = 0; workMs = 0; perfAt = now;
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Hover and click: each thing opens the page that has its details
+  function hit(x, y) {
+    if (nas.ember && Math.hypot(x - nas.ember[0], y - nas.ember[1]) < 30) {
+      return { label: data.review + " jobs need a look: see why", go: "/#needs-a-look" };
+    }
+    if (Math.hypot(x - nas.x, y - nas.y) < nas.R * 1.1) { return { label: "NAS: the pool and the catalog", go: "/#footage" }; }
+    for (var i = 0; i < data.macs.length; i++) {
+      var m = data.macs[i], v = macVisual(m);
+      if (Math.hypot(x - v.x, y - v.y) < v.R * 1.3) { return { label: m.name + ": its details", go: "/live#mac-" + m.name }; }
+    }
+    for (i = 0; i < data.macs.length; i++) {
+      v = macVisual(data.macs[i]);
+      for (var k = 1; k < 20; k++) {
+        var p = pathPoint(v, k / 20, 0);
+        if (Math.hypot(x - p[0], y - p[1]) < 22) { return { label: data.macs[i].name + " ↔ NAS link: speed and response time", go: "/live#link-" + data.macs[i].name }; }
+      }
+    }
+    return null;
+  }
+  var tip = document.getElementById("tip");
+  cv.addEventListener("mousemove", function (e) {
+    var h = hit(e.clientX, e.clientY);
+    cv.style.cursor = h ? "pointer" : "default";
+    tip.style.opacity = h ? 1 : 0;
+    if (h) { tip.textContent = h.label; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+  });
+  var toastT = null;
+  function go(where) {
+    var el = document.getElementById("toast");
+    el.textContent = "In the real page this opens " + where; el.style.opacity = 1;
+    clearTimeout(toastT); toastT = setTimeout(function () { el.style.opacity = 0; }, 2200);
+  }
+  cv.addEventListener("click", function (e) { var h = hit(e.clientX, e.clientY); if (h) { go(h.go); } });
+  document.querySelectorAll("[data-go]").forEach(function (a) {
+    a.addEventListener("click", function (e) { e.preventDefault(); go(a.getAttribute("data-go")); });
+  });
+
+  // Mock-up controls
+  function mark(attr, val) {
+    document.querySelectorAll("[" + attr + "]").forEach(function (b) { b.classList.toggle("on", b.getAttribute(attr) === String(val)); });
+  }
+  document.querySelectorAll("[data-scene]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var s = b.getAttribute("data-scene");
+      auto = s === "auto"; mark("data-scene", s);
+      applyScene(auto ? 0 : +s);
+    });
+  });
+  document.querySelectorAll("[data-macs]").forEach(function (b) {
+    b.addEventListener("click", function () { macCount = +b.getAttribute("data-macs"); mark("data-macs", macCount); applyScene(sceneIx); });
+  });
+  document.getElementById("legend-btn").addEventListener("click", function () {
+    var l = document.getElementById("legend"); l.style.display = l.style.display === "block" ? "none" : "block";
+  });
+
+  addEventListener("resize", resize);
+  applyScene(0);
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -6,13 +6,10 @@
 <title>CampMemories.ai Server</title>
 <style>
   :root {
-    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1c1a; --muted: #6b6862; --line: #e4e1db;
-    --accent: #2f6f5e; --warn: #a3561c; --bad: #b3261e; --chip: #eef3f1;
-    color-scheme: light dark;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --card: #201f1d; --ink: #ecebe7; --muted: #a29f98; --line: #34322f;
-            --accent: #7cc4ae; --warn: #e0a06a; --bad: #f08a80; --chip: #26302d; }
+    /* The black theme shared with the mesh view (mesh.html) */
+    --bg: #04060b; --card: #0b1019; --ink: #e9edf5; --muted: #8b95a8; --line: #1d2534;
+    --accent: #7fe0a8; --warn: #f2b45a; --bad: #ff6b5e; --chip: #141c29;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink);
@@ -122,6 +119,7 @@
         <div class="sub" id="subtitle"></div>
       </div>
       <div style="display:flex; gap:8px">
+        <a class="quiet" href="/mesh" style="padding:9px 14px;border-radius:8px;border:1px solid var(--line);color:var(--muted);text-decoration:none">Mesh view</a>
         <a class="quiet" href="/live" style="padding:9px 14px;border-radius:8px;border:1px solid var(--line);color:var(--muted);text-decoration:none">Live status</a>
         <button class="quiet" id="scan-now">Scan now</button>
         <button class="quiet" id="sign-out">Forget token</button>
@@ -628,7 +626,7 @@
       meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") +
         (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
         (g.keywords && g.keywords.length ? " · only clips tagged " + g.keywords.map(function (k) { return "#" + tagToken(k); }).join(", ") : "") +
-        (g.run_on ? " · on " + g.run_on + " only" : "") + (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
+        (g.run_on ? " · on " + macName(g.run_on) + " only" : "") + (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
         " · queued " + fmtWhen(g.created);
       box.appendChild(meta);
       var vs = document.createElement("div"); vs.className = "variants";
@@ -649,7 +647,7 @@
           if (short) { where.className = "where warn"; }
         }
         else if (v.state === "review") { where.textContent = (v.reason || v.error || "") + " See Needs a look at the top."; where.className = "where warn"; }
-        else if (v.state === "running" && v.worker) { where.textContent = "on " + v.worker; }
+        else if (v.state === "running" && v.worker) { where.textContent = "on " + macName(v.worker); }
         else if (v.state === "queued" && v.error) { where.textContent = v.error; where.className = "where warn"; }
         row.appendChild(where);
         if (v.state === "running") {   // stuck? let another Mac have it (with Run on, the same Mac starts it again)
@@ -759,13 +757,15 @@
   }
 
   // --- the Macs that work for this server, and what each takes -----------------------------------
+  var macLabels = {};   // computer name -> the label the admin gave it (shown instead of the name)
+  function macName(n) { return (n && macLabels[n]) || n; }
   function renderRunOn(list) {   // the Run on choices: any Mac, or one that has reported in
     var sel = $("e-runon"), keep = sel.value;
     sel.textContent = "";
     var any = document.createElement("option"); any.value = ""; any.textContent = "Any Mac"; sel.appendChild(any);
     list.forEach(function (w) {
       var o = document.createElement("option"); o.value = w.name;
-      o.textContent = w.name + (w.online ? "" : " (offline)"); sel.appendChild(o);
+      o.textContent = macName(w.name) + (w.online ? "" : " (offline)"); sel.appendChild(o);
     });
     sel.value = list.some(function (w) { return w.name === keep; }) ? keep : "";
   }
@@ -773,6 +773,8 @@
   var serverCode = null;   // this server's code fingerprint (from /api/status)
 
   function renderWorkers(list) {
+    macLabels = {};
+    list.forEach(function (w) { if (w.label) { macLabels[w.name] = w.label; } });
     renderRunOn(list);
     var el = $("workers");
     el.textContent = "";
@@ -783,13 +785,14 @@
     list.forEach(function (w, i) {
       var row = document.createElement("div"); row.className = "row";
       if (i) { row.style.marginTop = "10px"; }
-      var a = document.createElement("span"); a.textContent = w.name; a.style.fontWeight = "600";
+      var a = document.createElement("span"); a.textContent = macName(w.name); a.style.fontWeight = "600";
       var b = document.createElement("span"); b.textContent = w.online ? "online" : "offline";
       b.className = w.online ? "ok" : "warn";
       row.appendChild(a); row.appendChild(b); el.appendChild(row);
       var m = w.machine || {}, info = [m.chip, m.memory_gb ? m.memory_gb + " GB" : ""].filter(Boolean).join(" · ");
       var t = w.takes || {};
       var lines = [];
+      if (w.label) { lines.push("Computer name: " + w.name); }
       if (info) { lines.push(info); }
       if (w.build) { lines.push("Build " + w.build); }
       if (w.models && w.models.length) {
@@ -805,6 +808,13 @@
       lines.forEach(function (l) {
         var s = document.createElement("div"); s.className = "sub"; s.textContent = l; el.appendChild(s);
       });
+      var rn = document.createElement("button"); rn.type = "button"; rn.className = "linkbtn"; rn.textContent = "Rename";
+      rn.style.marginRight = "12px";
+      rn.addEventListener("click", function () {
+        var v = prompt("Name to show for " + w.name + " (leave empty for its computer name):", w.label || "");
+        if (v !== null) { api("/api/workers/label", "POST", { worker: w.name, label: v }).then(refresh); }
+      });
+      el.appendChild(rn);
       if (!w.online) {   // a Mac that's gone for good: take it off the pages (it comes back if it reports again)
         var x = document.createElement("button"); x.type = "button"; x.className = "linkbtn"; x.textContent = "Forget";
         x.addEventListener("click", function () { api("/api/workers/forget", "POST", { worker: w.name }).then(refresh); });

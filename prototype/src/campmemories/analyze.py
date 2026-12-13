@@ -35,6 +35,25 @@ def ticks() -> int:
     return _ticks[0]
 
 
+# Which part of indexing is running: "proxy", "picture", "speech" or "describe". The worker sets a hook so the
+# live page (and its mesh view) can show what the PI is doing; on the command line nothing listens.
+_step_hook = [None]
+STEPS = {"proxy": "making the proxy", "picture": "reading pictures", "speech": "speech to text",
+         "describe": "describing shots"}
+
+
+def on_step(hook) -> None:
+    _step_hook[0] = hook
+
+
+def step(name: str) -> None:
+    if _step_hook[0] is not None:
+        try:
+            _step_hook[0](name)
+        except Exception:  # noqa: BLE001  a status report must never break indexing
+            pass
+
+
 def log(msg: str) -> None:
     tick()
     print(f"  · {msg}", flush=True)

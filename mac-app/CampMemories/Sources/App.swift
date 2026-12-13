@@ -74,7 +74,7 @@ struct MenuView: View {
             }
             .disabled(model.busy != nil)
             Button("Open server page") { model.open("/") }
-            Button("Open live page") { model.open("/live") }
+            Button("Open live page") { model.open("/mesh") }   // the mesh view; its Details link opens /live
             Button("Show the worker's log") { NSWorkspace.shared.open(Paths.log) }
         }
         Divider()
