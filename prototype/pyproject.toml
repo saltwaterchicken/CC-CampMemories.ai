@@ -28,7 +28,7 @@ vision = [
 campmemories = "campmemories.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pillow>=13.0.0"]  # pillow: the describing tests read frames as images; CI has no describe extra
 
 [build-system]
 requires = ["hatchling"]
