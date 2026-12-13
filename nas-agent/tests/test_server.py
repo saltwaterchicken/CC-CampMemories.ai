@@ -514,6 +514,15 @@ def test_live_status_reports_and_speed_test(env):
             assert code == 200 and b"CampMemories.ai Live" in page
         code, got = call("GET", vbase + "/api/live", token="")
         assert code == 200 and json.loads(got)["macs"][0]["name"] == "mac"
+        # Home Screen icon and manifest, on both ports, without a token.
+        for b in (base, vbase):
+            code, png = call("GET", b + "/apple-touch-icon.png", token="")
+            assert code == 200 and png.startswith(b"\x89PNG") and png[16:24] == (180).to_bytes(4, "big") * 2
+            code, got = call("GET", b + "/manifest.webmanifest", token="")
+            icons = json.loads(got)["icons"]
+            assert code == 200 and all(call("GET", b + i["src"], token="")[0] == 200 for i in icons)
+        code, page = call("GET", vbase + "/live", token="")
+        assert b'rel="apple-touch-icon"' in page and b'rel="manifest"' in page
         # ...and nothing else: no catalog, no queue, no writes, no speed test, even with the token.
         for path in ("/api/status", "/api/clips", "/api/jobs", "/api/speedtest", "/api/browse"):
             assert call("GET", vbase + path)[0] == 404

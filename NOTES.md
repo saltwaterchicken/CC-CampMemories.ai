@@ -336,6 +336,7 @@ It cut the top off 2 of 59 trial clips that had no timecode: a daytime shot in f
 - [x] Dark clips kept and given their share (2026-12-02). The user has not yet judged the reel.
 - [x] Server app for the NAS, tested here, not yet on a NAS (2026-12-02)
 - [x] Mac side of the queue: `sherpa worker` (2026-12-02), tested on the test NAS only
+- [x] Home Screen icon for the live page: apple-touch-icon, manifest, meta tags (2026-12-13). iOS caches icons: remove and re-add the shortcut after the NAS update.
 - [ ] Edit panel: edits from the whole pool as low-priority jobs
 - [ ] Pull request for `prototype-season-pool` (none open on 2026-12-02)
 
