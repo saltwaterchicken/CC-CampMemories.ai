@@ -57,7 +57,8 @@ GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
 POST /api/wake                            send Wake-on-LAN to every Mac now (CAMPMEMORIES_MAC_ADDRESS, comma-separated)
 
-The view-only port (CAMPMEMORIES_VIEW_PORT, off unless set) serves only /, /live, /health and /api/live, with no
+The view-only port (CAMPMEMORIES_VIEW_PORT, off unless set) serves only /, /live, /health, /api/live and the
+Home Screen icons and manifest, with no
 token, and listens on 127.0.0.1 unless CAMPMEMORIES_VIEW_HOST says otherwise. It is for a Cloudflare tunnel on the
 same NAS, published behind Cloudflare Access. Never publish it without Access in front.
 """
@@ -86,6 +87,18 @@ MAX_BODY = 256 * 1024 * 1024
 MAX_PROXY = 16 * 1024 ** 3
 STATUS_PAGE = (Path(__file__).parent / "static" / "index.html").read_bytes()
 LIVE_PAGE = (Path(__file__).parent / "static" / "live.html").read_bytes()
+# Home Screen icons and the web app manifest, so the live page saved to an iPhone or Android Home Screen
+# shows the app's icon. Public, no data: both ports serve them without a token.
+ICONS = {f"/{f.name}": ("image/png", f.read_bytes())
+         for f in sorted((Path(__file__).parent / "static" / "icons").glob("*.png"))}
+MANIFEST = json.dumps({
+    "name": "CampMemories.ai Live", "short_name": "CampMemories", "start_url": "/live", "scope": "/",
+    "display": "standalone", "background_color": "#163a32", "theme_color": "#2f6f5e",
+    "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+              {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+              {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+}).encode()
+ICONS["/manifest.webmanifest"] = ("application/manifest+json", MANIFEST)
 MAX_SPEEDTEST = 64 * 1024 * 1024
 MAX_REPORT = 32 * 1024
 FP = r"([0-9a-f]{24})"
@@ -589,10 +602,20 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
             self.end_headers()
             self.wfile.write(page)
 
+        def _send_asset(self, kind: str, data: bytes) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(data)
+
         def _do(self, method: str) -> None:
             url = urlparse(self.path)
             if method == "GET" and url.path == "/health":
                 return self._send(200, {"ok": True, "version": __version__})
+            if method == "GET" and url.path in ICONS:
+                return self._send_asset(*ICONS[url.path])
             if view_only:
                 self.close_connection = True
                 if method != "GET":
