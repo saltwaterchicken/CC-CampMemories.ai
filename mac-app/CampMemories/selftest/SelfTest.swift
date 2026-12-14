@@ -35,6 +35,14 @@ struct SelfTest {
         check(old?.server == "http://nas:8750" && old?.shares.first?.path == "" && old?.edits.name == "CampMemories Edits",
               "a settings file with missing fields still loads")
 
+        print("Worker state")
+        // launchctl print: the worker's own lines are one tab in; nested sections have their own "state" lines.
+        let lc = "ai.campmemories.worker = {\n\tactive count = 1\n\tstate = running\n\tlast exit code = (never exited)\n"
+            + "\tsockets = {\n\t\tstate = active\n\t}\n\tendpoints = {\n\t\tstate = active\n\t}\n\tjob state = running\n}\n"
+        let st = Worker.parseState(lc)
+        check(st.running && st.lastExit == "(never exited)", "a running worker reads as running (nested state lines ignored)")
+        check(!Worker.parseState("x = {\n\tstate = not running\n\tlast exit code = 1\n}\n").running, "a stopped worker reads as stopped")
+
         print("Server")
         let server = Server(base: Server.address(addr)!, token: token)
         let shares = (try? await server.check()) ?? []

@@ -133,12 +133,20 @@ enum Worker {
         }
         let out = col.take()
         guard rc == 0 else { return State() }
+        return parseState(out)
+    }
+
+    /// The worker's own lines only: launchctl indents them with one tab. Nested sections (its sockets and
+    /// endpoints) have their own "state = active" lines, two tabs in, which used to overwrite "running" and
+    /// made the menu say the worker wasn't running while it was.
+    static func parseState(_ out: String) -> State {
         var s = State(loaded: true)
-        for line in out.split(separator: "\n") {
+        var sawState = false, sawExit = false
+        for line in out.split(separator: "\n") where line.hasPrefix("\t") && !line.hasPrefix("\t\t") {
             let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2 else { continue }
-            if parts[0] == "state" { s.running = parts[1] == "running" }
-            if parts[0] == "last exit code" { s.lastExit = parts[1] }
+            if parts[0] == "state" && !sawState { s.running = parts[1] == "running"; sawState = true }
+            if parts[0] == "last exit code" && !sawExit { s.lastExit = parts[1]; sawExit = true }
         }
         return s
     }
