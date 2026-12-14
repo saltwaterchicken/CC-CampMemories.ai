@@ -25,6 +25,17 @@ struct Server {
 
     var host: String { base.host() ?? "" }
 
+    func post(_ path: String, _ body: [String: Any]) async throws {
+        var req = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: 8)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw ServerError(message: "The server said HTTP \(code).") }
+    }
+
     func get(_ path: String, auth: Bool = true) async throws -> [String: Any] {
         var req = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: 8)
         if auth { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
@@ -66,6 +77,8 @@ struct Server {
 /// What the live page knows about this Mac's worker.
 struct MacLive {
     var online = false
+    var paused = false      // paused from the mesh view
+    var holding = false     // ...with a job on hold, which the app freezes the worker on
     var status = ""
     var clip: String? = nil
     var stage: String? = nil
@@ -80,6 +93,8 @@ extension Server {
         let macs = d["macs"] as? [[String: Any]] ?? []
         if let mac = macs.first(where: { ($0["name"] as? String)?.lowercased() == worker.lowercased() }) {
             m.online = mac["online"] as? Bool ?? false
+            m.paused = mac["paused"] as? Bool ?? false
+            m.holding = mac["holding"] is NSNumber
             m.status = mac["status"] as? String ?? ""
             if let job = mac["job"] as? [String: Any] {
                 m.clip = job["clip"] as? String

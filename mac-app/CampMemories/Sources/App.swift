@@ -90,6 +90,9 @@ struct MenuView: View {
             }
             Text((model.missing.contains(model.config.edits.name) ? "⚠︎ " : "✓ ") + "Edits: " + model.config.edits.name)
             Divider()
+            if model.remotePaused {
+                Button("Resume (paused from the mesh view)") { Task { await model.resumeRemote() } }
+            }
             Button(model.config.paused ? "Resume the worker" : "Pause the worker") {
                 Task { await model.togglePause() }
             }

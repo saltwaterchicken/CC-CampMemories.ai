@@ -15,15 +15,18 @@ final class AppModel: ObservableObject {
     @Published var problems: [String] = []       // from the server's live page
     @Published var busy: String? = nil           // e.g. updating the worker
     @Published var updateLog: [String] = []
+    @Published var remotePaused = false          // paused from the mesh view (the server keeps it)
 
     private var timer: Timer?
     private var refreshing = false
     private var nextStartTry = Date.distantPast   // when to try starting a worker that isn't running again
+    private var nextEnd = Date.distantPast        // Stop and return to queue: end a busy worker at most once a minute
 
     var server: Server? { Server.address(config.server).map { Server(base: $0, token: token) } }
 
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+        // Every 5 s, so Pause on the mesh view takes hold within a few seconds
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.refresh() }
         }
         Task {
@@ -49,6 +52,26 @@ final class AppModel: ObservableObject {
 
         if let b = busy { return show(b, nil, icon: "arrow.triangle.2.circlepath") }
         if config.paused { return show("Paused", "The worker won't take jobs until you resume it.", icon: "pause.circle") }
+        // Paused from the mesh view (only an answer from the server changes this, so a dropped network never
+        // freezes or wakes the worker by itself).
+        if let live { remotePaused = live.paused }
+        if let live, live.paused {
+            if let pid = state.pid, state.running {
+                let frozen = await Worker.isFrozen(pid)
+                if live.holding {
+                    if !frozen { await Worker.freeze(pid) }
+                    return show("Paused from the mesh view", "Its job is on hold where it stopped; Resume carries on "
+                                + "from there.", icon: "pause.circle")
+                }
+                // No job on hold but the worker was on one: Stop and return to queue. End it to free everything.
+                if (frozen || ["indexing", "exporting"].contains(live.status)) && Date() >= nextEnd {
+                    nextEnd = Date().addingTimeInterval(60)
+                    await Worker.end(pid)
+                }
+            }
+            return show("Paused from the mesh view", "It takes no jobs until it's resumed.", icon: "pause.circle")
+        }
+        if live != nil, let pid = state.pid, state.running, await Worker.isFrozen(pid) { await Worker.thaw(pid) }
         // A worker that isn't running comes first: missing shares would otherwise hide it.
         if !state.running {
             // Not loaded at all (macOS refused to start it, e.g. with no network): try again every 2 minutes, so
@@ -137,6 +160,13 @@ final class AppModel: ObservableObject {
             show("Updating the worker failed", error.localizedDescription, icon: "exclamationmark.triangle.fill")
             return
         }
+        await refresh()
+    }
+
+    /// Resume after a pause from the mesh view.
+    func resumeRemote() async {
+        do { try await server?.post("/api/workers/pause", ["worker": config.workerName, "paused": false]) }
+        catch { show("Couldn't resume", error.localizedDescription, icon: "exclamationmark.triangle.fill"); return }
         await refresh()
     }
 

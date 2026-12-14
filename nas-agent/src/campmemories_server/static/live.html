@@ -221,7 +221,8 @@
     labels = {};
     d.macs.forEach(function (m) { if (m.label) { labels[m.name] = m.label; } });
     $("macs").innerHTML = d.macs.length ? d.macs.map(function (m) {
-      var st = !m.online ? status("off", "Offline") : m.status === "idle" ? status("good", "Connected, idle")
+      var st = m.paused ? status("warning", m.holding ? "Paused, job on hold" : "Paused")
+        : !m.online ? status("off", "Offline") : m.status === "idle" ? status("good", "Connected, idle")
         : status("good", "Connected, " + (m.status || "working"));
       var h = '<div class="row" style="align-items:center"><span style="color:var(--ink);font-weight:600">' + esc(macName(m.name)) +
         "</span>" + st + "</div>";

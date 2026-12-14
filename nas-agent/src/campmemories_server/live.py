@@ -122,12 +122,17 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
     workers = store.workers()
     reports = {w["name"]: w["report"] for w in workers}
     labels = store.labels()
+    paused, held = store.paused(), store.held_jobs()
     macs = []
     for w in workers:
         r = w["report"]
         online = t - w["last_seen"] <= ONLINE_S and r.get("status") != "stopped"
+        # Paused from the mesh view: "holding" says it has a job on hold, which the Mac app freezes the worker on.
+        # A frozen worker stops reporting, so a paused Mac with a job counts as connected while its app checks in.
+        p = w["name"] in paused
         macs.append({"name": w["name"], "label": labels.get(w["name"]), "online": online,
-                     "activity": activity(r.get("status"), r.get("job")) if online else None, "last_seen": w["last_seen"],
+                     "paused": p, "paused_at": paused.get(w["name"]), "holding": held.get(w["name"]) if p else None,
+                     "activity": activity(r.get("status"), r.get("job")) if online and not p else None, "last_seen": w["last_seen"],
                      "ago_s": round(t - w["last_seen"]), "status": r.get("status"), "job": r.get("job"),
                      "mac": r.get("mac") or {}, "link": r.get("link") or {}, "version": r.get("version"),
                      "build": r.get("build"), "server_code": r.get("server_code"), "models": r.get("models") or [],
@@ -151,7 +156,10 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
     if not macs:
         problems.append({"level": "warn", "text": "No Mac has reported in yet. Start the worker on the Mac."})
     for m in macs:
-        if not m["online"]:
+        if m["paused"]:
+            problems.append({"level": "warn", "text": f"{m['label'] or m['name']} is paused" + (
+                " with a job on hold." if m["holding"] else ". It takes no jobs until it's resumed.")})
+        elif not m["online"]:
             why = (f"stopped its worker {_ago(m['ago_s'])} ago" if m["status"] == "stopped"
                    else f"hasn't reported for {_ago(m['ago_s'])}")
             problems.append({"level": "bad" if counts["jobs"]["queued"] else "warn", "text": f"{m['label'] or m['name']} {why}."})

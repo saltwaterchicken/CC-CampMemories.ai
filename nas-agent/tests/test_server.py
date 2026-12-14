@@ -533,6 +533,7 @@ def test_live_status_reports_and_speed_test(env):
             assert call("GET", vbase + path)[0] == 404
         for method, path in (("POST", "/api/jobs/claim"), ("POST", "/api/workers/report"), ("POST", "/api/wake"),
                              ("POST", "/api/workers/forget"), ("POST", "/api/workers/label"),
+                             ("POST", "/api/workers/pause"), ("POST", "/api/workers/stop"),
                              ("PUT", "/api/speedtest"), ("POST", "/api/pool")):
             assert call(method, vbase + path, {"worker": "x"})[0] == 405
     finally:
@@ -1070,3 +1071,47 @@ def test_failures_get_a_plain_reason():
     assert "damaged" in plain_reason("ffmpeg: moov atom not found")
     assert plain_reason("Stalled 3 times (last on mac); held for a look").startswith("It stopped making progress")
     assert plain_reason("no usable moments") == "Something went wrong; the details are below."
+
+
+def test_pause_resume_and_stop_from_the_mesh_view(env):
+    """Pause keeps a Mac's job on hold for it (its app freezes the worker), however long; Resume carries on;
+    Stop and return to queue puts the job back for any Mac without counting the try."""
+    import time
+    footage, s, store, scan = env
+    for i in range(2):
+        make_clip(footage / f"p{i}.mov", color=["red", "blue"][i])
+    settle(scan)
+    scan.lib.add_to_pool("Footage", ["p0.mov", "p1.mov"], 20.0)
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    t = time.time()
+    claim = lambda w: app.handle("POST", "/api/jobs/claim", {}, {"worker": w})  # noqa: E731
+    job = claim("mini")["job"]
+    store.heartbeat(job["id"], "mini", s.lease_s, t, progress="a")
+    store.report_worker("mini", {"status": "indexing", "job": {"id": job["id"]}}, [], t)
+
+    app.handle("POST", "/api/workers/pause", {}, {"worker": "mini", "paused": True})
+    got = claim("mini")
+    assert got["job"] is None and got["paused"]                       # no new work while paused
+    (m,) = app.handle("GET", "/api/live", {}, None)["macs"]
+    assert m["paused"] and m["holding"] == job["id"] and m["activity"] is None
+    assert any("paused with a job on hold" in p["text"] for p in app.handle("GET", "/api/live", {}, None)["problems"])
+    # Frozen for an hour: no heartbeats. The job is neither taken for stale nor for stuck.
+    later = t + 3600
+    assert store.release_stalled(later, s.stall_s) == []
+    assert store.claim("studio", s.lease_s, later)["id"] != job["id"]  # studio gets the other clip, not mini's
+    app.handle("POST", "/api/workers/pause", {}, {"worker": "mini", "paused": False})
+    store.heartbeat(job["id"], "mini", s.lease_s, time.time(), progress="b")   # carries on where it was
+    assert not app.handle("GET", "/api/live", {}, None)["macs"][0]["paused"]
+
+    # Stop and return to queue: paused, the job back for any Mac, the try not counted
+    before = store.job(job["id"])["attempts"]
+    out = app.handle("POST", "/api/workers/stop", {}, {"worker": "mini"})
+    assert out["returned"] == [job["id"]]
+    j = store.job(job["id"])
+    assert j["state"] == "queued" and j["worker"] is None and j["attempts"] == before - 1
+    with pytest.raises(PermissionError):                              # the Mac drops it at its next heartbeat
+        store.heartbeat(job["id"], "mini", s.lease_s, time.time())
+    assert claim("mini")["job"] is None and claim("other")["job"]["id"] == job["id"]
+    assert app.handle("GET", "/api/status", {}, None)["workers"][0]["paused"]
+    with pytest.raises(Exception):
+        app.handle("POST", "/api/workers/pause", {}, {"worker": "mini", "paused": "yes"})

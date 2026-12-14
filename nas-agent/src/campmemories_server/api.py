@@ -11,6 +11,9 @@ POST /api/workers/report                  the Mac every 30 s: {"worker", "status
                                           "caps"}  (caps: what it can do, see matching.py)
 POST /api/workers/forget                  {"worker": name}  drop a Mac that's gone for good from the pages
 POST /api/workers/label                   {"worker": name, "label": "Office mini"}  the name people see; "" for its own
+POST /api/workers/pause                   {"worker": name, "paused": true|false}  the mesh view's Pause / Resume: a paused
+                                          Mac gets no jobs, and its app freezes the worker on the job it holds
+POST /api/workers/stop                    {"worker": name}  Stop and return to queue: pauses it, its job back to the queue
 GET  /api/speedtest?bytes=N               N bytes (up to 64 MB) for the Mac to time a download
 PUT  /api/speedtest                       the Mac sends up to 64 MB to time an upload; they are thrown away
 GET  /api/status                          counts, folders, last scan, wake settings, NAS hardware
@@ -186,6 +189,8 @@ class App:
             ("POST", re.compile(r"/api/workers/report"), self.report),
             ("POST", re.compile(r"/api/workers/forget"), self.forget_worker),
             ("POST", re.compile(r"/api/workers/label"), self.label_worker),
+            ("POST", re.compile(r"/api/workers/pause"), self.pause_worker),
+            ("POST", re.compile(r"/api/workers/stop"), self.stop_worker),
         ]
 
     def handle(self, method: str, path: str, query: dict, body: dict | None):
@@ -212,11 +217,12 @@ class App:
         """Each Mac that has reported in, and what work it takes, for the server page."""
         t = now()
         out = []
-        labels = self.store.labels()
+        labels, paused = self.store.labels(), self.store.paused()
         for w in self.store.workers():
             r = w["report"]
             caps = r.get("caps") or {}
             out.append({"name": w["name"], "label": labels.get(w["name"]), "last_seen": w["last_seen"], "status": r.get("status"),
+                        "paused": w["name"] in paused,
                         "online": t - w["last_seen"] <= ONLINE_S and r.get("status") != "stopped",
                         "machine": caps.get("machine") or {},
                         "build": r.get("build"), "server_code": r.get("server_code"), "models": r.get("models") or [],
@@ -308,6 +314,8 @@ class App:
 
         me = self._worker(body)
         self._sweep()
+        if me in self.store.paused():          # paused from the mesh view: nothing until it's resumed
+            return {"job": None, "lease_s": self.settings.lease_s, "paused": True}
 
         def others_can(row) -> bool:
             """Whether a connected Mac other than this one, and not one the job stalled on, could take it."""
@@ -368,9 +376,10 @@ class App:
         return {"ok": True}
 
     def _macs(self) -> list[dict]:
-        t = now()
+        t, paused = now(), self.store.paused()
         return [{"name": w["name"], "caps": w["report"].get("caps"),
-                 "online": t - w["last_seen"] <= ONLINE_S and w["report"].get("status") != "stopped"}
+                 "online": t - w["last_seen"] <= ONLINE_S and w["report"].get("status") != "stopped"
+                           and w["name"] not in paused}
                 for w in self.store.workers()]
 
     def complete(self, job_id, query, body):
@@ -585,6 +594,18 @@ class App:
             label = ""
         self.store.set_label(name, label, now())
         return {"ok": True, "label": label or None}
+
+    def pause_worker(self, query, body):
+        """The mesh view's Pause and Resume for a Mac."""
+        name, paused = self._worker(body), body.get("paused")
+        if not isinstance(paused, bool):
+            raise ApiError(400, "paused must be true or false")
+        self.store.set_paused(name, paused, now(), self.settings.lease_s)
+        return {"ok": True, "paused": paused}
+
+    def stop_worker(self, query, body):
+        """Stop and return to queue: the Mac is paused and the job it was on goes back for any Mac."""
+        return {"ok": True, "paused": True, "returned": self.store.stop_worker(self._worker(body), now())}
 
     def wake(self, query, body):
         if self.waker is None:

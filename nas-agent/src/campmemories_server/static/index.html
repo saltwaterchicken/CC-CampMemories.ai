@@ -794,8 +794,8 @@
       var row = document.createElement("div"); row.className = "row";
       if (i) { row.style.marginTop = "10px"; }
       var a = document.createElement("span"); a.textContent = macName(w.name); a.style.fontWeight = "600";
-      var b = document.createElement("span"); b.textContent = w.online ? "online" : "offline";
-      b.className = w.online ? "ok" : "warn";
+      var b = document.createElement("span"); b.textContent = w.paused ? "paused" : w.online ? "online" : "offline";
+      b.className = w.online && !w.paused ? "ok" : "warn";
       row.appendChild(a); row.appendChild(b); el.appendChild(row);
       var m = w.machine || {}, info = [m.chip, m.memory_gb ? m.memory_gb + " GB" : ""].filter(Boolean).join(" · ");
       var t = w.takes || {};

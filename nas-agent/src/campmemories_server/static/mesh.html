@@ -45,7 +45,9 @@
   #card { width: 240px; display: none; }
   #card h2 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
   #card .sub { color: var(--dim); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
-  #card .btns { display: flex; gap: 8px; margin-top: 12px; }
+  #card .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  #card .warnline { color: var(--warn); font-size: 12px; margin-top: 8px; }
+  canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   button, .btn { font: inherit; color: var(--ink); background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14);
     border-radius: 7px; padding: 6px 12px; cursor: pointer; text-decoration: none; }
   button:hover, .btn:hover { background: rgba(255,255,255,.12); }
@@ -69,6 +71,7 @@
     <a class="pill" id="health" href="/live" title="Open the live page"><span class="dot"></span><span>…</span></a>
     <a class="quiet" href="/live">Details</a>
     <a class="quiet" id="server-link" href="/#footage">Server page</a>
+    <a class="quiet" id="reset-layout" href="#" style="display:none" title="Put everything back where the page places it">Reset layout</a>
   </div>
 </div>
 <div id="stale">Can't reach the server; retrying…</div>
@@ -197,8 +200,26 @@
               health: 0, angle: 0, hx: W / 2, hy: H / 2 };
     macs.push(v); return v;
   }
+  // Places dragged by hand (long press, then drag): kept in this browser, as shares of the window, one set for a
+  // wide window and one for a tall one, so a vertical monitoring screen keeps its own arrangement.
+  var LAYOUT_KEY = "campmemories-layout", placed = {};
+  function shape() { return W >= H ? "wide" : "tall"; }
+  function loadPlaced() {
+    try { placed = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}") || {}; } catch (e) { placed = {}; }
+  }
+  function savePlaced() { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(placed)); } catch (e) { /* not kept */ } }
+  function placeOf(key) { var p = (placed[shape()] || {})[key]; return p ? [p[0] * W, p[1] * H] : null; }
+  function setPlace(key, x, y) {
+    var s = placed[shape()] = placed[shape()] || {};
+    s[key] = [clamp(x / W, 0.03, 0.97), clamp(y / H, 0.06, 0.94)];
+  }
+  loadPlaced();
+
   function layout() {
     nas.x = W / 2; nas.y = H / 2 + 6; nas.R = Math.min(W, H) * 0.17;
+    var np = placeOf("nas");
+    if (np) { nas.x = clamp(np[0], nas.R, W - nas.R); nas.y = clamp(np[1], 70 + nas.R, H - nas.R - 70); }
+    $("reset-layout").style.display = placed[shape()] && Object.keys(placed[shape()]).length ? "" : "none";
     var n = data.macs.length, dist = Math.min(W * 0.36, H * 0.38, 520);
     data.macs.forEach(function (m, k) {
       var v = macVisual(m);
@@ -207,6 +228,8 @@
       var mx = v.R * 1.9;
       v.hx = clamp(W / 2 + Math.cos(v.angle) * dist * 1.15, mx, W - mx);
       v.hy = clamp(H / 2 + Math.sin(v.angle) * dist * 0.78, 90 + v.R, H - 110 - v.R);
+      var mp = placeOf("mac:" + m.name);   // kept clear of the edges so its name and state stay readable
+      if (mp) { v.hx = clamp(mp[0], v.R * 1.4, W - v.R * 1.4); v.hy = clamp(mp[1], 80 + v.R, H - v.R - 70); }
     });
   }
   function pathPoint(v, t, lane) {
@@ -234,9 +257,10 @@
       var rt = pick(ml.rtt_ms, latest(lk.rtt_ms), 5);
       var read = !act ? 0 : act === "edit" ? 60 : pick(ml.read_MBps, latest(lk.read_MBps), 40);
       var up = !act ? 0 : /upload|sending/.test(stage) ? 70 : act === "edit" ? 30 : 12;
-      return { name: m.name, label: m.label, online: m.online, act: act, stageText: stage,
+      return { name: m.name, label: m.label, online: m.online || !!m.paused, paused: !!m.paused, holding: m.holding != null,
+               working: !!m.job, act: m.paused ? null : act, stageText: stage,
                read: read, up: up, mbps: pick(ml.down_mbps, latest(lk.down_mbps), 500), rt: rt,
-               slow: m.online && (rt > 60 || m.ago_s > 75) };
+               slow: m.online && !m.paused && (rt > 60 || m.ago_s > 75) };
     });
     macs = macs.filter(function (v) { return data.macs.some(function (m) { return m.name === v.name; }); });
     // a job that finished since the last look sends a flare home from its Mac
@@ -270,12 +294,16 @@
     $("server-link").style.display = data.viewOnly ? "none" : "";
     data.loaded = true;
     layout();
+    if (cardFor && cardMode === "info") {   // keep an open card current (Pause becomes Resume, and so on)
+      var cm = data.macs.filter(function (m) { return m.name === cardFor; })[0];
+      if (cm) { openCard(cm); } else { closeCard(); }
+    }
   }
 
   var lastOk = 0;
   function load() {
     var opts = token ? { headers: { Authorization: "Bearer " + token } } : {};
-    fetch("/api/live", opts).then(function (r) {
+    return fetch("/api/live", opts).then(function (r) {
       if (r.status === 401) { throw new Error("token"); }
       if (!r.ok) { throw new Error("HTTP " + r.status); }
       return r.json();
@@ -324,15 +352,16 @@
     // Macs ease toward their places; an offline Mac dims and drifts out
     data.macs.forEach(function (m) {
       v = macVisual(m);
-      v.alpha = lerp(v.alpha, m.online ? 1 : 0.22, dt * 1.5);
+      v.alpha = lerp(v.alpha, m.paused ? 0.45 : m.online ? 1 : 0.22, dt * 1.5);
       v.drift = lerp(v.drift, m.online ? 0 : 1, dt * 0.6);
       var out = 1 + v.drift * 0.18;
       v.x = W / 2 + (v.hx - W / 2) * out + Math.sin(t * 0.3 + v.angle * 3) * 6;
       v.y = H / 2 + (v.hy - H / 2) * out + Math.cos(t * 0.25 + v.angle * 2) * 6;
       v.health = lerp(v.health, m.slow ? 1 : 0, dt * 2);
-      v.mesh.glow = lerp(v.mesh.glow, m.online ? (m.act ? 1 : 0.35) : 0.1, dt * 2);
-      v.mesh.rot += v.mesh.spin * dt * (m.act ? 2.2 : 1);
-      if (m.online && !reduce) {
+      v.mesh.glow = lerp(v.mesh.glow, m.paused ? 0.05 : m.online ? (m.act ? 1 : 0.35) : 0.1, dt * 2);
+      v.mesh.rot += m.paused || v === dragging ? 0 : v.mesh.spin * dt * (m.act ? 2.2 : 1);
+      if (v === dragging) { glowAt(v.x, v.y, v.R * 2, [150, 190, 255], 0.12); }
+      if (m.online && !m.paused && !reduce) {
         v.emitOut += dt * (m.read > 0 ? 6 + m.read * 0.6 : 0.3);
         v.emitIn += dt * (m.up > 0 ? 5 + m.up * 0.5 : 0.3);
         var speed = 0.18 + clamp(m.mbps / 1000, 0.05, 1) * 0.5;
@@ -360,6 +389,7 @@
     nas.mesh.fill = lerp(nas.mesh.fill, 0.35 + 0.65 * (data.pool.clips ? data.pool.indexed / data.pool.clips : 1), dt * 0.5);
     nas.mesh.rot += nas.mesh.spin * dt;
     glowAt(nas.x, nas.y, nas.R * 1.3, [120, 150, 210], 0.16 + nas.mesh.glow * 0.08);
+    if (dragging === nas) { glowAt(nas.x, nas.y, nas.R * 1.6, [150, 190, 255], 0.12); }
     nas.mesh.project(nas.x, nas.y, nas.R, t, reduce ? 0 : 1);
     nas.mesh.draw(WHITE, 1, nas.R, null);
 
@@ -388,7 +418,7 @@
       var act = m.online ? m.act : null, scale = act === "edit" ? 0.82 + 0.04 * Math.sin(t * 3) : 1;
       var col = mix(act === "edit" ? [235, 240, 255] : WHITE, AMBER, v.health * 0.7);
       glowAt(v.x, v.y, v.R * 1.6, act === "edit" ? [170, 190, 255] : [110, 140, 200], (0.05 + v.mesh.glow * 0.12) * v.alpha);
-      v.mesh.project(v.x, v.y, v.R * scale, t, reduce ? 0 : 1);
+      v.mesh.project(v.x, v.y, v.R * scale, t, reduce || m.paused ? 0 : 1);
       var band = (t * 0.9) % 2 - 1;
       var fn = act === "speech" ? function (p) { return Math.max(0, Math.sin(t * 3 - p.y * 5)) * 0.8; }
              : act === "picture" ? function (p) { return Math.sin(t * 7 * p.tw + p.ph * 3) > 0.85 ? 1 : 0; }
@@ -400,8 +430,8 @@
       ctx.fillStyle = rgba([233, 237, 245], 0.9 * Math.max(v.alpha, 0.5));
       ctx.fillText(shown(m), v.x, v.y + v.R + 26);
       ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
-      var st = !m.online ? "offline" : m.slow ? "slow link · " + Math.round(m.rt) + " ms" : act ? (STAGE[act] || m.stageText || "working") : "idle";
-      ctx.fillStyle = !m.online ? "rgba(139,149,168,.7)" : m.slow ? "rgba(242,180,90,.9)" : "rgba(139,149,168,.9)";
+      var st = m.paused ? (m.holding ? "paused · job on hold" : "paused") : !m.online ? "offline" : m.slow ? "slow link · " + Math.round(m.rt) + " ms" : act ? (STAGE[act] || m.stageText || "working") : "idle";
+      ctx.fillStyle = m.paused ? "rgba(160,180,230,.9)" : !m.online ? "rgba(139,149,168,.7)" : m.slow ? "rgba(242,180,90,.9)" : "rgba(139,149,168,.9)";
       ctx.fillText(st, v.x, v.y + v.R + 43);
     });
 
@@ -431,7 +461,7 @@
       if (Math.hypot(x - v.x, y - v.y) < v.R * 1.3) { return { label: shown(m), mac: m }; }
     }
     if (Math.hypot(x - nas.x, y - nas.y) < nas.R * 1.1) {
-      return { label: data.viewOnly ? "NAS: open the details" : "NAS: the pool and the catalog", go: serverOr("/#footage") };
+      return { label: data.viewOnly ? "NAS: open the details" : "NAS: the pool and the catalog", go: serverOr("/#footage"), nas: true };
     }
     for (k = 0; k < data.macs.length; k++) {
       v = macVisual(data.macs[k]);
@@ -444,25 +474,93 @@
     }
     return null;
   }
-  var tip = $("tip");
+  var tip = $("tip"), hoverT = null, leaveT = null;
+  // Closing by moving away applies only to the plain card, never to a form (Rename, Stop) the viewer is using.
+  function leaveSoon() { clearTimeout(leaveT); leaveT = setTimeout(function () { if (cardMode === "info") { closeCard(); } }, 600); }
+  // Hovering a Mac opens its card (Details, Rename, Pause...); it stays while the pointer is on the Mac or the card.
   cv.addEventListener("mousemove", function (e) {
+    if (dragging) { return; }
     var h = hit(e.clientX, e.clientY);
-    cv.style.cursor = h ? "pointer" : "default"; tip.style.opacity = h ? 1 : 0;
-    if (h) { tip.textContent = h.label; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+    cv.style.cursor = h ? "pointer" : "default";
+    tip.style.opacity = h && !h.mac ? 1 : 0;
+    if (h && !h.mac) { tip.textContent = h.label; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+    if (h && h.mac) {
+      clearTimeout(leaveT);
+      if (cardFor !== h.mac.name && cardMode !== "form") {
+        clearTimeout(hoverT); var m = h.mac; hoverT = setTimeout(function () { openCard(m); }, 250);
+      }
+    } else {
+      clearTimeout(hoverT);
+      if (cardFor) { leaveSoon(); }
+    }
   });
+  var suppressClick = false;
   cv.addEventListener("click", function (e) {
+    if (suppressClick) { suppressClick = false; return; }
     var h = hit(e.clientX, e.clientY);
     if (!h) { closeCard(); return; }
     if (h.go) { location.href = h.go; return; }
-    openCard(h.mac, e.clientX, e.clientY);
+    openCard(h.mac);   // a tap on a touch screen
   });
 
-  // A Mac's card: what it is, Details, and (with the token) Rename
-  var card = $("card"), cardFor = null;
-  function closeCard() { card.style.display = "none"; cardFor = null; }
-  function openCard(m, x, y) {
-    cardFor = m.name;
-    var st = !m.online ? "Offline" : m.slow ? "Slow link (" + Math.round(m.rt) + " ms)" : m.act ? "Working: " + (STAGE[m.act] || m.stageText) : "Idle";
+  // Long press (about half a second) on the NAS or a Mac, then drag it: for fitting a tall or odd-shaped screen.
+  var press = null, dragging = null;
+  cv.addEventListener("pointerdown", function (e) {
+    var h = hit(e.clientX, e.clientY), target = h && h.mac ? macVisual(h.mac) : h && h.nas ? nas : null;
+    if (!target) { return; }
+    press = { x: e.clientX, y: e.clientY, target: target, key: h.mac ? "mac:" + h.mac.name : "nas", id: e.pointerId,
+              timer: setTimeout(function () {
+                if (!press) { return; }
+                dragging = press.target; clearTimeout(hoverT); closeCard(); tip.style.opacity = 0;
+                cv.style.cursor = "grabbing";
+                try { cv.setPointerCapture(press.id); } catch (err) { /* fine without */ }
+              }, 450) };
+  });
+  cv.addEventListener("pointermove", function (e) {
+    if (!press) { return; }
+    if (!dragging) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(press.timer); press = null; }
+      return;
+    }
+    setPlace(press.key, e.clientX, e.clientY);
+    layout();
+  });
+  function endPress() {
+    if (!press) { return; }
+    clearTimeout(press.timer);
+    if (dragging) { savePlaced(); suppressClick = true; dragging = null; cv.style.cursor = "default"; layout(); }
+    press = null;
+  }
+  cv.addEventListener("pointerup", endPress);
+  cv.addEventListener("pointercancel", endPress);
+  $("reset-layout").addEventListener("click", function (e) {
+    e.preventDefault(); delete placed[shape()]; savePlaced(); layout();
+  });
+
+  // A Mac's card: what it is, Details, and with the token Rename, Pause or Resume, and Stop and return to queue
+  var card = $("card"), cardFor = null, cardMode = null;
+  card.addEventListener("mouseenter", function () { clearTimeout(leaveT); });
+  card.addEventListener("mouseleave", leaveSoon);
+  function closeCard() { card.style.display = "none"; cardFor = null; cardMode = null; }
+  function placeCard(m) {
+    var v = macVisual(m), x = v.x + v.R * 1.3 + 8;
+    if (x + 260 > W) { x = v.x - v.R * 1.3 - 258; }
+    card.style.left = clamp(x, 10, W - 260) + "px"; card.style.top = clamp(v.y - 60, 70, H - 220) + "px";
+  }
+  function post(path, body) {
+    return fetch(path, { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+                         body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (b) { if (!r.ok) { throw new Error(b.error || "HTTP " + r.status); } return b; }); });
+  }
+  function act(btns, label, fn) {
+    var b = document.createElement("button"); b.type = "button"; b.textContent = label;
+    b.addEventListener("click", fn); btns.appendChild(b); return b;
+  }
+  function openCard(m) {
+    var fresh = cardFor !== m.name || cardMode !== "info";
+    cardFor = m.name; cardMode = "info";
+    var st = m.paused ? (m.holding ? "Paused, with its job on hold" : "Paused: it takes no jobs")
+      : !m.online ? "Offline" : m.slow ? "Slow link (" + Math.round(m.rt) + " ms)" : m.act ? "Working: " + (STAGE[m.act] || m.stageText) : "Idle";
     card.innerHTML = "";
     var h = document.createElement("h2"); h.textContent = shown(m); card.appendChild(h);
     if (m.label) { var cn = document.createElement("div"); cn.className = "sub"; cn.textContent = "Computer name: " + m.name; card.appendChild(cn); }
@@ -470,15 +568,43 @@
     var btns = document.createElement("div"); btns.className = "btns";
     var det = document.createElement("a"); det.className = "btn"; det.textContent = "Details";
     det.href = "/live#mac-" + encodeURIComponent(m.name); btns.appendChild(det);
+    var err = document.createElement("div"); err.className = "err";
     if (!data.viewOnly) {
-      var rn = document.createElement("button"); rn.type = "button"; rn.textContent = "Rename";
-      rn.addEventListener("click", function () { renameForm(m); }); btns.appendChild(rn);
+      act(btns, "Rename", function () { renameForm(m); });
+      act(btns, m.paused ? "Resume" : "Pause", function () {
+        post("/api/workers/pause", { worker: m.name, paused: !m.paused }).then(load)
+          .catch(function (x) { err.textContent = "Didn't work: " + x.message; });
+      });
+      if (m.holding || (m.working && !m.paused)) { act(btns, "Stop and return to queue", function () { stopForm(m); }); }
     }
-    card.appendChild(btns);
+    card.appendChild(btns); card.appendChild(err);
+    if (m.paused && m.holding) {
+      var w = document.createElement("div"); w.className = "warnline";
+      w.textContent = "Frozen where it was: Resume carries on. Its memory stays in use until then.";
+      card.appendChild(w);
+    }
     card.style.display = "block";
-    card.style.left = clamp(x + 16, 10, W - 260) + "px"; card.style.top = clamp(y - 20, 70, H - 180) + "px";
+    if (fresh) { placeCard(m); }
+  }
+  function stopForm(m) {
+    cardMode = "form";
+    card.innerHTML = "";
+    var h = document.createElement("h2"); h.textContent = "Stop " + shown(m) + "?"; card.appendChild(h);
+    var t = document.createElement("div"); t.className = "sub";
+    t.textContent = "Its job goes back to the queue for any Mac, and the work done on it so far is lost. " +
+                    shown(m) + " stays paused until you resume it.";
+    card.appendChild(t);
+    var err = document.createElement("div"); err.className = "err";
+    var btns = document.createElement("div"); btns.className = "btns";
+    act(btns, "Stop and return to queue", function () {
+      post("/api/workers/stop", { worker: m.name }).then(function () { cardMode = "info"; return load(); })
+        .catch(function (x) { err.textContent = "Didn't work: " + x.message; });
+    });
+    act(btns, "Cancel", function () { cardMode = "info"; openCard(m); });
+    card.appendChild(btns); card.appendChild(err);
   }
   function renameForm(m) {
+    cardMode = "form";
     card.innerHTML = "";
     var h = document.createElement("h2"); h.textContent = "Rename " + shown(m); card.appendChild(h);
     var hint = document.createElement("div"); hint.className = "sub";
@@ -498,12 +624,16 @@
       fetch("/api/workers/label", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
                                     body: JSON.stringify({ worker: m.name, label: inp.value }) })
         .then(function (r) { return r.json().then(function (b) { if (!r.ok) { throw new Error(b.error || "HTTP " + r.status); } }); })
-        .then(function () { closeCard(); load(); })
+        .then(function () { cardMode = "info"; return load(); })
         .catch(function (x) { err.textContent = "Not saved: " + x.message; });
     });
     inp.focus(); inp.select();
   }
   addEventListener("keydown", function (e) { if (e.key === "Escape") { closeCard(); } });
+  document.addEventListener("click", function (e) {   // a click outside the card and the canvas closes it
+    // (a button the card just replaced is no longer on the page: that click was inside the card)
+    if (cardFor && e.target.isConnected && !card.contains(e.target) && e.target !== cv) { closeCard(); }
+  });
 
   addEventListener("resize", resize);
   resize();

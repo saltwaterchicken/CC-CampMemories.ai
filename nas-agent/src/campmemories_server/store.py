@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS workers (name TEXT PRIMARY KEY, report TEXT, first_se
 CREATE TABLE IF NOT EXISTS speeds (at REAL, worker TEXT, kind TEXT, value REAL);
 -- A name the admin gave a Mac (by its computer name). Kept when the Mac is forgotten, so it comes back named.
 CREATE TABLE IF NOT EXISTS labels (name TEXT PRIMARY KEY, label TEXT, updated REAL);
+-- Macs paused from the mesh view: they get no jobs, and a job one holds waits for it (the Mac app freezes the worker).
+CREATE TABLE IF NOT EXISTS paused (name TEXT PRIMARY KEY, at REAL);
 CREATE INDEX IF NOT EXISTS speeds_at ON speeds(at);
 """
 
@@ -390,7 +392,9 @@ class Store:
             return True
 
         with self.write() as db:
-            q = ("SELECT * FROM jobs WHERE (state='queued' OR (state='running' AND lease_until<?)) "
+            # A job held by a paused Mac isn't stale: its worker is frozen on purpose and carries on at Resume.
+            q = ("SELECT * FROM jobs WHERE (state='queued' OR (state='running' AND lease_until<? "
+                 "AND worker NOT IN (SELECT name FROM paused))) "
                  "AND NOT (kind='edit' AND EXISTS (SELECT 1 FROM jobs o WHERE o.kind='edit' AND o.id<>jobs.id "
                  "AND o.state='running' AND o.lease_until>=? "
                  "AND json_extract(o.params,'$.group')=json_extract(jobs.params,'$.group')))")
@@ -459,7 +463,8 @@ class Store:
         out = []
         with self.write() as db:
             for row in db.execute("SELECT * FROM jobs WHERE state='running' AND progress_at IS NOT NULL "
-                                  "AND progress_at < ? AND lease_until >= ?", (now - stall_s, now)).fetchall():
+                                  "AND progress_at < ? AND lease_until >= ? AND worker NOT IN (SELECT name FROM paused)",
+                                  (now - stall_s, now)).fetchall():
                 why = f"No progress on {row['worker']} for {round(stall_s / 60)} min, so it went to another Mac"
                 state = self._give_back(db, row, why, now, max_stalls)
                 if state == "review":
@@ -603,6 +608,35 @@ class Store:
                 db.execute("INSERT OR REPLACE INTO labels VALUES (?, ?, ?)", (name, label, now))
             else:
                 db.execute("DELETE FROM labels WHERE name=?", (name,))
+
+    def set_paused(self, name: str, paused: bool, now: float, lease_s: float) -> None:
+        """Pause a Mac from the mesh view, or resume it. At Resume, a job it held gets a fresh lease and progress
+        clock, so it isn't taken for stale or stuck because of the time it sat frozen."""
+        with self.write() as db:
+            if paused:
+                db.execute("INSERT OR IGNORE INTO paused VALUES (?, ?)", (name, now))
+            else:
+                db.execute("DELETE FROM paused WHERE name=?", (name,))
+                db.execute("UPDATE jobs SET lease_until=?, progress_at=CASE WHEN progress_at IS NULL THEN NULL ELSE ? END "
+                           "WHERE state='running' AND worker=?", (now + lease_s, now, name))
+
+    def paused(self) -> dict[str, float]:
+        return {r["name"]: r["at"] for r in self.read("SELECT name, at FROM paused")}
+
+    def stop_worker(self, name: str, now: float) -> list[int]:
+        """Stop and return to queue: pause the Mac and put the jobs it holds back in the queue for any Mac. The
+        try doesn't count against the job. The Mac drops them at its next heartbeat (409)."""
+        with self.write() as db:
+            db.execute("INSERT OR IGNORE INTO paused VALUES (?, ?)", (name, now))
+            ids = [r["id"] for r in db.execute("SELECT id FROM jobs WHERE state='running' AND worker=?", (name,))]
+            db.execute("UPDATE jobs SET state='queued', worker=NULL, lease_until=NULL, progress=NULL, progress_at=NULL, "
+                       "attempts=MAX(attempts-1, 0), error=?, updated=? WHERE state='running' AND worker=?",
+                       (f"Stopped on {name} from the mesh view and returned to the queue", now, name))
+            return ids
+
+    def held_jobs(self) -> dict[str, int]:
+        """The running job each Mac holds, by Mac."""
+        return {r["worker"]: r["id"] for r in self.read("SELECT worker, id FROM jobs WHERE state='running'")}
 
     def labels(self) -> dict[str, str]:
         return {r["name"]: r["label"] for r in self.read("SELECT name, label FROM labels")}

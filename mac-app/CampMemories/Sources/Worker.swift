@@ -124,6 +124,7 @@ enum Worker {
         var loaded = false
         var running = false
         var lastExit: String? = nil
+        var pid: Int32? = nil
     }
 
     static func state() async -> State {
@@ -147,8 +148,43 @@ enum Worker {
             guard parts.count == 2 else { continue }
             if parts[0] == "state" && !sawState { s.running = parts[1] == "running"; sawState = true }
             if parts[0] == "last exit code" && !sawExit { s.lastExit = parts[1]; sawExit = true }
+            if parts[0] == "pid" && s.pid == nil { s.pid = Int32(parts[1]) }
         }
         return s
+    }
+
+    // MARK: Pause from the mesh view
+
+    /// The worker and every process under it (ffmpeg and the like), parent first.
+    static func tree(_ pid: Int32) async -> [Int32] {
+        var out = [pid], i = 0
+        while i < out.count && out.count < 200 {
+            let col = Collect()
+            _ = await Run.run(URL(fileURLWithPath: "/usr/bin/pgrep"), ["-P", String(out[i])]) { col.add($0) }
+            out += col.take().split(separator: "\n").compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+            i += 1
+        }
+        return out
+    }
+
+    /// Whether the worker is frozen (stopped by a signal): ps shows its state starting with T.
+    static func isFrozen(_ pid: Int32) async -> Bool {
+        let col = Collect()
+        _ = await Run.run(URL(fileURLWithPath: "/bin/ps"), ["-o", "stat=", "-p", String(pid)]) { col.add($0) }
+        return col.take().trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("T")
+    }
+
+    /// Paused with a job: freeze the worker where it is. CPU and GPU go idle at once; the memory it holds stays
+    /// until it's resumed or stopped. The server keeps the job for this Mac meanwhile.
+    static func freeze(_ pid: Int32) async { for p in await tree(pid) { kill(p, SIGSTOP) } }
+
+    static func thaw(_ pid: Int32) async { for p in await tree(pid).reversed() { kill(p, SIGCONT) } }
+
+    /// Stop and return to queue: the server has already put the job back, so end the worker and everything under
+    /// it, which frees its memory too. launchd starts it again; paused, it takes nothing.
+    static func end(_ pid: Int32) async {
+        let all = await tree(pid)
+        for p in all.reversed() { kill(p, SIGKILL) }
     }
 
     /// Pausing stops the worker now (a job it had goes back to the queue) and keeps it from starting at login
