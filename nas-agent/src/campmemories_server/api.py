@@ -57,8 +57,10 @@ GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: key
                                            one job per variant; every video's A runs before any B, and one variant
                                            of a video at a time. Claimed edit jobs carry their clips (with a drone
                                            flag) and "earlier": the moments finished variants used.
-GET  /api/settings                        {"drone_default"}
-POST /api/settings                        {"drone_default": {"unit", "value"} or null}
+GET  /api/settings                        {"drone_default", "ntfy", "licence_key"}
+POST /api/settings                        {"drone_default": {"unit", "value"} or null, "ntfy": {server, topic, events},
+                                           "licence_key": "CI1-..." or ""}
+POST /api/notify/test                     send a test alert to the ntfy topic now
 PUT  /api/music?name=song.mp3             a music track for edits, raw bytes (up to 300 MB) -> {"id"}
 GET  /api/music/<id>                      the track, for the Mac
 GET  /api/problems                        files that couldn't be read
@@ -84,7 +86,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import API_VERSION, __version__, code_id, matching
+from . import API_VERSION, __version__, code_id, matching, notify
 from .library import LibraryError
 from .live import ONLINE_S, job_title, live_view, plain_reason
 from .store import JOB_STATES, SPEED_KINDS, now
@@ -188,6 +190,7 @@ class App:
             ("GET", re.compile(r"/api/settings"), self.settings_get),
             ("GET", re.compile(r"/api/keywords"), self.keywords),
             ("POST", re.compile(r"/api/settings"), self.settings_set),
+            ("POST", re.compile(r"/api/notify/test"), self.notify_test),
             ("POST", re.compile(r"/api/workers/report"), self.report),
             ("POST", re.compile(r"/api/workers/forget"), self.forget_worker),
             ("POST", re.compile(r"/api/workers/label"), self.label_worker),
@@ -430,12 +433,38 @@ class App:
         return {"unit": unit, "value": value}
 
     def settings_get(self, query, body):
-        return {"drone_default": self.store.get_meta("drone_default", DRONE_DEFAULT)}
+        return {"drone_default": self.store.get_meta("drone_default", DRONE_DEFAULT),
+                "ntfy": notify.settings_of(self.store),
+                # Kept here for every Mac; each Mac's app checks it (an Ed25519 signature) itself
+                "licence_key": self.store.get_meta("licence_key", None)}
 
     def settings_set(self, query, body):
         if "drone_default" in body:
             self.store.set_meta("drone_default", self._drone_max(body["drone_default"]))
+        if "ntfy" in body:
+            if not isinstance(body["ntfy"], dict):
+                raise ApiError(400, "ntfy is {server, topic, events}")
+            try:
+                self.store.set_meta("ntfy", notify.clean(body["ntfy"], notify.settings_of(self.store)))
+            except ValueError as e:
+                raise ApiError(400, str(e)) from None
+        if "licence_key" in body:
+            key = "".join(str(body["licence_key"] or "").split())
+            if len(key) > 2000:
+                raise ApiError(400, "that licence key is too long")
+            self.store.set_meta("licence_key", key or None)
         return self.settings_get(query, {})
+
+    def notify_test(self, query, body):
+        """Settings window → Send a test: sends one alert now and says if it went."""
+        cfg = notify.settings_of(self.store)
+        if not cfg["topic"]:
+            raise ApiError(400, "Set a topic first.")
+        try:
+            notify.send(cfg, "CampMemories.ai test", "Alerts from your NAS reach this phone.", tags="tada")
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(502, f"ntfy didn't take it: {e}") from None
+        return {"ok": True}
 
     def add_edit(self, query, body):
         """One video for tonight: one edit job per variant. Variant A of every video runs before any B."""

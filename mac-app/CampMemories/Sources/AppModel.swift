@@ -16,11 +16,13 @@ final class AppModel: ObservableObject {
     @Published var busy: String? = nil           // e.g. updating the worker
     @Published var updateLog: [String] = []
     @Published var remotePaused = false          // paused from the mesh view (the server keeps it)
+    @Published var licence: License.Status = .missing   // the key kept on the NAS, checked on this Mac
 
     private var timer: Timer?
     private var refreshing = false
     private var nextStartTry = Date.distantPast   // when to try starting a worker that isn't running again
     private var nextEnd = Date.distantPast        // Stop and return to queue: end a busy worker at most once a minute
+    private var nextLicence = Date.distantPast    // the licence key on the NAS: read once a minute
 
     var server: Server? { Server.address(config.server).map { Server(base: $0, token: token) } }
 
@@ -33,6 +35,14 @@ final class AppModel: ObservableObject {
             if config.isSetUp && config.installed != Paths.bundleStamp { await update() }
             await refresh()
         }
+    }
+
+    // MARK: - Licence
+
+    /// Reads the key kept on the NAS and checks it here. An unreachable NAS keeps what was last known.
+    func refreshLicence() async {
+        guard let server, let s = try? await server.get("/api/settings") else { return }
+        licence = License.check(s["licence_key"] as? String, lastSeen: License.lastSeen())
     }
 
     // MARK: - Refresh
@@ -49,6 +59,7 @@ final class AppModel: ObservableObject {
         let state = await Worker.state()
         let live = try? await server?.live(worker: config.workerName)
         problems = live?.problems ?? []
+        if Date() >= nextLicence { nextLicence = Date().addingTimeInterval(60); await refreshLicence() }
 
         if let b = busy { return show(b, nil, icon: "arrow.triangle.2.circlepath") }
         if config.paused { return show("Paused", "The worker won't take jobs until you resume it.", icon: "pause.circle") }

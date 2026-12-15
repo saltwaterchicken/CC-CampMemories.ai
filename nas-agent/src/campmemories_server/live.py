@@ -233,6 +233,7 @@ def _ago(s: float) -> str:
 def _videos(store) -> dict:
     """The mesh view's Videos: counts, and the latest finished videos (their posters are at
     /api/videos/<id>/poster.jpg, with the token)."""
-    v = store.videos()
-    v["recent"] = [{"id": r["id"], "title": job_title(r), "at": r["at"], "poster": r["poster"]} for r in v["recent"]]
+    v, labels = store.videos(), store.labels()
+    v["recent"] = [{"id": r["id"], "title": job_title(r), "at": r["at"], "poster": r["poster"],
+                    "mac": labels.get(r["worker"]) or r["worker"]} for r in v["recent"]]
     return v

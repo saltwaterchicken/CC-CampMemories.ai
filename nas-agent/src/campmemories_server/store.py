@@ -660,7 +660,8 @@ class Store:
                          "LEFT JOIN posters p ON p.job=j.id WHERE j.kind='edit' AND j.state='done' "
                          "ORDER BY j.updated DESC LIMIT ?", (recent,))
         return {"made": n.get("done", 0), "making": n.get("running", 0), "queued": n.get("queued", 0),
-                "recent": [{"id": r["id"], "params": r["params"], "at": r["updated"], "poster": bool(r["poster"])}
+                "recent": [{"id": r["id"], "params": r["params"], "worker": r["worker"], "at": r["updated"],
+                            "poster": bool(r["poster"])}
                            for r in rows]}
 
     def labels(self) -> dict[str, str]:

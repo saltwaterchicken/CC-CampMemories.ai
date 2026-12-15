@@ -2,6 +2,7 @@
 // the live status, and a full worker install in test mode (everything in a scratch folder; nothing is started).
 // Run it with selftest.sh, not directly.
 
+import CryptoKit
 import Foundation
 
 @main @MainActor
@@ -29,6 +30,8 @@ struct SelfTest {
         check(Server.address("") == nil, "empty is refused")
         let s = Server(base: Server.address("nas.local")!, token: "")
         check(s.smbURL(share: "CampMemories Edits") == "smb://nas.local/CampMemories%20Edits", "share URL is encoded")
+
+        licenceChecks()
 
         print("Settings")
         let old = try? JSONDecoder().decode(AppConfig.self, from: Data(#"{"server":"http://nas:8750","shares":[{"name":"F"}]}"#.utf8))
@@ -101,4 +104,38 @@ final class Lines: @unchecked Sendable {
     private let lock = NSLock()
     func add(_ s: String) { lock.lock(); lines.append(s); lock.unlock() }
     var all: [String] { lock.lock(); defer { lock.unlock() }; return lines }
+}
+
+extension SelfTest {
+    /// Licence keys: made here with a throwaway keypair, checked the way the app checks the real ones.
+    static func licenceChecks() {
+        print("Licence keys")
+        let priv = Curve25519.Signing.PrivateKey()
+        let pub = priv.publicKey.rawRepresentation.base64EncodedString()
+        func make(_ expires: String) -> String {
+            let enc = JSONEncoder()
+            enc.outputFormatting = .sortedKeys
+            let data = try! enc.encode(License.Payload(email: "director@camp.example", issued: "2026-01-01", expires: expires, v: 1))
+            func b64(_ d: Data) -> String {
+                d.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+                    .replacingOccurrences(of: "=", with: "")
+            }
+            return License.prefix + b64(data) + "." + b64(try! priv.signature(for: data))
+        }
+        let now = License.day("2026-12-14")!
+        let key = make("2027-08-31")
+        check(License.check(key, now: now, publicKey: pub).license?.email == "director@camp.example"
+              && License.check(key, now: now, publicKey: pub).isValid, "a signed key is valid")
+        let broken = String(key.prefix(30)) + "\n  " + String(key.dropFirst(30))
+        check(License.check(broken, now: now, publicKey: pub).isValid, "line breaks from email are ignored")
+        check(License.check(key, now: now).isValid == false, "a key signed by another key pair is refused")
+        check(License.check(make("2026-12-01"), now: now, publicKey: pub) == .expired(License.check(make("2026-12-01"),
+              now: License.day("2026-11-01")!, publicKey: pub).license!), "an old key has run out")
+        if case .clockTurnedBack = License.check(key, now: now, lastSeen: License.day("2027-01-10")!, publicKey: pub) {
+            check(true, "a clock turned back is caught")
+        } else { check(false, "a clock turned back is caught") }
+        check(License.check(nil) == .missing && License.check("  ") == .missing, "no key is missing")
+        if case .invalid = License.check("ABC-123") { check(true, "a non-key is refused") } else { check(false, "a non-key is refused") }
+        check(License.check(make("2027-08-31"), now: now, publicKey: pub).license?.daysLeft(at: now) == 261, "days left count today")
+    }
 }

@@ -25,15 +25,22 @@ struct Server {
 
     var host: String { base.host() ?? "" }
 
-    func post(_ path: String, _ body: [String: Any]) async throws {
-        var req = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: 8)
+    /// Sends JSON and returns the answer. A refusal comes back as the server's own words ("Set a topic first.").
+    @discardableResult
+    func post(_ path: String, _ body: [String: Any], timeout: TimeInterval = 8) async throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw ServerError(message: "The server said HTTP \(code).") }
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard code == 200 else {
+            throw ServerError(message: (obj["error"] as? String).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                                       ?? "The server said HTTP \(code).")
+        }
+        return obj
     }
 
     func get(_ path: String, auth: Bool = true) async throws -> [String: Any] {

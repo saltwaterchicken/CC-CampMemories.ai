@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from campmemories_server import matching, sidecar
-from campmemories_server.api import App, make_server
+from campmemories_server.api import ApiError, App, make_server
 from campmemories_server.library import Library, LibraryError
 from campmemories_server.media import fingerprint
 from campmemories_server.scan import Scanner
@@ -691,7 +691,7 @@ def test_drone_limit_default_and_claim(env):
     settle(scan)
     app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
     store.pool_add("Footage", [""], 0.0)
-    assert app.settings_get({}, {}) == {"drone_default": {"unit": "pct", "value": 20.0}}
+    assert app.settings_get({}, {})["drone_default"] == {"unit": "pct", "value": 20.0}
     app.add_edit({}, {"title": "Default", "length": 30})
     assert app.settings_set({}, {"drone_default": {"unit": "min", "value": 1.5}})["drone_default"]["unit"] == "min"
     app.add_edit({}, {"title": "Saved default", "length": 30})
@@ -1157,3 +1157,22 @@ def test_finished_videos_and_their_posters_for_the_mesh(env):
             assert e.value.code == code
     finally:
         srv.shutdown()
+
+
+def test_settings_keep_ntfy_and_the_licence_key(env):
+    footage, s, store, scan = env
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    got = app.handle("GET", "/api/settings", {}, None)
+    assert got["ntfy"]["topic"] == "" and got["licence_key"] is None
+    got = app.handle("POST", "/api/settings", {}, {"ntfy": {"topic": "camp-x", "events": {"night": True}},
+                                                   "licence_key": " CI1-abc.\n def "})
+    assert got["ntfy"]["topic"] == "camp-x" and got["ntfy"]["events"]["night"] and got["licence_key"] == "CI1-abc.def"
+    assert app.handle("POST", "/api/settings", {}, {"licence_key": ""})["licence_key"] is None
+    for bad in ({"ntfy": {"topic": "no spaces"}}, {"ntfy": "x"}):
+        with pytest.raises(ApiError) as e:
+            app.handle("POST", "/api/settings", {}, bad)
+        assert e.value.status == 400
+    app.handle("POST", "/api/settings", {}, {"ntfy": {"topic": ""}})
+    with pytest.raises(ApiError) as e:
+        app.handle("POST", "/api/notify/test", {}, {})
+    assert e.value.status == 400

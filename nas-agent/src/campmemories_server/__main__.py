@@ -10,6 +10,7 @@ from datetime import datetime
 
 from . import __version__
 from .api import App, make_server
+from .notify import Notifier
 from .hardware import capabilities
 from .library import Library
 from .scan import Scanner
@@ -36,6 +37,7 @@ class Service:
         self.caps = capabilities()
         waker = self.wake if settings.mac_address else None
         self.app = App(self.store, settings, self.scan_now.set, self.status_extra, waker, self.library)
+        self.notifier = Notifier(self.store)
 
     def status_extra(self) -> dict:
         s = self.settings
@@ -100,11 +102,20 @@ class Service:
             else:
                 log.info("wake time: no jobs waiting, letting the Mac sleep")
 
+    def notify_loop(self) -> None:
+        """Phone alerts (ntfy): every 20 s, what changed since the last look. Nothing is sent while no topic is set."""
+        while not self.stop.wait(20):
+            try:
+                self.notifier.check(self.app.live({}, {}))
+            except Exception:  # noqa: BLE001 - alerts never stop the server
+                log.exception("alert check failed")
+
     def run(self) -> None:
         srv = make_server(self.app, self.token, port=self.settings.port)
         servers = [srv]
         threads = [threading.Thread(target=self.scan_loop, daemon=True, name="scan"),
                    threading.Thread(target=self.wake_loop, daemon=True, name="wake"),
+                   threading.Thread(target=self.notify_loop, daemon=True, name="alerts"),
                    threading.Thread(target=srv.serve_forever, daemon=True, name="http")]
         if self.settings.view_port:
             view = make_server(self.app, self.token, self.settings.view_host, self.settings.view_port, view_only=True)

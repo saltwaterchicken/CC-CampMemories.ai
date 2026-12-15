@@ -80,7 +80,7 @@ struct MenuView: View {
     var showSetup: () -> Void
 
     var body: some View {
-        Button("About CC CampMemories.ai") { About.show() }
+        Button("About CC CampMemories.ai") { About.show(model: model) }
         Divider()
         Text(model.headline)
         if let d = model.detail { Text(d) }
@@ -104,6 +104,7 @@ struct MenuView: View {
         }
         Divider()
         Button("Setup…", action: showSetup)
+        Button("Settings…") { SettingsWindow.show(model: model) }
         Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.setLoginItem($0) }))
         Text("Build " + Paths.build)
         Divider()

@@ -292,6 +292,7 @@ The prompt and description are saved with each video, but they don't steer the c
 **The menu:**
 - **Pause the worker / Resume the worker:** pausing stops it at once. A job it had goes back to the queue within 10 minutes, for any Mac.
 - **Open page** (the mesh view, which links to the server page and live page), **Show the worker's log**.
+- **Settings…**: the licence key (entered once, kept on the NAS for every Mac) and phone alerts through ntfy (the NAS sends them; subscribe to the topic in the ntfy iPhone app).
 - **Setup…:** change the server, shares, edits folder or name, then **Save and restart the worker**.
 - **Quit:** the worker keeps running. Only the menu, and remounting the shares, stop.
 

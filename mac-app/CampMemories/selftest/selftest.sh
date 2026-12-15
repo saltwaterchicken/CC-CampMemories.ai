@@ -18,7 +18,7 @@ t="$work/CC CampMemories.ai.app"
 echo "Compiling the self-test…"
 swiftc -swift-version 6 -parse-as-library -target arm64-apple-macos14 \
   -o "$t/Contents/MacOS/selftest" "$here/Sources/Config.swift" "$here/Sources/Server.swift" \
-  "$here/Sources/Worker.swift" "$here/selftest/SelfTest.swift" -framework NetFS
+  "$here/Sources/Worker.swift" "$here/Sources/License.swift" "$here/selftest/SelfTest.swift" -framework NetFS
 mkdir -p "$work/root" "$work/edits"
 CAMPMEMORIES_APP_ROOT="$work/root" SELFTEST_SERVER="$1" SELFTEST_TOKEN_FILE="$2" SELFTEST_FOOTAGE="$3" \
   SELFTEST_EDITS="$work/edits" "$t/Contents/MacOS/selftest"

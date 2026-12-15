@@ -32,7 +32,7 @@ enum About {
 
     private static var window: NSWindow?
 
-    static func show() {
+    static func show(model: AppModel) {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 480),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -40,7 +40,7 @@ enum About {
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             w.level = .floating          // a menu bar app has no Dock icon to bring it back, so it stays on top
-            let v = NSHostingView(rootView: AboutView())
+            let v = NSHostingView(rootView: AboutView(model: model))
             w.contentView = v
             w.setContentSize(v.fittingSize)
             w.center()
@@ -52,6 +52,7 @@ enum About {
 }
 
 struct AboutView: View {
+    @ObservedObject var model: AppModel
     @State private var clicks: [Date] = []
 
     var body: some View {
@@ -64,7 +65,7 @@ struct AboutView: View {
                 .accessibilityLabel("CampMemories.ai logo")
             Text(About.aboutName).font(.system(size: 14, weight: .bold))
             Text("Version \(About.version)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            Text("Not licensed yet").font(.caption).foregroundStyle(.secondary)
+            Text(model.licence.summary).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 .padding(.bottom, 6)
 
             Text(About.company).font(.caption.bold())

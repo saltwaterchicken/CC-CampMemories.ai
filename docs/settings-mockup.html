@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC CampMemories.ai Settings (mock-up)</title>
+<!-- A mock-up of the Mac app's Settings window (menu bar → Settings…). Made-up data; nothing is saved or sent. -->
+<style>
+  /* The black theme shared with the mesh view, live page and server page */
+  :root {
+    color-scheme: dark;
+    --bg: #04060b; --win: #070a11; --pane: #0b1019; --line: #1d2534; --ink: #e9edf5; --dim: #8b95a8;
+    --accent: #6aa8ff; --green: #6aa8ff; --amber: #f2b45a; --field: #04060b; --tabsel: rgba(106,168,255,.13);
+  }
+  body { margin: 0; min-height: 100vh; background: var(--bg); font: 13px -apple-system, BlinkMacSystemFont, sans-serif; color: var(--ink);
+         display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 40px 16px; box-sizing: border-box; }
+  .win { width: 520px; max-width: 100%; background: var(--win); border-radius: 11px; box-shadow: 0 20px 70px rgba(0,0,0,.7), 0 0 0 1px var(--line); overflow: hidden; }
+  .titlebar { position: relative; height: 28px; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px; }
+  .lights { position: absolute; left: 12px; top: 8px; display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .tabs { display: flex; justify-content: center; gap: 4px; padding: 2px 0 10px; border-bottom: 1px solid var(--line); }
+  .tab { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 12px 5px; border-radius: 7px; border: 0;
+         background: none; color: var(--dim); font: inherit; font-size: 11px; cursor: pointer; min-width: 74px; }
+  .tab svg { width: 24px; height: 24px; }
+  .tab[aria-selected="true"] { background: var(--tabsel); color: var(--accent); }
+  .tab.later { opacity: .45; cursor: default; }
+  .body { padding: 20px 26px 24px; }
+  .group { background: var(--pane); border-radius: 9px; box-shadow: 0 0 0 1px var(--line); padding: 4px 14px; margin-bottom: 14px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row label.k { width: 92px; color: var(--ink); flex: none; }
+  .row .v { flex: 1; min-width: 0; }
+  .sub { color: var(--dim); font-size: 11.5px; line-height: 1.4; }
+  h3 { font-size: 13px; margin: 0 0 6px 2px; }
+  input[type=text], textarea { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 8px; width: 100%; box-sizing: border-box; outline: none; }
+  input[type=text]:focus, textarea:focus { box-shadow: 0 0 0 3px rgba(106,168,255,.3); border-color: var(--accent); }
+  textarea { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; height: 58px; resize: none; }
+  button.b { font: inherit; color: var(--ink); background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); border-radius: 7px;
+             padding: 4px 12px; cursor: pointer; white-space: nowrap; }
+  button.b:hover { background: rgba(255,255,255,.12); }
+  button.b.primary { background: var(--accent); color: #04060b; border-color: transparent; font-weight: 600; }
+  .check { display: flex; gap: 9px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .check:last-child { border-bottom: 0; }
+  .check input { margin: 2px 0 0; accent-color: var(--accent); }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .remind { background: rgba(242,180,90,.12); border: 1px solid rgba(242,180,90,.3); border-radius: 8px; padding: 9px 12px; margin-bottom: 14px; display: flex; gap: 10px; align-items: center; }
+  .hidden { display: none; }
+  .note { margin-top: 18px; max-width: 520px; color: var(--dim); font-size: 12px; line-height: 1.5; }
+  .note b { color: var(--ink); }
+  .mock { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .mock button { font: inherit; font-size: 11.5px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--pane); color: var(--ink); cursor: pointer; }
+  .mock button.on { border-color: var(--accent); color: var(--accent); }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #0b1019; border: 1px solid var(--line); color: #fff; padding: 8px 14px;
+           border-radius: 8px; font-size: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .phone { margin-top: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; display: flex; gap: 10px; align-items: center; }
+  .phone .pic { width: 64px; height: 36px; border-radius: 4px; background: linear-gradient(135deg,#1b2547,#8a4a8f 55%,#f2a35a); flex: none; }
+  .phone b { display: block; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="win" role="dialog" aria-label="Settings">
+  <div class="titlebar">
+    <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+    <span id="title">Licence</span>
+  </div>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="licence" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8 20 3m-3 3 2.5 2.5M14.5 8.5 17 11"/></svg>
+      Licence</button>
+    <button class="tab" role="tab" data-tab="notify" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+      Notifications</button>
+    <button class="tab later" role="tab" aria-disabled="true" title="Later: Setup could move in here, with a wizard for first-time setup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+      Setup (later)</button>
+  </div>
+
+  <!-- Licence -->
+  <div class="body" id="licence">
+    <div class="remind hidden" id="remind">
+      <span style="color:var(--amber)">⚠︎</span><div style="flex:1"><b>Your licence runs out in 9 days.</b><div class="sub">Ask Capture Camp Media for a new key, then press Enter New Key.</div></div>
+    </div>
+
+    <div id="lic-on">
+      <div class="group">
+        <div class="row"><label class="k">Status</label><div class="v"><span class="badge"><span class="dot" style="background:var(--green)"></span>Licensed</span></div></div>
+        <div class="row"><label class="k">Licensed to</label><div class="v">director@camp.example</div></div>
+        <div class="row"><label class="k">Runs until</label><div class="v" id="until">August 31, 2027 <span class="sub">(260 days left)</span></div></div>
+        <div class="row"><label class="k">Kept on</label><div class="v">the NAS <span class="sub">— every Mac reads it from there</span></div></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end"><button class="b" id="newkey">Enter New Key…</button></div>
+    </div>
+
+    <div id="lic-off" class="hidden">
+      <div class="group">
+        <div class="row"><label class="k">Status</label><div class="v"><span class="badge"><span class="dot" style="background:var(--dim)"></span>Not licensed yet</span></div></div>
+      </div>
+      <h3>Licence key</h3>
+      <textarea id="key" placeholder="CI1-…  Paste the whole key from the email."></textarea>
+      <div class="sub" style="margin:6px 2px 12px">The same key works for CC Media Sherpa and CC Frame Puller. It's saved on the NAS, so you enter it once
+        for every Mac. Each Mac checks it itself, offline.</div>
+      <div id="keyerr" class="sub hidden" style="color:#ff6b5e;margin:-4px 2px 10px">That isn't a key: keys start with CI1-.</div>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button class="b hidden" id="cancelkey">Cancel</button><button class="b primary" id="activate">Activate</button></div>
+    </div>
+  </div>
+
+  <!-- Notifications -->
+  <div class="body hidden" id="notify">
+    <h3>Phone and Watch alerts (ntfy)</h3>
+    <div class="group">
+      <div class="row"><label class="k" for="srv">Server</label><div class="v"><input type="text" id="srv" value="https://ntfy.sh"></div></div>
+      <div class="row"><label class="k" for="topic">Topic</label>
+        <div class="v" style="display:flex;gap:8px"><input type="text" id="topic" value="campmemories-4f9a1c07d2e8b6a35c19e0f4"><button class="b" id="newtopic">New topic</button></div></div>
+      <div class="row"><div class="sub" style="flex:1">Subscribe to this topic in the ntfy app on your iPhone. Anyone who knows it can read the alerts, so keep it
+        long. The NAS sends them, so you hear about every Mac. Empty topic: alerts are off.</div><button class="b" id="test">Send a test</button></div>
+    </div>
+
+    <h3>Send an alert when…</h3>
+    <div class="group">
+      <label class="check"><input type="checkbox" checked><div><b>A video is finished</b><div class="sub">Its name, the Mac that made it, and its poster as the picture.</div></div></label>
+      <label class="check"><input type="checkbox" checked><div><b>Indexing is complete and caught up</b><div class="sub">Sent when the pool is fully indexed again, but only after more than 25 clips were waiting, so a few
+        new clips don't set it off.</div></div></label>
+      <label class="check"><input type="checkbox" checked><div><b>Something needs a look</b><div class="sub">A job failed twice and waits for you on the server page.</div></div></label>
+      <label class="check"><input type="checkbox" checked><div><b>A Mac went offline or stopped</b><div class="sub">Only while there's work waiting that it could have done.</div></div></label>
+      <label class="check"><input type="checkbox"><div><b>The night's work is done</b><div class="sub">The queue is empty: how many videos were made and clips indexed.</div></div></label>
+    </div>
+    <div class="sub" style="margin:0 2px">How "A video is finished" looks on the phone:</div>
+    <div class="phone"><div class="pic"></div><div><b>Video finished: Lake Day (B)</b><span class="sub">Made on Office mini in 6 min · 60 s, 18 clips</span></div></div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mock-up only.</b> Opens from the menu bar's <b>Settings…</b>; it stays on top until closed. Made-up data; nothing is saved or sent.
+  <div class="mock"><span>Licence:</span>
+    <button data-lic="on" class="on">Licensed</button><button data-lic="soon">Runs out soon</button><button data-lic="off">Not licensed</button></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  function $(id) { return document.getElementById(id); }
+  function toast(t) { var e = $("toast"); e.textContent = t; e.style.opacity = 1; clearTimeout(e._t); e._t = setTimeout(function () { e.style.opacity = 0; }, 2200); }
+  document.querySelectorAll(".tab[data-tab]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll(".tab[data-tab]").forEach(function (o) { o.setAttribute("aria-selected", o === b ? "true" : "false"); });
+      $("licence").classList.toggle("hidden", b.dataset.tab !== "licence");
+      $("notify").classList.toggle("hidden", b.dataset.tab !== "notify");
+      $("title").textContent = b.textContent.trim();
+    });
+  });
+  function lic(state, editing) {
+    $("lic-on").classList.toggle("hidden", state === "off" || editing);
+    $("lic-off").classList.toggle("hidden", !(state === "off" || editing));
+    $("cancelkey").classList.toggle("hidden", !editing);
+    $("remind").classList.toggle("hidden", state !== "soon");
+    $("until").innerHTML = state === "soon" ? 'December 23, 2026 <span class="sub">(9 days left)</span>' : 'August 31, 2027 <span class="sub">(260 days left)</span>';
+    $("keyerr").classList.add("hidden");
+    document.querySelectorAll("[data-lic]").forEach(function (b) { b.classList.toggle("on", b.dataset.lic === state); });
+    current = state;
+  }
+  var current = "on";
+  document.querySelectorAll("[data-lic]").forEach(function (b) { b.addEventListener("click", function () { lic(b.dataset.lic); }); });
+  $("newkey").addEventListener("click", function () { lic(current, true); $("key").focus(); });
+  $("cancelkey").addEventListener("click", function () { lic(current); });
+  $("activate").addEventListener("click", function () {
+    var k = $("key").value.replace(/\s/g, "");
+    if (!/^CI1-/i.test(k)) { $("keyerr").classList.remove("hidden"); return; }
+    $("key").value = ""; lic("on"); toast("Licence saved on the NAS. Every Mac picks it up within a minute.");
+  });
+  $("newtopic").addEventListener("click", function () {
+    var h = ""; for (var i = 0; i < 24; i++) { h += "0123456789abcdef"[Math.floor(Math.random() * 16)]; }
+    $("topic").value = "campmemories-" + h; toast("New topic: subscribe to it in the ntfy app again.");
+  });
+  $("test").addEventListener("click", function () { toast("The NAS sent a test alert to the topic (pretend)."); });
+})();
+</script>
+</body>
+</html>
