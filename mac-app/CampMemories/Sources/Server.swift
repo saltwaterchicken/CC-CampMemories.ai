@@ -8,12 +8,15 @@ struct ServerError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+// On the main actor: its answers are plain dictionaries (not Sendable), and every caller is a window or the
+// app's model, so they never cross to another thread. (Older Swift, as in CI, refuses that crossing.)
+@MainActor
 struct Server {
     let base: URL
     let token: String
 
     /// "nas.local", "192.168.1.20:8750" or a full http:// address; port 8750 unless one is given.
-    static func address(_ text: String) -> URL? {
+    nonisolated static func address(_ text: String) -> URL? {
         var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty { return nil }
         if !t.contains("://") { t = "http://" + t }
