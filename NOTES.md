@@ -5,6 +5,7 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+- **One blue accent everywhere (2026-12-14):** the server, live and mesh pages' green is now the Settings blue (#6aa8ff), and the Setup window has the black theme with the same blue (About still follows the Mac's light or dark mode).
 - **Two tweaks (2026-12-14):** the menu bar always shows the CC mark (no more "!" for problems; they're listed in the menu), and the server page's Macs are now squarish cards in a grid at the bottom of both views, left to right, instead of a long column at the top.
 
 - **Mac app extras (asked for 2026-12-14; About first):**

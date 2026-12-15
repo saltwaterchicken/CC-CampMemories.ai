@@ -45,7 +45,7 @@ struct SetupView: View {
                         .keyboardShortcut(.defaultAction)
                         .disabled(address.isEmpty || token.isEmpty || checking || installing)
                 }
-                if let message { Text(message).foregroundStyle(connected == nil ? .red : .secondary) }
+                if let message { Text(message).foregroundStyle(connected == nil ? Theme.red : Theme.dim) }
             } header: {
                 Text("1. The server on the NAS")
             }
@@ -54,7 +54,7 @@ struct SetupView: View {
                 if connected == nil {
                     Text("Connect to the server first.").foregroundStyle(.secondary)
                 } else if shares.isEmpty {
-                    Text("The server doesn't watch any shares yet. Add one in its compose.yaml.").foregroundStyle(.red)
+                    Text("The server doesn't watch any shares yet. Add one in its compose.yaml.").foregroundStyle(Theme.red)
                 }
                 ForEach($shares) { $share in
                     PlaceRow(place: $share, server: connected, chooseNote: "Choose where the \(share.name) share "
@@ -81,13 +81,13 @@ struct SetupView: View {
             Section {
                 TextField("This Mac's name on the server", text: $name)
                 if Paths.hasBundledFFmpeg {
-                    Label("ffmpeg included", systemImage: "checkmark.circle").foregroundStyle(.green)
+                    Label("ffmpeg included", systemImage: "checkmark.circle").foregroundStyle(Theme.accent)
                 } else if ffmpegFound {
-                    Label("ffmpeg found", systemImage: "checkmark.circle").foregroundStyle(.green)
+                    Label("ffmpeg found", systemImage: "checkmark.circle").foregroundStyle(Theme.accent)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("ffmpeg isn't installed. In Terminal (with Homebrew from brew.sh):",
-                              systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                              systemImage: "exclamationmark.triangle").foregroundStyle(Theme.amber)
                         HStack {
                             Text("brew install ffmpeg").font(.system(.body, design: .monospaced)).textSelection(.enabled)
                             Button("Copy") {
@@ -133,7 +133,7 @@ struct SetupView: View {
                 }
                 if done {
                     Label("The worker is running. It shows in the menu bar; you can close this window.",
-                          systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                          systemImage: "checkmark.circle.fill").foregroundStyle(Theme.accent)
                 }
             } header: {
                 Text("5. Install")
@@ -143,6 +143,11 @@ struct SetupView: View {
             }
         }
         .formStyle(.grouped)
+        // The black theme of the mesh view, live page and Settings, with their blue accent
+        .scrollContentBackground(.hidden)
+        .background(Theme.win)
+        .tint(Theme.accent)
+        .environment(\.colorScheme, .dark)
         .frame(minWidth: 600, minHeight: 640)
         .task { if !address.isEmpty && !token.isEmpty { await connect() } }
     }
@@ -224,11 +229,11 @@ struct PlaceRow: View {
                 if place.path.isEmpty {
                     Text("Not on this Mac yet").foregroundStyle(.secondary)
                 } else if FileManager.default.fileExists(atPath: place.path) {
-                    Label(place.path, systemImage: "checkmark.circle").foregroundStyle(.green).lineLimit(1)
+                    Label(place.path, systemImage: "checkmark.circle").foregroundStyle(Theme.accent).lineLimit(1)
                         .truncationMode(.middle)
                 } else {
                     Label("\(place.path) (not mounted now)", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(Theme.amber).lineLimit(1).truncationMode(.middle)
                 }
             }
             HStack {
@@ -237,7 +242,7 @@ struct PlaceRow: View {
                 Button("Choose folder…", action: choose)
                 if mounting { ProgressView().controlSize(.small) }
             }
-            if let error { Text(error).foregroundStyle(.red).font(.callout) }
+            if let error { Text(error).foregroundStyle(Theme.red).font(.callout) }
         }
     }
 

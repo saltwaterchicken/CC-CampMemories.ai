@@ -39,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 760),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.title = "CC CampMemories.ai Setup"
+            w.appearance = NSAppearance(named: .darkAqua)   // the app's black theme, whatever the Mac's own setting
+            w.backgroundColor = NSColor(Theme.win)
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: SetupView(model: model) { [weak w] in w?.close() })
             w.center()
