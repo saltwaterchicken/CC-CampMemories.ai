@@ -29,6 +29,11 @@
   .sub { color: var(--muted); font-size: 13px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 20px 0; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  /* The Macs: one squarish card each, filled left to right, at the bottom of both views */
+  .macgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 4px; }
+  .mac { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-height: 190px;
+         display: flex; flex-direction: column; gap: 3px; }
+  .mac .acts { margin-top: auto; padding-top: 10px; }
   .big { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
   .row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 2px 0; }
   .row span:last-child { font-variant-numeric: tabular-nums; }
@@ -159,7 +164,6 @@
         <div class="row"><span>Needs a look</span><span id="q-review">–</span></div>
       </div>
       <div class="card"><h2>Last scan</h2><div class="big" id="scan-when">–</div><div class="sub" id="scan-sub"></div></div>
-      <div class="card"><h2>Macs</h2><div id="workers"></div><div id="wake" style="margin-top:8px"></div></div>
     </div>
 
     <div id="view-videos" hidden>
@@ -260,6 +264,12 @@
       <div id="nas" class="sub"></div>
     </section>
     </div>
+
+    <section class="card" id="macs-card" style="margin-top:20px">
+      <h2>Macs</h2>
+      <div id="workers" class="macgrid"></div>
+      <div id="wake" style="margin-top:12px"></div>
+    </section>
   </div>
 </main>
 
@@ -790,13 +800,13 @@
       var e = document.createElement("div"); e.className = "sub";
       e.textContent = "No Mac has reported in yet."; el.appendChild(e); return;
     }
-    list.forEach(function (w, i) {
+    list.forEach(function (w) {
+      var box = document.createElement("div"); box.className = "mac"; el.appendChild(box);
       var row = document.createElement("div"); row.className = "row";
-      if (i) { row.style.marginTop = "10px"; }
       var a = document.createElement("span"); a.textContent = macName(w.name); a.style.fontWeight = "600";
       var b = document.createElement("span"); b.textContent = w.paused ? "paused" : w.online ? "online" : "offline";
       b.className = w.online && !w.paused ? "ok" : "warn";
-      row.appendChild(a); row.appendChild(b); el.appendChild(row);
+      row.appendChild(a); row.appendChild(b); box.appendChild(row);
       var m = w.machine || {}, info = [m.chip, m.memory_gb ? m.memory_gb + " GB" : ""].filter(Boolean).join(" · ");
       var t = w.takes || {};
       var lines = [];
@@ -814,19 +824,20 @@
         t.no.forEach(function (x) { lines.push("No " + x.work + ": needs " + x.needs); });
       }
       lines.forEach(function (l) {
-        var s = document.createElement("div"); s.className = "sub"; s.textContent = l; el.appendChild(s);
+        var s = document.createElement("div"); s.className = "sub"; s.textContent = l; box.appendChild(s);
       });
       var rn = document.createElement("button"); rn.type = "button"; rn.className = "linkbtn"; rn.textContent = "Rename";
       rn.style.marginRight = "12px";
+      var acts = document.createElement("div"); acts.className = "acts"; box.appendChild(acts);
       rn.addEventListener("click", function () {
         var v = prompt("Name to show for " + w.name + " (leave empty for its computer name):", w.label || "");
         if (v !== null) { api("/api/workers/label", "POST", { worker: w.name, label: v }).then(refresh); }
       });
-      el.appendChild(rn);
+      acts.appendChild(rn);
       if (!w.online) {   // a Mac that's gone for good: take it off the pages (it comes back if it reports again)
         var x = document.createElement("button"); x.type = "button"; x.className = "linkbtn"; x.textContent = "Forget";
         x.addEventListener("click", function () { api("/api/workers/forget", "POST", { worker: w.name }).then(refresh); });
-        el.appendChild(x);
+        acts.appendChild(x);
       }
     });
   }
