@@ -737,14 +737,30 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
         rp = out_dir / "report.md"
         rp.write_text("\n".join(brief) + "\n\n" + rp.read_text())
         report.working(job["id"], label, "sending results", "exporting")
+        mp4 = next((f for f in made["files"] if f.endswith(".mp4")), None)
         server.call("POST", f"/api/jobs/{job['id']}/complete", {"worker": worker, "results": {"edit": {
             "version": EDIT_RESULT_VERSION,
+            "poster": poster_jpeg(out_dir / mp4, made["length"]) if mp4 else None,
             "data": {"folder": str(folder), "files": made["files"], "length": made["length"],
                      "clips": len(made["clips"]), "sources": made["sources"], "missing": len(missing),
                      "restored": restored, "reused": reused,
                      "uses": [[c["fp"], round(c["src_in"], 3), round(c["src_out"], 3)] for c in made["clips"]]}}}})
     A.log(f"edit saved in {out_dir}")
     return label
+
+
+def poster_jpeg(video: Path, length: float, width: int = 320) -> str | None:
+    """A small still from a finished video for the mesh view's Videos cluster: one frame a third of the way in,
+    320 px wide, as base64 JPEG (about 15 to 30 KB). None if it can't be made; the edit is fine without it."""
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, length / 3):.2f}", "-i", str(video),
+                            "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "5", "-f", "image2", "-c:v", "mjpeg",
+                            "pipe:1"], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0 or not r.stdout.startswith(b"\xff\xd8") or len(r.stdout) > 200_000:
+        return None
+    return base64.b64encode(r.stdout).decode("ascii")
 
 
 def _cut_key(uses) -> frozenset:

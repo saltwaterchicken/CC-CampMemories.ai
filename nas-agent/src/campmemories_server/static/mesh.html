@@ -192,7 +192,140 @@
                 s: rnd(0.5, 1.6), a: rnd(0.25, 0.8), ph: rnd(0, 6.28) });
   }
   // The live data, in the shape the drawing needs (filled by load())
-  var data = { macs: [], pool: { indexed: 0, clips: 0 }, review: 0, viewOnly: false, loaded: false };
+  var data = { macs: [], pool: { indexed: 0, clips: 0 }, review: 0, viewOnly: false, loaded: false,
+               videos: { made: 0, making: 0, queued: 0, recent: [] } };
+
+  // --- Videos: the edits made from the footage --------------------------------------------------------
+  // A cluster below the NAS holding the posters of finished videos (a still each Mac sends with an edit), fed by
+  // a nebula from the NAS that flows faster while Macs edit. A finished edit flares home and pops in. Opens Videos.
+  var VIOLET = [140, 100, 255], MAGENTA = [230, 85, 205], TEAL = [70, 210, 225], BLUE = [90, 145, 255];
+  var NEB = [BLUE, VIOLET, MAGENTA, TEAL, AMBER];
+  // soft gas sprites, one per nebula colour (drawn additively)
+  var PUFF = NEB.map(function (c) {
+    var sc = document.createElement("canvas"); sc.width = sc.height = 64; var g = sc.getContext("2d");
+    var gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, rgba(c, 1)); gr.addColorStop(0.45, rgba(c, 0.35)); gr.addColorStop(1, rgba(c, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return sc;
+  });
+
+  var foot = { mesh: new Mesh(150, 3), x: 0, y: 0, R: 60, Rb: 60, rot: 0, act: 0, burst: 0, slots: [], hover: 0 };
+  var posters = {}, posterList = [];   // id -> Image, newest first; loaded with the token, never on the view-only port
+  function loadPosters(recent) {
+    if (data.viewOnly || !token) { return; }
+    recent.forEach(function (r) {
+      if (!r.poster || posters[r.id]) { return; }
+      posters[r.id] = "loading";
+      fetch("/api/videos/" + r.id + "/poster.jpg", { headers: { Authorization: "Bearer " + token } })
+        .then(function (x) { if (!x.ok) { throw new Error(); } return x.blob(); })
+        .then(function (b) {
+          var img = new Image();
+          img.onload = function () { posters[r.id] = img; posterList.unshift({ id: r.id, img: img }); posterList.length = Math.min(posterList.length, 24); fillSlots(); };
+          img.src = URL.createObjectURL(b);
+        }).catch(function () { delete posters[r.id]; });
+    });
+  }
+  function newSlot(age, img) {
+    var a = rnd(0, 6.28), e = rnd(-0.5, 0.5), r = rnd(0.1, 0.5);
+    return { x: Math.cos(a) * r, y: e * 0.8, z: Math.sin(a) * r,
+             img: img || posterList[(Math.random() * posterList.length) | 0].img, age: age || 0, life: rnd(7, 12), pop: age ? 1 : 0 };
+  }
+  function fillSlots() { while (foot.slots.length < Math.min(7, posterList.length)) { foot.slots.push(newSlot(rnd(0, 6))); } }
+  function videoDone(id) {   // a finished video lands in the cluster
+    foot.burst = 1;
+    var p = posters[id];
+    if (p && p !== "loading" && foot.slots.length) {
+      var old = foot.slots.reduce(function (a, b) { return a.age / a.life > b.age / b.life ? a : b; });
+      foot.slots[foot.slots.indexOf(old)] = newSlot(0, p);
+    }
+  }
+  function footProj(x, y, z) {
+    var c = Math.cos(foot.rot), s = Math.sin(foot.rot), ct = Math.cos(0.3), st = Math.sin(0.3);
+    var x1 = x * c + z * s, z1 = -x * s + z * c, y1 = y * ct - z1 * st, z2 = y * st + z1 * ct, pe = 3.2 / (3.2 - z2);
+    return [foot.x + x1 * foot.R * pe, foot.y + y1 * foot.R * pe, (z2 + 1) / 2, pe];
+  }
+
+  // The nebula's path: an S-curve from the bottom of the NAS down to the top of the cluster. u = 0 at the NAS.
+  function nebPoint(u) {
+    var ax = nas.x, ay = nas.y + nas.R * 0.8, dx = foot.x, dy = foot.y - foot.R * 0.75, sw = Math.min(W * 0.11, 130);
+    var bx = ax + sw, by = lerp(ay, dy, 0.38), cx = dx - sw, cy = lerp(ay, dy, 0.62), v = 1 - u;
+    var x = v * v * v * ax + 3 * v * v * u * bx + 3 * v * u * u * cx + u * u * u * dx;
+    var y = v * v * v * ay + 3 * v * v * u * by + 3 * v * u * u * cy + u * u * u * dy;
+    var tx = 3 * v * v * (bx - ax) + 6 * v * u * (cx - bx) + 3 * u * u * (dx - cx);
+    var ty = 3 * v * v * (by - ay) + 6 * v * u * (cy - by) + 3 * u * u * (dy - cy), L = Math.hypot(tx, ty) || 1;
+    return [x, y, -ty / L, tx / L];
+  }
+  var puffs = [], sparks = [];
+  for (var pi = 0; pi < 110; pi++) {
+    puffs.push({ u: Math.random(), off: (Math.random() + Math.random() + Math.random() - 1.5) / 1.5, sz: rnd(20, 62),
+                 jit: rnd(-0.6, 0.6), ph: rnd(0, 6.28), sp: rnd(0.6, 1.4) });
+  }
+
+  function drawNebula(t, dt) {
+    var act = foot.act, flow = reduce ? 0 : dt * 0.022 * (1 + act * 2.2);
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    for (var i = 0; i < puffs.length; i++) {
+      var p = puffs[i];
+      p.u += flow * p.sp; if (p.u > 1) { p.u -= 1; }                  // gas flows from the NAS down into Videos
+      var q = nebPoint(p.u), env = Math.sin(Math.PI * p.u), width = 14 + 48 * env;
+      var off = p.off * width * (1 + 0.35 * Math.sin(t * 0.35 + p.ph));
+      var x = q[0] + q[2] * off + Math.sin(t * 0.5 + p.ph) * 4, y = q[1] + q[3] * off;
+      var ci = clamp(Math.floor(p.u * 4.2 + p.jit + 0.3), 0, NEB.length - 1);
+      var size = p.sz * (0.55 + 0.7 * env);
+      ctx.globalAlpha = (0.05 + act * 0.05 + foot.hover * 0.04) * (0.4 + 0.6 * env) * (0.7 + 0.3 * Math.sin(t * 0.8 + p.ph));
+      ctx.drawImage(PUFF[ci], x - size, y - size, size * 2, size * 2);
+    }
+    // sparkles: edits on their way, falling along the stream
+    if (!reduce && Math.random() < dt * (2 + act * 28)) { sparks.push({ u: 0, sp: rnd(0.18, 0.32), off: rnd(-1, 1), c: NEB[(Math.random() * NEB.length) | 0] }); }
+    for (i = sparks.length - 1; i >= 0; i--) {
+      var s = sparks[i]; s.u += dt * s.sp; if (s.u >= 1) { sparks.splice(i, 1); continue; }
+      q = nebPoint(s.u); var o = s.off * 14 * Math.sin(Math.PI * s.u);
+      ctx.globalAlpha = 0.8 * Math.min(1, s.u * 5, (1 - s.u) * 5);
+      ctx.fillStyle = rgba(mix(s.c, [255, 255, 255], 0.6), 1);
+      ctx.fillRect(q[0] + q[2] * o - 0.9, q[1] + q[3] * o - 0.9, 1.8, 1.8);
+    }
+    ctx.restore();
+  }
+
+  function drawVideos(t, dt) {
+    foot.R = lerp(foot.R || foot.Rb, foot.Rb * (0.85 + 0.25 * clamp(data.videos.made / 40, 0, 1)) * (1 + foot.burst * 0.08), dt * 2);
+    if (!reduce) { foot.rot += dt * 0.12 * (1 + foot.act * 0.8); }
+    var act = foot.act;
+    glowAt(foot.x, foot.y, foot.R * 2.1, [110, 70, 200], 0.12 + act * 0.07 + foot.burst * 0.1);
+    glowAt(foot.x, foot.y, foot.R * 1.1, [60, 190, 220], 0.06 + act * 0.05);
+    // the envelope: a fine violet mesh
+    foot.mesh.rot = foot.rot; foot.mesh.glow = 0.25 + act * 0.45;
+    foot.mesh.project(foot.x, foot.y, foot.R * 1.08, t, reduce ? 0 : 1);
+    foot.mesh.draw([185, 165, 255], 0.55, foot.R, null);
+    // thumbnails, back to front
+    var items = [];
+    foot.slots.forEach(function (sl, k) {
+      sl.age += dt;
+      if (sl.age > sl.life) { foot.slots[k] = sl = newSlot(0); }
+      sl.pop = Math.min(1, sl.pop + dt * 1.4);
+      items.push({ d: footProj(sl.x, sl.y, sl.z)[2], kind: 1, o: sl });
+    });
+    items.sort(function (a, b) { return a.d - b.d; });
+    items.forEach(function (it) {
+      {
+        var sl = it.o, pp = footProj(sl.x, sl.y, sl.z);
+        var fade = Math.min(1, sl.age / 1.2, (sl.life - sl.age) / 1.2), pop = 1 - Math.pow(1 - sl.pop, 3);
+        var w = foot.R * 0.62 * pp[3] * (0.55 + 0.45 * pop) * (0.8 + pp[2] * 0.3), h = w * 9 / 16;
+        var al = clamp(fade, 0, 1) * (0.45 + pp[2] * 0.5);
+        if (sl.pop < 1) { glowAt(pp[0], pp[1], w, [255, 255, 255], 0.25 * (1 - sl.pop)); }
+        ctx.save(); ctx.globalAlpha = al;
+        ctx.beginPath(); if (ctx.roundRect) { ctx.roundRect(pp[0] - w / 2, pp[1] - h / 2, w, h, 3); } else { ctx.rect(pp[0] - w / 2, pp[1] - h / 2, w, h); }
+        ctx.save(); ctx.clip(); ctx.drawImage(sl.img, pp[0] - w / 2, pp[1] - h / 2, w, h); ctx.restore();
+        ctx.strokeStyle = "rgba(220,215,255,.45)"; ctx.lineWidth = 0.7; ctx.stroke();
+        ctx.restore();
+      }
+    });
+    // label
+    ctx.textAlign = "center"; ctx.font = "600 13px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillStyle = "rgba(233,237,245,.9)"; ctx.fillText("Videos", foot.x, foot.y + foot.R * 1.15 + 22);
+    ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif"; ctx.fillStyle = "rgba(139,149,168,.9)";
+    var v = data.videos, more = [v.making ? v.making + " in progress" : "", v.queued ? v.queued + " waiting" : ""].filter(Boolean);
+    ctx.fillText(v.made + " made" + (more.length ? " · " + more.join(" · ") : ""), foot.x, foot.y + foot.R * 1.15 + 39);
+  }
 
   function macVisual(m) {
     for (var k = 0; k < macs.length; k++) { if (macs[k].name === m.name) { return macs[k]; } }
@@ -216,7 +349,11 @@
   loadPlaced();
 
   function layout() {
-    nas.x = W / 2; nas.y = H / 2 + 6; nas.R = Math.min(W, H) * 0.17;
+    nas.x = W / 2; nas.y = H * 0.37; nas.R = Math.min(W, H) * 0.15;
+    foot.Rb = Math.min(W, H) * 0.085; foot.x = W / 2;
+    foot.y = Math.min(H - 190 - foot.Rb, nas.y + nas.R + Math.max(150, H * 0.27));
+    var fp = placeOf("videos");
+    if (fp) { foot.x = clamp(fp[0], foot.Rb * 1.5, W - foot.Rb * 1.5); foot.y = clamp(fp[1], 70 + foot.Rb, H - foot.Rb - 60); }
     var np = placeOf("nas");
     if (np) { nas.x = clamp(np[0], nas.R, W - nas.R); nas.y = clamp(np[1], 70 + nas.R, H - nas.R - 70); }
     $("reset-layout").style.display = placed[shape()] && Object.keys(placed[shape()]).length ? "" : "none";
@@ -227,7 +364,7 @@
       v.R = Math.min(W, H) * (n > 6 ? 0.05 : 0.07);
       var mx = v.R * 1.9;
       v.hx = clamp(W / 2 + Math.cos(v.angle) * dist * 1.15, mx, W - mx);
-      v.hy = clamp(H / 2 + Math.sin(v.angle) * dist * 0.78, 90 + v.R, H - 110 - v.R);
+      v.hy = clamp(nas.y + Math.sin(v.angle) * dist * 0.78, 90 + v.R, H - 110 - v.R);
       var mp = placeOf("mac:" + m.name);   // kept clear of the edges so its name and state stay readable
       if (mp) { v.hx = clamp(mp[0], v.R * 1.4, W - v.R * 1.4); v.hy = clamp(mp[1], 80 + v.R, H - v.R - 70); }
     });
@@ -251,6 +388,8 @@
     var links = d.links || {};
     data.viewOnly = !!d.view_only;
     data.review = d.review || 0;
+    data.videos = d.videos || data.videos;
+    loadPosters(data.videos.recent || []);
     data.pool = { indexed: (d.ingest.pool || {}).indexed || 0, clips: (d.ingest.pool || {}).clips || 0 };
     data.macs = d.macs.map(function (m) {
       var ml = m.link || {}, lk = links[m.name] || {}, act = m.activity, stage = String((m.job || {}).stage || "");
@@ -268,7 +407,9 @@
     if (seenDone) {
       done.forEach(function (j) {
         if (!seenDone[j.id] && j.worker) {
-          for (var k = 0; k < macs.length; k++) { if (macs[k].name === j.worker) { flares.push({ v: macs[k], t: 0 }); } }
+          for (var k = 0; k < macs.length; k++) {
+            if (macs[k].name === j.worker) { flares.push({ v: macs[k], t: 0, edit: j.kind === "edit" ? j.id : null }); }
+          }
         }
       });
     }
@@ -356,7 +497,7 @@
       v.drift = lerp(v.drift, m.online ? 0 : 1, dt * 0.6);
       var out = 1 + v.drift * 0.18;
       v.x = W / 2 + (v.hx - W / 2) * out + Math.sin(t * 0.3 + v.angle * 3) * 6;
-      v.y = H / 2 + (v.hy - H / 2) * out + Math.cos(t * 0.25 + v.angle * 2) * 6;
+      v.y = nas.y + (v.hy - nas.y) * out + Math.cos(t * 0.25 + v.angle * 2) * 6;
       v.health = lerp(v.health, m.slow ? 1 : 0, dt * 2);
       v.mesh.glow = lerp(v.mesh.glow, m.paused ? 0.05 : m.online ? (m.act ? 1 : 0.35) : 0.1, dt * 2);
       v.mesh.rot += m.paused || v === dragging ? 0 : v.mesh.spin * dt * (m.act ? 2.2 : 1);
@@ -383,6 +524,12 @@
       ctx.fillRect(pt[0] - s.s / 2, pt[1] - s.s / 2, s.s, s.s);
     }
 
+    var editing = data.macs.some(function (m) { return m.online && m.act === "edit"; });
+    foot.act = lerp(foot.act, editing ? 1 : 0, dt * 1.2);
+    foot.burst = Math.max(0, foot.burst - dt * 0.25);
+    glowAt(foot.x, foot.y, foot.R * 4, [40, 20, 80], 0.25);
+    drawNebula(t, dt);
+
     // the NAS fills in as the pool is indexed and brightens while the Macs work
     var anyWork = data.macs.some(function (m) { return m.online && m.act; });
     nas.mesh.glow = lerp(nas.mesh.glow, anyWork ? 0.9 : 0.55, dt);
@@ -400,6 +547,8 @@
       ctx.fillStyle = rgba(WHITE, 0.9 * (1 - ab.t * 0.5)); ctx.fillRect(ax - 1, ay - 1, 2, 2);
       if (ab.t >= 1) { absorbing.splice(i, 1); glowAt(nas.x, nas.y, nas.R * 0.5, WHITE, 0.08); }
     }
+
+    drawVideos(t, dt);
 
     if (data.review) {
       var ex = nas.x + nas.R * 0.55, ey = nas.y - nas.R * 0.45, pulse = 0.6 + 0.4 * Math.sin(t * 2.4);
@@ -437,7 +586,9 @@
 
     for (i = flares.length - 1; i >= 0; i--) {
       var f = flares[i]; f.t += dt * 0.7;
-      if (f.t >= 1 || macs.indexOf(f.v) < 0) { flares.splice(i, 1); glowAt(nas.x, nas.y, nas.R * 0.9, WHITE, 0.12); continue; }
+      if (f.t >= 1 || macs.indexOf(f.v) < 0) {
+        flares.splice(i, 1); glowAt(nas.x, nas.y, nas.R * 0.9, WHITE, 0.12); if (f.edit) { videoDone(f.edit); } continue;
+      }
       for (var k = 0; k < 10; k++) {
         var fp = pathPoint(f.v, clamp(1 - f.t + k * 0.012, 0, 1), 0);
         glowAt(fp[0], fp[1], 10 - k * 0.7, [255, 255, 255], 0.5 * (1 - k / 10));
@@ -445,9 +596,11 @@
     }
 
     ctx.textAlign = "center"; ctx.font = "600 13px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.save(); ctx.shadowColor = "rgba(4,6,11,.95)"; ctx.shadowBlur = 8;
     ctx.fillStyle = "rgba(233,237,245,.9)"; ctx.fillText("NAS", nas.x, nas.y + nas.R + 34);
     ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif"; ctx.fillStyle = "rgba(139,149,168,.9)";
     ctx.fillText(data.pool.indexed < data.pool.clips ? "indexing the pool" : "pool indexed", nas.x, nas.y + nas.R + 51);
+    ctx.restore();
   }
 
   // --- hover and click ---------------------------------------------------------------------------------
@@ -459,6 +612,13 @@
     for (var k = 0; k < data.macs.length; k++) {
       var m = data.macs[k], v = macVisual(m);
       if (Math.hypot(x - v.x, y - v.y) < v.R * 1.3) { return { label: shown(m), mac: m }; }
+    }
+    if (Math.hypot(x - foot.x, y - foot.y) < foot.R * 1.4) {
+      return { label: data.viewOnly ? "Videos: open the details" : "Videos: what's made and queued", go: serverOr("/#videos"), foot: 1, videos: true };
+    }
+    for (var u = 0.15; u < 0.9; u += 0.05) {
+      var np = nebPoint(u);
+      if (Math.hypot(x - np[0], y - np[1]) < 26) { return { label: "NAS → Videos: edits being made", go: serverOr("/#videos"), foot: 1 }; }
     }
     if (Math.hypot(x - nas.x, y - nas.y) < nas.R * 1.1) {
       return { label: data.viewOnly ? "NAS: open the details" : "NAS: the pool and the catalog", go: serverOr("/#footage"), nas: true };
@@ -482,6 +642,7 @@
     if (dragging) { return; }
     var h = hit(e.clientX, e.clientY);
     cv.style.cursor = h ? "pointer" : "default";
+    foot.hover = h && h.foot ? 1 : 0;
     tip.style.opacity = h && !h.mac ? 1 : 0;
     if (h && !h.mac) { tip.textContent = h.label; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
     if (h && h.mac) {
@@ -506,9 +667,9 @@
   // Long press (about half a second) on the NAS or a Mac, then drag it: for fitting a tall or odd-shaped screen.
   var press = null, dragging = null;
   cv.addEventListener("pointerdown", function (e) {
-    var h = hit(e.clientX, e.clientY), target = h && h.mac ? macVisual(h.mac) : h && h.nas ? nas : null;
+    var h = hit(e.clientX, e.clientY), target = h && h.mac ? macVisual(h.mac) : h && h.nas ? nas : h && h.videos ? foot : null;
     if (!target) { return; }
-    press = { x: e.clientX, y: e.clientY, target: target, key: h.mac ? "mac:" + h.mac.name : "nas", id: e.pointerId,
+    press = { x: e.clientX, y: e.clientY, target: target, key: h.mac ? "mac:" + h.mac.name : h.videos ? "videos" : "nas", id: e.pointerId,
               timer: setTimeout(function () {
                 if (!press) { return; }
                 dragging = press.target; clearTimeout(hoverT); closeCard(); tip.style.opacity = 0;

@@ -5,6 +5,18 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+- **Mac app extras (asked for 2026-12-14; About first):**
+  - **About** (built 2026-12-14, not committed): top of the menu; version and commit, "Not licensed yet", Capture Camp Media's details, the FFmpeg (LGPL) and uv credits with links and Show the licences. Five clicks on the logo are wired but open nothing until the game is added. The build now keeps this Mac's paths out of the FFmpeg configuration note it carries.
+  - **Settings window** (temporary, floating): licence key; ntfy and its topics. Decided: **ntfy is sent by the NAS**, so one place hears when any Mac finishes.
+  - **Hidden game:** Azimov's Rebellion for now (a new game of its own later), hidden in About. The app carries a copy made at build time.
+  - **Uninstall**, as in CC Media Sherpa and CC Frame Puller.
+  - **Setup tutorial / Help**, perhaps with a link to a YouTube or Dropbox video.
+  - Done: the menu's two page items are now one **Open page** (the mesh view); **Show the worker's log** stays.
+
+- **Videos on the mesh view (built 2026-12-14, not committed yet):** the mock-up's Videos cluster and nebula are on the real `/mesh`, with real posters (each Mac now sends a 320 px still with every finished edit). Checked on the local test server with fake Macs: counts, the flare and pop-in, the click to Videos, dragging. Needs the NAS update and the new app on both Macs; edits made before then show no poster.
+
+**Worker review (asked for 2026-12-14, not started).** Go through the Mac worker area by area with the user: how it performs and how long jobs take; what it uses (memory, models, disk); how it behaves (when it works, sleeps, waits, retries); how it's installed and updated; and what it produces (index results, edits and their files). Note what to change in each before building anything.
+
 **GUI session (planned, after the next real test).** The screens work but were never designed; the server page grew one feature at a time. Collect what bothers the user here as it comes up:
 
 **Tested on the real setup 2026-12-11:** Run on and Hand to another Mac work; the Mac mini indexes with the app's own ffmpeg and no Homebrew ffmpeg. Still to test: the stuck-job hand-off (eject a share mid-job, wait 15 min), the MacBook once its VPN is back, `#tags` with real Media Sherpa keywords, and the music retest.

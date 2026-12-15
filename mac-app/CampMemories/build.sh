@@ -59,6 +59,8 @@ mkdir -p "$res/ffmpeg" "$res/licenses/ffmpeg"
 cp "$ff/bin/ffmpeg" "$ff/bin/ffprobe" "$res/ffmpeg/"
 codesign --force --sign - "$res/ffmpeg/ffmpeg" "$res/ffmpeg/ffprobe"  # Apple Silicon runs only signed code
 cp "$ff/licenses/"* "$res/licenses/ffmpeg/"
+# The configuration note names the folder ffmpeg was built in; keep this Mac's paths out of the app.
+sed -i '' "s|$repo|<checkout>|g" "$res/licenses/ffmpeg/BUILD-CONFIGURATION.txt"
 
 echo "Adding the worker…"
 cp "$repo/prototype/pyproject.toml" "$repo/prototype/uv.lock" "$res/worker/"

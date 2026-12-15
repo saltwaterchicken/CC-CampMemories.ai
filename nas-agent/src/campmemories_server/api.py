@@ -13,6 +13,7 @@ POST /api/workers/forget                  {"worker": name}  drop a Mac that's go
 POST /api/workers/label                   {"worker": name, "label": "Office mini"}  the name people see; "" for its own
 POST /api/workers/pause                   {"worker": name, "paused": true|false}  the mesh view's Pause / Resume: a paused
                                           Mac gets no jobs, and its app freezes the worker on the job it holds
+GET  /api/videos/<id>/poster.jpg          a finished video's still (the mesh view's Videos cluster)
 POST /api/workers/stop                    {"worker": name}  Stop and return to queue: pauses it, its job back to the queue
 GET  /api/speedtest?bytes=N               N bytes (up to 64 MB) for the Mac to time a download
 PUT  /api/speedtest                       the Mac sends up to 64 MB to time an upload; they are thrown away
@@ -110,6 +111,7 @@ PROXY_ROUTE = re.compile(rf"/api/clips/{FP}/proxy")
 MUSIC_EXT = ("mp3", "m4a", "aac", "wav", "aif", "aiff", "flac")
 MUSIC_ID = re.compile(rf"[0-9a-f]{{16}}\.(?:{'|'.join(MUSIC_EXT)})")
 MUSIC_ROUTE = re.compile(rf"/api/music/({MUSIC_ID.pattern})")
+POSTER_ROUTE = re.compile(r"/api/videos/(\d+)/poster\.jpg")
 MAX_MUSIC = 300 * 1024 * 1024
 VARIANTS = "ABCDE"
 CAMP_SOUND = ("duck", "low", "mute")
@@ -695,6 +697,10 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                 except ApiError as e:
                     self.close_connection = True
                     return self._send(e.status, {"error": str(e)})
+            poster = POSTER_ROUTE.fullmatch(url.path)
+            if poster and method == "GET":
+                jpeg = app.store.poster(int(poster.group(1)))
+                return self._send_file(jpeg, "image/jpeg") if jpeg else self._send(404, {"error": "no poster"})
             music = MUSIC_ROUTE.fullmatch(url.path)
             if music and method == "GET":
                 f = app._music_dir() / music.group(1)

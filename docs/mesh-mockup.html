@@ -32,6 +32,19 @@
     border: 1px solid rgba(255,255,255,.12); font-size: 12px; opacity: 0; transition: opacity .12s; white-space: nowrap; }
   #toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); padding: 9px 16px; border-radius: 8px;
     background: rgba(20,26,40,.95); border: 1px solid rgba(255,255,255,.14); opacity: 0; transition: opacity .2s; }
+  /* The Mac card, as on the real page */
+  #card { position: fixed; width: 240px; display: none; padding: 14px 16px; border-radius: 10px; background: rgba(10,14,22,.95);
+    border: 1px solid rgba(255,255,255,.14); box-shadow: 0 10px 40px rgba(0,0,0,.5); z-index: 5; }
+  #card h2 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  #card .sub { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  #card .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  #card button { font: inherit; color: var(--ink); background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14);
+    border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+  #card button:hover { background: rgba(255,255,255,.12); }
+  #card input { font: inherit; color: var(--ink); background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2);
+    border-radius: 7px; padding: 6px 9px; width: 100%; box-sizing: border-box; outline: none; margin-top: 10px; }
+  #card .warnline { color: var(--warn); font-size: 12px; margin-top: 8px; }
+  canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   /* Mock-up controls: not part of the real page */
   .mock { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 40px); white-space: nowrap; gap: 6px; align-items: center;
     padding: 6px 8px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px dashed rgba(255,255,255,.14); font-size: 12px; }
@@ -52,6 +65,7 @@
     <span class="pill" id="health"><span class="dot"></span><span>All good</span></span>
     <a href="#" data-go="/live">Details</a>
     <a href="#" data-go="/#footage">Server page</a>
+    <a href="#" id="reset-layout" style="display:none">Reset layout</a>
   </div>
 </div>
 
@@ -61,6 +75,7 @@
 </div>
 
 <div id="tip"></div>
+<div id="card" role="dialog" aria-label="Mac"></div>
 <div id="toast"></div>
 
 <div id="legend">
@@ -70,11 +85,13 @@
     a sweeping band for describing, a tight bright knot while editing.</p>
   <p><b>Specks between them:</b> real traffic. Outward is footage to the Mac, inward is proxies and results. Thicker
     is more MB/s, faster is a quicker link; a slow link flickers amber.</p>
-  <p><b>Nebula and Footage cluster:</b> the footage pool. Colourful gas flows from the Footage cluster up into the
-    NAS, faster and brighter while clips are being indexed. The cluster holds thumbnails of indexed clips and
-    grows with the pool; a newly indexed clip pops in. Click it to open Add footage.</p>
+  <p><b>Nebula and Videos cluster:</b> the videos made from the footage. Colourful gas flows from the NAS down to
+    the Videos cluster, faster and brighter while Macs are editing. The cluster holds a thumbnail of each finished
+    video and grows with them; when a Mac finishes one, it flares to the NAS and pops into the cluster.
+    Click it to open Videos. (The NAS opens Add footage.)</p>
   <p><b>Flare:</b> a job finished. <b>Red ember:</b> jobs in Needs a look.</p>
-  <p style="margin:0">Click anything to open its details.</p>
+  <p style="margin:0">Click anything to open its details. Hover a Mac for its card (Rename, Pause, Stop). Press and
+    hold the NAS, a Mac or Videos for half a second, then drag it; Reset layout puts them back.</p>
 </div>
 
 <div class="mock" title="Mock-up controls: not part of the real page">
@@ -197,8 +214,8 @@
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Footage: a cluster of glowing nodes holding thumbnails of indexed clips, fed by a nebula from the NAS.
-  // The thumbnails here are painted placeholders; the real page would show small JPEGs the Macs save while indexing.
+  // Videos: a cluster holding thumbnails of finished videos, fed by a nebula from the NAS.
+  // The thumbnails here are painted placeholders; the real page would show a poster frame each Mac saves with an edit.
   var VIOLET = [140, 100, 255], MAGENTA = [230, 85, 205], TEAL = [70, 210, 225], BLUE = [90, 145, 255];
   var NEB = [BLUE, VIOLET, MAGENTA, TEAL, AMBER];
 
@@ -301,7 +318,7 @@
     ctx.save(); ctx.globalCompositeOperation = "lighter";
     for (var i = 0; i < puffs.length; i++) {
       var p = puffs[i];
-      p.u -= flow * p.sp; if (p.u < 0) { p.u += 1; }                  // gas rises from the footage into the NAS
+      p.u += flow * p.sp; if (p.u > 1) { p.u -= 1; }                  // gas flows from the NAS down into Videos
       var q = nebPoint(p.u), env = Math.sin(Math.PI * p.u), width = 14 + 48 * env;
       var off = p.off * width * (1 + 0.35 * Math.sin(t * 0.35 + p.ph));
       var x = q[0] + q[2] * off + Math.sin(t * 0.5 + p.ph) * 4, y = q[1] + q[3] * off;
@@ -310,10 +327,10 @@
       ctx.globalAlpha = (0.05 + act * 0.05 + foot.hover * 0.04) * (0.4 + 0.6 * env) * (0.7 + 0.3 * Math.sin(t * 0.8 + p.ph));
       ctx.drawImage(PUFF[ci], x - size, y - size, size * 2, size * 2);
     }
-    // sparkles: clips being read and indexed, rising along the stream
-    if (!reduce && Math.random() < dt * (2 + act * 28)) { sparks.push({ u: 1, sp: rnd(0.18, 0.32), off: rnd(-1, 1), c: NEB[(Math.random() * NEB.length) | 0] }); }
+    // sparkles: edits on their way, falling along the stream
+    if (!reduce && Math.random() < dt * (2 + act * 28)) { sparks.push({ u: 0, sp: rnd(0.18, 0.32), off: rnd(-1, 1), c: NEB[(Math.random() * NEB.length) | 0] }); }
     for (i = sparks.length - 1; i >= 0; i--) {
-      var s = sparks[i]; s.u -= dt * s.sp; if (s.u <= 0) { sparks.splice(i, 1); continue; }
+      var s = sparks[i]; s.u += dt * s.sp; if (s.u >= 1) { sparks.splice(i, 1); continue; }
       q = nebPoint(s.u); var o = s.off * 14 * Math.sin(Math.PI * s.u);
       ctx.globalAlpha = 0.8 * Math.min(1, s.u * 5, (1 - s.u) * 5);
       ctx.fillStyle = rgba(mix(s.c, [255, 255, 255], 0.6), 1);
@@ -322,8 +339,8 @@
     ctx.restore();
   }
 
-  function drawFootage(t, dt) {
-    foot.R = lerp(foot.R || foot.Rb, foot.Rb * (0.9 + 0.2 * clamp((data.pool.clips - 2000) / 1500, 0, 1)) * (1 + foot.burst * 0.08), dt * 2);
+  function drawVideos(t, dt) {
+    foot.R = lerp(foot.R || foot.Rb, foot.Rb * (0.85 + 0.25 * clamp(data.videos.made / 40, 0, 1)) * (1 + foot.burst * 0.08), dt * 2);
     if (!reduce) { foot.rot += dt * 0.12 * (1 + foot.act * 0.8); }
     var act = foot.act;
     glowAt(foot.x, foot.y, foot.R * 2.1, [110, 70, 200], 0.12 + act * 0.07 + foot.burst * 0.1);
@@ -357,11 +374,10 @@
     });
     // label
     ctx.textAlign = "center"; ctx.font = "600 13px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.fillStyle = "rgba(233,237,245,.9)"; ctx.fillText("Footage", foot.x, foot.y + foot.R * 1.15 + 22);
+    ctx.fillStyle = "rgba(233,237,245,.9)"; ctx.fillText("Videos", foot.x, foot.y + foot.R * 1.15 + 22);
     ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif"; ctx.fillStyle = "rgba(139,149,168,.9)";
-    var left = data.pool.clips - data.pool.indexed;
-    ctx.fillText(left > 0 ? data.pool.clips.toLocaleString() + " clips · " + left.toLocaleString() + " to index"
-                          : data.pool.clips.toLocaleString() + " clips in the pool", foot.x, foot.y + foot.R * 1.15 + 39);
+    var making = data.macs.filter(function (m) { return m.online && m.stage === "edit"; }).length;
+    ctx.fillText(data.videos.made + " made" + (making ? " · " + making + " in progress" : ""), foot.x, foot.y + foot.R * 1.15 + 39);
   }
 
   function macVisual(m) {
@@ -371,10 +387,20 @@
     return v;
   }
 
+  var LAYOUT_KEY = "campmemories-mockup-layout", placed = {};
+  try { placed = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}") || {}; } catch (e) { placed = {}; }
+  function shape() { return W >= H ? "wide" : "tall"; }
+  function placeOf(key) { var p = (placed[shape()] || {})[key]; return p ? [p[0] * W, p[1] * H] : null; }
+  function setPlace(key, x, y) { var s = placed[shape()] = placed[shape()] || {}; s[key] = [clamp(x / W, 0.03, 0.97), clamp(y / H, 0.06, 0.94)]; }
+  function savePlaced() { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(placed)); } catch (e) { /* not kept */ } }
+
   function layout() {
     nas.x = W / 2; nas.y = H * 0.37; nas.R = Math.min(W, H) * 0.15;
     foot.Rb = Math.min(W, H) * 0.085; foot.x = W / 2;
     foot.y = Math.min(H - 190 - foot.Rb, nas.y + nas.R + Math.max(150, H * 0.27));
+    var np = placeOf("nas"); if (np) { nas.x = clamp(np[0], nas.R, W - nas.R); nas.y = clamp(np[1], 70 + nas.R, H - nas.R - 70); }
+    var fp = placeOf("videos"); if (fp) { foot.x = clamp(fp[0], foot.Rb * 1.5, W - foot.Rb * 1.5); foot.y = clamp(fp[1], 70 + foot.Rb, H - foot.Rb - 60); }
+    document.getElementById("reset-layout").style.display = placed[shape()] && Object.keys(placed[shape()]).length ? "" : "none";
     var live = data.macs, n = live.length, dist = Math.min(W * 0.36, H * 0.38, 520);
     live.forEach(function (m, k) {
       var v = macVisual(m);
@@ -383,6 +409,8 @@
       var mx = v.R * 1.9, my = v.R * 2.2;   // keep a Mac and its label on screen, even in a narrow window
       v.hx = clamp(W / 2 + Math.cos(v.angle) * dist * 1.15, mx, W - mx);
       v.hy = clamp(nas.y + Math.sin(v.angle) * dist * 0.78, 90 + v.R, H - 110 - v.R);
+      var mp = placeOf("mac:" + m.name);
+      if (mp) { v.hx = clamp(mp[0], v.R * 1.4, W - v.R * 1.4); v.hy = clamp(mp[1], 80 + v.R, H - v.R - 70); }
     });
   }
 
@@ -398,7 +426,7 @@
 
   // ---------------------------------------------------------------------------------------------
   // Data: made-up here; the real page fills the same shape from /api/live
-  var data = { macs: [], pool: { indexed: 2610, clips: 2793 }, review: 0 };
+  var data = { macs: [], pool: { indexed: 2610, clips: 2793 }, review: 0, videos: { made: 14 } };
   var SCENES = [
     { name: "Indexing overnight", review: 0, macs: [
       { name: "MacBook Pro", online: true, stage: "describe", read: 76, up: 40, mbps: 920, rt: 4 },
@@ -430,25 +458,43 @@
     sceneIx = ix; sceneT = 0;
     var s = SCENES[ix], list = s.macs.slice(0, Math.min(macCount, 2));
     if (macCount > 2) { list = list.concat(EXTRA.slice(0, macCount - 2)); }
-    data.macs = list.map(function (m) { return Object.assign({}, m); });
+    data.macs = list.map(function (m) { return Object.assign({}, m, { stage0: m.stage, read0: m.read, up0: m.up }); });
+    applyMine();
     data.review = s.review;
     if (ix === 0) { data.pool.clips = 2793; data.pool.indexed = 2610; }
-    if (ix === 6) {   // new footage: the pool grows, its clips queue for indexing, the cluster turns over
-      data.pool.clips = 2793 + 240; data.pool.indexed = 2793; foot.burst = 1;
-      foot.slots.forEach(function (sl, k) { sl.age = Math.max(sl.age, sl.life - 0.4 - k * 0.35); });
-    }
+    if (ix === 6) { data.pool.clips = 2793 + 240; data.pool.indexed = 2793; }   // new footage: the pool grows
     if (ix === 5) { data.pool.indexed = data.pool.clips; }
     document.getElementById("scene-name").textContent = s.name;
     macs = macs.filter(function (v) { return data.macs.some(function (m) { return m.name === v.name; }); });
     layout();
     // a finished edit sends a flare home a few seconds into Editing
-    if (ix === 4) { setTimeout(function () { data.macs.forEach(function (m) { flare(m.name); }); }, 4500); }
+    if (ix === 4) {
+      setTimeout(function () { if (sceneIx === 4) { flare(data.macs[0].name, true); } }, 3500);
+      setTimeout(function () { if (sceneIx === 4 && data.macs[1]) { flare(data.macs[1].name, true); } }, 7000);
+    }
     renderLabels();
+    if (cardFor && cardMode === "info") { openCard(cardFor); }
   }
 
-  function flare(name) {
+  // What the viewer did on the cards (pretend: nothing is sent anywhere), kept across the scenes
+  var mine = {};
+  function applyMine() {
+    data.macs.forEach(function (m) {
+      var o = mine[m.name] || {};
+      m.label = o.label || null; m.paused = !!o.paused; m.holding = m.paused && !!o.holding && !!m.stage0;
+      m.stage = m.paused ? null : m.stage0; m.read = m.paused ? 0 : m.read0; m.up = m.paused ? 0 : m.up0;
+    });
+  }
+  function macName(m) { return m.label || m.name; }
+
+  function flare(name, edit) {
     var v = macs.filter(function (x) { return x.name === name; })[0];
-    if (v) { flares.push({ v: v, t: 0 }); }
+    if (v) { flares.push({ v: v, t: 0, edit: edit }); }
+  }
+  function videoDone() {   // a finished video lands in the cluster
+    data.videos.made++; foot.burst = 1;
+    var old = foot.slots.reduce(function (a, b) { return a.age / a.life > b.age / b.life ? a : b; });
+    old.age = Math.max(old.age, old.life - 0.3);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -487,10 +533,6 @@
       data.pool.indexed++; renderLabels();
       var d = dust[(Math.random() * dust.length) | 0];
       absorbing.push({ x: d.x * W, y: d.y * H, t: 0 });
-      if (Math.random() < 0.12) {   // and now and then its thumbnail pops into the Footage cluster
-        var old = foot.slots.reduce(function (a, b) { return a.age / a.life > b.age / b.life ? a : b; });
-        old.age = Math.max(old.age, old.life - 0.3);
-      }
     }
 
     // background: deep navy with a soft light behind the NAS
@@ -518,16 +560,17 @@
     // Macs: ease toward their place (an offline Mac dims and drifts out)
     data.macs.forEach(function (m) {
       var v = macVisual(m);
-      v.alpha = lerp(v.alpha, m.online ? 1 : 0.22, dt * 1.5);
+      v.alpha = lerp(v.alpha, m.paused ? 0.45 : m.online ? 1 : 0.22, dt * 1.5);
       v.drift = lerp(v.drift, m.online ? 0 : 1, dt * 0.6);
       var out = 1 + v.drift * 0.18;
       v.x = W / 2 + (v.hx - W / 2) * out + Math.sin(t * 0.3 + v.angle * 3) * 6;
       v.y = nas.y + (v.hy - nas.y) * out + Math.cos(t * 0.25 + v.angle * 2) * 6;
       v.health = lerp(v.health, !m.online ? 0 : m.rt > 60 ? 1 : 0, dt * 2);
-      v.mesh.glow = lerp(v.mesh.glow, m.online ? (m.stage ? 1 : 0.35) : 0.1, dt * 2);
-      v.mesh.rot += v.mesh.spin * dt * (m.stage ? 2.2 : 1);
+      v.mesh.glow = lerp(v.mesh.glow, m.paused ? 0.05 : m.online ? (m.stage ? 1 : 0.35) : 0.1, dt * 2);
+      v.mesh.rot += m.paused || v === dragging ? 0 : v.mesh.spin * dt * (m.stage ? 2.2 : 1);
+      if (v === dragging) { glowAt(v.x, v.y, v.R * 2, [150, 190, 255], 0.12); }
       // traffic: outward specks for footage read, inward for proxies and results; a trickle for the heartbeat
-      if (m.online) {
+      if (m.online && !m.paused) {
         v.emitOut += dt * (m.read > 0 ? 6 + m.read * 0.6 : 0.3);
         v.emitIn += dt * (m.up > 0 ? 5 + m.up * 0.5 : 0.3);
         var speed = 0.18 + clamp(m.mbps / 1000, 0.05, 1) * 0.5;
@@ -550,8 +593,9 @@
       ctx.fillRect(pt[0] - s.s / 2, pt[1] - s.s / 2, s.s, s.s);
     }
 
-    // Footage: the nebula sits behind the NAS; the cluster is drawn after it
-    foot.act = lerp(foot.act, indexing && data.pool.indexed < data.pool.clips ? 1 : 0, dt * 1.2);
+    // Videos: the nebula sits behind the NAS; the cluster is drawn after it. Editing stirs it.
+    var editing = data.macs.some(function (m) { return m.online && m.stage === "edit"; });
+    foot.act = lerp(foot.act, editing ? 1 : 0, dt * 1.2);
     foot.burst = Math.max(0, foot.burst - dt * 0.25);
     glowAt(foot.x, foot.y, foot.R * 4, [40, 20, 80], 0.25);
     drawNebula(t, dt);
@@ -573,7 +617,7 @@
       if (ab.t >= 1) { absorbing.splice(i, 1); glowAt(nas.x, nas.y, nas.R * 0.5, WHITE, 0.08); }
     }
 
-    drawFootage(t, dt);
+    drawVideos(t, dt);
 
     // red ember: jobs that need a look
     if (data.review) {
@@ -589,11 +633,11 @@
 
     // Mac meshes, each with the rhythm of what its PI is doing
     data.macs.forEach(function (m) {
-      var v = macVisual(m), stage = m.online ? m.stage : null;
+      var v = macVisual(m), stage = m.online ? m.stage : null, still = m.paused;
       var scale = stage === "edit" ? 0.82 + 0.04 * Math.sin(t * 3) : 1;
       var col = mix(stage === "edit" ? [235, 240, 255] : WHITE, AMBER, v.health * 0.7);
       glowAt(v.x, v.y, v.R * 1.6, stage === "edit" ? [170, 190, 255] : [110, 140, 200], (0.05 + v.mesh.glow * 0.12) * v.alpha);
-      v.mesh.project(v.x, v.y, v.R * scale, t, reduce ? 0 : 1);
+      v.mesh.project(v.x, v.y, v.R * scale, t, reduce || still ? 0 : 1);
       var band = (t * 0.9) % 2 - 1;
       var fn = stage === "speech" ? function (p) { return Math.max(0, Math.sin(t * 3 - p.y * 5)) * 0.8; }
              : stage === "picture" ? function (p) { return Math.sin(t * 7 * p.tw + p.ph * 3) > 0.85 ? 1 : 0; }
@@ -603,17 +647,17 @@
       // label
       ctx.textAlign = "center"; ctx.font = "600 13px -apple-system, BlinkMacSystemFont, sans-serif";
       ctx.fillStyle = rgba([233, 237, 245], 0.9 * Math.max(v.alpha, 0.5));
-      ctx.fillText(m.name, v.x, v.y + v.R + 26);
+      ctx.fillText(macName(m), v.x, v.y + v.R + 26);
       ctx.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
-      var st = !m.online ? "offline" : m.rt > 60 ? "slow link · " + m.rt + " ms" : stage ? STAGE[stage] : "idle";
-      ctx.fillStyle = !m.online ? "rgba(139,149,168,.7)" : m.rt > 60 ? "rgba(242,180,90,.9)" : "rgba(139,149,168,.9)";
+      var st = m.paused ? (m.holding ? "paused · job on hold" : "paused") : !m.online ? "offline" : m.rt > 60 ? "slow link · " + m.rt + " ms" : stage ? STAGE[stage] : "idle";
+      ctx.fillStyle = m.paused ? "rgba(160,180,230,.9)" : !m.online ? "rgba(139,149,168,.7)" : m.rt > 60 ? "rgba(242,180,90,.9)" : "rgba(139,149,168,.9)";
       ctx.fillText(st, v.x, v.y + v.R + 43);
     });
 
     // flares: a finished job, Mac to NAS
     for (i = flares.length - 1; i >= 0; i--) {
       var f = flares[i]; f.t += dt * 0.7;
-      if (f.t >= 1) { flares.splice(i, 1); glowAt(nas.x, nas.y, nas.R * 0.9, WHITE, 0.12); continue; }
+      if (f.t >= 1) { flares.splice(i, 1); glowAt(nas.x, nas.y, nas.R * 0.9, WHITE, 0.12); if (f.edit) { videoDone(); } continue; }
       for (var k = 0; k < 10; k++) {
         var tk = clamp(1 - f.t + k * 0.012, 0, 1), fp = pathPoint(f.v, tk, 0);
         glowAt(fp[0], fp[1], 10 - k * 0.7, [255, 255, 255], 0.5 * (1 - k / 10));
@@ -642,32 +686,135 @@
     if (nas.ember && Math.hypot(x - nas.ember[0], y - nas.ember[1]) < 30) {
       return { label: data.review + " jobs need a look: see why", go: "/#needs-a-look" };
     }
-    if (Math.hypot(x - foot.x, y - foot.y) < foot.R * 1.4) { return { label: "Footage: add clips to the pool", go: "/#footage", foot: 1 }; }
-    for (var u = 0.15; u < 0.9; u += 0.05) {
-      var np = nebPoint(u);
-      if (Math.hypot(x - np[0], y - np[1]) < 26) { return { label: "Footage → NAS: clips being indexed", go: "/#footage", foot: 1 }; }
-    }
-    if (Math.hypot(x - nas.x, y - nas.y) < nas.R * 1.1) { return { label: "NAS: the server page (videos and the queue)", go: "/#videos" }; }
     for (var i = 0; i < data.macs.length; i++) {
       var m = data.macs[i], v = macVisual(m);
-      if (Math.hypot(x - v.x, y - v.y) < v.R * 1.3) { return { label: m.name + ": its details", go: "/live#mac-" + m.name }; }
+      if (Math.hypot(x - v.x, y - v.y) < v.R * 1.3) { return { label: macName(m), mac: m, drag: "mac:" + m.name, v: v }; }
     }
+    if (Math.hypot(x - foot.x, y - foot.y) < foot.R * 1.4) { return { label: "Videos: what's made and queued", go: "/#videos", foot: 1, drag: "videos" }; }
+    for (var u = 0.15; u < 0.9; u += 0.05) {
+      var np = nebPoint(u);
+      if (Math.hypot(x - np[0], y - np[1]) < 26) { return { label: "NAS → Videos: edits being made", go: "/#videos", foot: 1 }; }
+    }
+    if (Math.hypot(x - nas.x, y - nas.y) < nas.R * 1.1) { return { label: "NAS: the pool (Add footage)", go: "/#footage", drag: "nas" }; }
     for (i = 0; i < data.macs.length; i++) {
       v = macVisual(data.macs[i]);
       for (var k = 1; k < 20; k++) {
         var p = pathPoint(v, k / 20, 0);
-        if (Math.hypot(x - p[0], y - p[1]) < 22) { return { label: data.macs[i].name + " ↔ NAS link: speed and response time", go: "/live#link-" + data.macs[i].name }; }
+        if (Math.hypot(x - p[0], y - p[1]) < 22) { return { label: macName(data.macs[i]) + " ↔ NAS link: speed and response time", go: "/live#link-" + data.macs[i].name }; }
       }
     }
     return null;
   }
-  var tip = document.getElementById("tip");
+  var tip = document.getElementById("tip"), card = document.getElementById("card");
+  var hoverT = null, leaveT = null, cardFor = null, cardMode = null;
+  function leaveSoon() { clearTimeout(leaveT); leaveT = setTimeout(function () { if (cardMode === "info") { closeCard(); } }, 600); }
   cv.addEventListener("mousemove", function (e) {
+    if (dragging) { return; }
     var h = hit(e.clientX, e.clientY);
     cv.style.cursor = h ? "pointer" : "default";
     foot.hover = h && h.foot ? 1 : 0;
-    tip.style.opacity = h ? 1 : 0;
-    if (h) { tip.textContent = h.label; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+    tip.style.opacity = h && !h.mac ? 1 : 0;
+    if (h && !h.mac) { tip.textContent = h.label; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+    if (h && h.mac) {
+      clearTimeout(leaveT);
+      if (cardFor !== h.mac.name && cardMode !== "form") { clearTimeout(hoverT); var m = h.mac; hoverT = setTimeout(function () { openCard(m.name); }, 250); }
+    } else { clearTimeout(hoverT); if (cardFor) { leaveSoon(); } }
+  });
+  card.addEventListener("mouseenter", function () { clearTimeout(leaveT); });
+  card.addEventListener("mouseleave", leaveSoon);
+
+  // The Mac's card: Details, Rename, Pause/Resume, Stop and return to queue. Pretend actions in the mock-up.
+  function closeCard() { card.style.display = "none"; cardFor = null; cardMode = null; }
+  function macNamed(name) { return data.macs.filter(function (m) { return m.name === name; })[0]; }
+  function btn(row, label, fn) { var b = document.createElement("button"); b.type = "button"; b.textContent = label; b.addEventListener("click", fn); row.appendChild(b); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) { e.className = cls; } if (text) { e.textContent = text; } return e; }
+  function openCard(name) {
+    var m = macNamed(name); if (!m) { return closeCard(); }
+    var fresh = cardFor !== name; cardFor = name; cardMode = "info";
+    var st = m.paused ? (m.holding ? "Paused, with its job on hold" : "Paused: it takes no jobs")
+      : !m.online ? "Offline" : m.rt > 60 ? "Slow link (" + m.rt + " ms)" : m.stage ? "Working: " + STAGE[m.stage] : "Idle";
+    card.innerHTML = "";
+    card.appendChild(el("h2", "", macName(m)));
+    if (m.label) { card.appendChild(el("div", "sub", "Computer name: " + m.name)); }
+    card.appendChild(el("div", "sub", st));
+    var row = el("div", "btns");
+    btn(row, "Details", function () { go("/live#mac-" + m.name); });
+    btn(row, "Rename", function () { renameForm(m); });
+    btn(row, m.paused ? "Resume" : "Pause", function () {
+      var o = mine[m.name] = mine[m.name] || {};
+      o.paused = !m.paused; o.holding = o.paused && !!m.stage0;
+      applyMine(); openCard(m.name);
+    });
+    if (m.holding || (m.stage && !m.paused)) { btn(row, "Stop and return to queue", function () { stopForm(m); }); }
+    card.appendChild(row);
+    if (m.paused && m.holding) { card.appendChild(el("div", "warnline", "Frozen where it was: Resume carries on. Its memory stays in use until then.")); }
+    card.style.display = "block";
+    if (fresh) {
+      var v = macVisual(m), x = v.x + v.R * 1.3 + 8;
+      if (x + 260 > W) { x = v.x - v.R * 1.3 - 258; }
+      card.style.left = clamp(x, 10, W - 260) + "px"; card.style.top = clamp(v.y - 60, 70, H - 220) + "px";
+    }
+  }
+  function stopForm(m) {
+    cardMode = "form"; card.innerHTML = "";
+    card.appendChild(el("h2", "", "Stop " + macName(m) + "?"));
+    card.appendChild(el("div", "sub", "Its job goes back to the queue for any Mac, and the work done on it so far is lost. " +
+                                      macName(m) + " stays paused until you resume it."));
+    var row = el("div", "btns");
+    btn(row, "Stop and return to queue", function () {
+      mine[m.name] = Object.assign(mine[m.name] || {}, { paused: true, holding: false }); applyMine(); openCard(m.name);
+    });
+    btn(row, "Cancel", function () { openCard(m.name); });
+    card.appendChild(row);
+  }
+  function renameForm(m) {
+    cardMode = "form"; card.innerHTML = "";
+    card.appendChild(el("h2", "", "Rename " + macName(m)));
+    card.appendChild(el("div", "sub", "Shown on every page. Leave it empty to use the computer name (" + m.name + ")."));
+    var f = document.createElement("form"), inp = document.createElement("input");
+    inp.maxLength = 40; inp.value = m.label || ""; inp.placeholder = m.name; f.appendChild(inp);
+    var row = el("div", "btns"), save = el("button", "", "Save"); save.type = "submit"; row.appendChild(save);
+    btn(row, "Cancel", function () { openCard(m.name); });
+    f.appendChild(row); card.appendChild(f);
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var o = mine[m.name] = mine[m.name] || {}; o.label = inp.value.trim() && inp.value.trim() !== m.name ? inp.value.trim() : null;
+      applyMine(); openCard(m.name);
+    });
+    inp.focus(); inp.select();
+  }
+  addEventListener("keydown", function (e) { if (e.key === "Escape") { closeCard(); } });
+  document.addEventListener("click", function (e) {
+    if (cardFor && e.target.isConnected && !card.contains(e.target) && e.target !== cv) { closeCard(); }
+  });
+
+  // Long press (about half a second) on the NAS, a Mac or Videos, then drag it
+  var press = null, dragging = null, suppressClick = false;
+  cv.addEventListener("pointerdown", function (e) {
+    var h = hit(e.clientX, e.clientY);
+    if (!h || !h.drag) { return; }
+    press = { x: e.clientX, y: e.clientY, key: h.drag, obj: h.mac ? h.v : h.drag === "nas" ? nas : foot, id: e.pointerId,
+              timer: setTimeout(function () {
+                if (!press) { return; }
+                dragging = press.obj; clearTimeout(hoverT); closeCard(); tip.style.opacity = 0; cv.style.cursor = "grabbing";
+                try { cv.setPointerCapture(press.id); } catch (err) { /* fine without */ }
+              }, 450) };
+  });
+  cv.addEventListener("pointermove", function (e) {
+    if (!press) { return; }
+    if (!dragging) { if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(press.timer); press = null; } return; }
+    setPlace(press.key, e.clientX, e.clientY); layout();
+  });
+  function endPress() {
+    if (!press) { return; }
+    clearTimeout(press.timer);
+    if (dragging) { savePlaced(); suppressClick = true; dragging = null; cv.style.cursor = "default"; layout(); }
+    press = null;
+  }
+  cv.addEventListener("pointerup", endPress);
+  cv.addEventListener("pointercancel", endPress);
+  document.getElementById("reset-layout").addEventListener("click", function (e) {
+    e.preventDefault(); delete placed[shape()]; savePlaced(); layout();
   });
   var toastT = null;
   function go(where) {
@@ -675,7 +822,13 @@
     el.textContent = "In the real page this opens " + where; el.style.opacity = 1;
     clearTimeout(toastT); toastT = setTimeout(function () { el.style.opacity = 0; }, 2200);
   }
-  cv.addEventListener("click", function (e) { var h = hit(e.clientX, e.clientY); if (h) { go(h.go); } });
+  cv.addEventListener("click", function (e) {
+    if (suppressClick) { suppressClick = false; return; }
+    var h = hit(e.clientX, e.clientY);
+    if (!h) { closeCard(); return; }
+    if (h.mac) { openCard(h.mac.name); return; }   // a tap on a touch screen
+    go(h.go);
+  });
   document.querySelectorAll("[data-go]").forEach(function (a) {
     a.addEventListener("click", function (e) { e.preventDefault(); go(a.getAttribute("data-go")); });
   });

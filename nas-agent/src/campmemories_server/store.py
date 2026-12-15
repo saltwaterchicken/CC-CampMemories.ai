@@ -14,6 +14,8 @@ A clip counts as indexed once it has the "moments" layer, however it got there.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import sqlite3
 import threading
@@ -56,6 +58,8 @@ CREATE TABLE IF NOT EXISTS speeds (at REAL, worker TEXT, kind TEXT, value REAL);
 CREATE TABLE IF NOT EXISTS labels (name TEXT PRIMARY KEY, label TEXT, updated REAL);
 -- Macs paused from the mesh view: they get no jobs, and a job one holds waits for it (the Mac app freezes the worker).
 CREATE TABLE IF NOT EXISTS paused (name TEXT PRIMARY KEY, at REAL);
+-- A small still of each finished video (sent by the Mac with the edit), for the mesh view's Videos cluster.
+CREATE TABLE IF NOT EXISTS posters (job INTEGER PRIMARY KEY, jpeg BLOB, at REAL);
 CREATE INDEX IF NOT EXISTS speeds_at ON speeds(at);
 """
 
@@ -487,7 +491,13 @@ class Store:
         with self.write() as db:
             row = self._own(db, job_id, worker)
             if not row["fp"]:
-                # An edit: no clip to file results under. What the Mac made (folder, files) stays with the job.
+                # An edit: no clip to file results under. What the Mac made (folder, files) stays with the job;
+                # its poster (a small JPEG still) goes in its own table, not in the job.
+                edit = (results or {}).get("edit")
+                if isinstance(edit, dict) and "poster" in edit:
+                    jpeg = _poster(edit.pop("poster"))
+                    if jpeg:
+                        db.execute("INSERT OR REPLACE INTO posters VALUES (?, ?, ?)", (job_id, jpeg, now))
                 db.execute("UPDATE jobs SET state='done', lease_until=NULL, error=NULL, output=?, updated=? WHERE id=?",
                            (json.dumps(results or {}), now, job_id))
                 return
@@ -638,6 +648,21 @@ class Store:
         """The running job each Mac holds, by Mac."""
         return {r["worker"]: r["id"] for r in self.read("SELECT worker, id FROM jobs WHERE state='running'")}
 
+    def poster(self, job_id: int) -> bytes | None:
+        rows = self.read("SELECT jpeg FROM posters WHERE job=?", (job_id,))
+        return bytes(rows[0]["jpeg"]) if rows else None
+
+    def videos(self, recent: int = 16) -> dict:
+        """For the mesh view's Videos: how many edits are done, being made and waiting, and the latest done ones
+        (newest first) with whether each has a poster."""
+        n = {r["state"]: r["n"] for r in self.read("SELECT state, COUNT(*) AS n FROM jobs WHERE kind='edit' GROUP BY state")}
+        rows = self.read("SELECT j.id, j.params, j.worker, j.updated, p.job IS NOT NULL AS poster FROM jobs j "
+                         "LEFT JOIN posters p ON p.job=j.id WHERE j.kind='edit' AND j.state='done' "
+                         "ORDER BY j.updated DESC LIMIT ?", (recent,))
+        return {"made": n.get("done", 0), "making": n.get("running", 0), "queued": n.get("queued", 0),
+                "recent": [{"id": r["id"], "params": r["params"], "at": r["updated"], "poster": bool(r["poster"])}
+                           for r in rows]}
+
     def labels(self) -> dict[str, str]:
         return {r["name"]: r["label"] for r in self.read("SELECT name, label FROM labels")}
 
@@ -677,3 +702,14 @@ class Store:
 
 def now() -> float:
     return time.time()
+
+
+def _poster(b64) -> bytes | None:
+    """A poster as sent by the Mac: base64 JPEG, at most 200 KB. Anything else is dropped."""
+    if not isinstance(b64, str) or len(b64) > 300_000:
+        return None
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    return raw if raw.startswith(b"\xff\xd8") and len(raw) <= 200_000 else None

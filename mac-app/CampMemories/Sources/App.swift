@@ -1,6 +1,6 @@
 // CC CampMemories.ai: the Mac's menu-bar app. It sets this Mac up as a CampMemories.ai worker (server, shares,
 // edits folder, background worker), keeps the shares mounted, and shows what the worker is doing.
-// Queuing videos happens on the server's page; "Open server page" goes there.
+// Queuing videos happens on the server's page; "Open page" opens the mesh view, which links to everything else.
 
 import AppKit
 import SwiftUI
@@ -80,6 +80,8 @@ struct MenuView: View {
     var showSetup: () -> Void
 
     var body: some View {
+        Button("About CC CampMemories.ai") { About.show() }
+        Divider()
         Text(model.headline)
         if let d = model.detail { Text(d) }
         if model.config.isSetUp {
@@ -97,14 +99,12 @@ struct MenuView: View {
                 Task { await model.togglePause() }
             }
             .disabled(model.busy != nil)
-            Button("Open server page") { model.open("/") }
-            Button("Open live page") { model.open("/mesh") }   // the mesh view; its Details link opens /live
+            Button("Open page") { model.open("/mesh") }   // the mesh view: the NAS opens Add footage, Videos the Videos tab, Details /live
             Button("Show the worker's log") { NSWorkspace.shared.open(Paths.log) }
         }
         Divider()
         Button("Setup…", action: showSetup)
         Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.setLoginItem($0) }))
-        Button("Licences") { NSWorkspace.shared.open(Paths.resources.appending(path: "licenses")) }
         Text("Build " + Paths.build)
         Divider()
         Button(model.config.isSetUp ? "Quit (the worker keeps running)" : "Quit") { NSApp.terminate(nil) }

@@ -255,13 +255,13 @@ The **CC CampMemories.ai Setup** window opens by itself. Work down its five sect
 ### 2.5 Check it
 
 - **The menu bar** shows the app's mountains icon. Click it: it should say **Idle**, or what it's working on.
-- **The live page:** open `http://<nas>:8750/live` (menu → **Open live page**). Within 30 seconds the Mac should show as **Connected**.
+- **The live page:** open `http://<nas>:8750/live` (menu → **Open page** opens the mesh view; its **Details** button goes to the live page). Within 30 seconds the Mac should show as **Connected**.
 
 ---
 
 ## Part 3: The first test
 
-1. **Pool one folder first.** On the server page (menu → **Open server page**), under **Add footage**, open the share with its arrow and tick one day's folder. It's added to the pool right away, subfolders included.
+1. **Pool one folder first.** On the server page (menu → **Open page**, then click the NAS), under **Add footage**, open the share with its arrow and tick one day's folder. It's added to the pool right away, subfolders included.
 2. **Watch it index** in the menu or on the live page.
    - The first clip also downloads the speech, picture and describing models, about 8 GB.
    - Note roughly how long one long clip takes.
@@ -291,7 +291,7 @@ The prompt and description are saved with each video, but they don't steer the c
 
 **The menu:**
 - **Pause the worker / Resume the worker:** pausing stops it at once. A job it had goes back to the queue within 10 minutes, for any Mac.
-- **Open server page**, **Open live page**, **Show the worker's log**.
+- **Open page** (the mesh view, which links to the server page and live page), **Show the worker's log**.
 - **Setup…:** change the server, shares, edits folder or name, then **Save and restart the worker**.
 - **Quit:** the worker keeps running. Only the menu, and remounting the shares, stop.
 

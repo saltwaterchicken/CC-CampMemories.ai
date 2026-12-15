@@ -193,6 +193,7 @@ def live_view(store, settings, extra: dict, started: float, t: float) -> dict:
                   "running": [j for j in running if j["kind"] == "edit"]},
         "recent": recent,
         "review": counts["jobs"]["review"],     # jobs in Needs a look (the mesh's red ember)
+        "videos": _videos(store),
         "problems": problems,
     }
 
@@ -227,3 +228,11 @@ def _ago(s: float) -> str:
     if s < 172800:
         return f"{s // 3600} h"
     return f"{s // 86400} days"
+
+
+def _videos(store) -> dict:
+    """The mesh view's Videos: counts, and the latest finished videos (their posters are at
+    /api/videos/<id>/poster.jpg, with the token)."""
+    v = store.videos()
+    v["recent"] = [{"id": r["id"], "title": job_title(r), "at": r["at"], "poster": r["poster"]} for r in v["recent"]]
+    return v

@@ -86,7 +86,7 @@ uv run campmemories worker --server http://<nas-address>:8750 --token-file <toke
 
 ## Checking it without the tunnel
 
-- On the LAN, `http://<nas-address>:8750/mesh` is the mesh view (what the menu bar's **Open live page** opens) and `http://<nas-address>:8750/live` the live page with every number. It asks for the token once, because port 8750 is the full API.
+- On the LAN, `http://<nas-address>:8750/mesh` is the mesh view (what the menu bar's **Open page** opens) and `http://<nas-address>:8750/live` the live page with every number. It asks for the token once, because port 8750 is the full API.
 - The admin status page at `http://<nas-address>:8750` links to it.
 - On the test NAS on this Mac, the view-only page is at `http://localhost:8751`.
 

@@ -1115,3 +1115,45 @@ def test_pause_resume_and_stop_from_the_mesh_view(env):
     assert app.handle("GET", "/api/status", {}, None)["workers"][0]["paused"]
     with pytest.raises(Exception):
         app.handle("POST", "/api/workers/pause", {}, {"worker": "mini", "paused": "yes"})
+
+
+def test_finished_videos_and_their_posters_for_the_mesh(env):
+    """The Mac sends a small JPEG still with each finished edit. The NAS keeps it apart from the job, serves it
+    with the token, and /api/live counts the videos for the mesh view's Videos cluster."""
+    import base64
+    footage, s, store, scan = env
+    make_clip(footage / "day1" / "v.mov")
+    settle(scan)
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    app.handle("POST", "/api/pool", {}, {"root": "Footage", "paths": ["day1"]})
+    app.handle("POST", "/api/edits", {}, {"title": "Fire", "variants": 2})
+    jpeg = b"\xff\xd8" + b"x" * 500 + b"\xff\xd9"
+    claim = lambda: app.handle("POST", "/api/jobs/claim", {}, {"worker": "mini", "kinds": ["edit"]})["job"]  # noqa: E731
+    a = claim()
+    app.handle("POST", f"/api/jobs/{a['id']}/complete", {}, {"worker": "mini", "results": {"edit": {
+        "version": "1", "poster": base64.b64encode(jpeg).decode(), "data": {"files": ["Fire (A).mp4"], "uses": []}}}})
+    b = claim()
+    app.handle("POST", f"/api/jobs/{b['id']}/complete", {}, {"worker": "mini", "results": {"edit": {
+        "version": "1", "poster": "not a picture", "data": {"files": [], "uses": []}}}})
+    v = app.handle("GET", "/api/live", {}, None)["videos"]
+    assert v["made"] == 2 and v["making"] == 0
+    assert [(r["id"], r["poster"]) for r in sorted(v["recent"], key=lambda r: r["id"])] == [(a["id"], True), (b["id"], False)]
+    assert v["recent"][0]["title"].startswith("Fire (")
+    assert "poster" not in store.job(a["id"])["output"]                     # kept apart from the job
+    assert store.poster(a["id"]) == jpeg and store.poster(b["id"]) is None
+
+    srv = make_server(app, "secret", "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        req = urllib.request.Request(f"{base}/api/videos/{a['id']}/poster.jpg", headers={"Authorization": "Bearer secret"})
+        with urllib.request.urlopen(req) as r:
+            assert r.headers["Content-Type"] == "image/jpeg" and r.read() == jpeg
+        for path, token, code in ((f"/api/videos/{a['id']}/poster.jpg", "", 401),
+                                  (f"/api/videos/{b['id']}/poster.jpg", "secret", 404)):
+            req = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {token}"})
+            with pytest.raises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req)
+            assert e.value.code == code
+    finally:
+        srv.shutdown()
