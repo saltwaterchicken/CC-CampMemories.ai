@@ -10,7 +10,7 @@ The part of CampMemories.ai that lives on the NAS. It's one small Docker contain
 - **wakes the Mac** at a set time when there's work waiting;
 - **answers the Mac** over a small HTTP API on port 8750, protected by a token.
 
-It **never transcodes, never runs AI, and never changes your video files.** The only files it writes on a footage share are inside hidden `.cc-index` folders. To forbid even that, mount the share read-only (`:ro`); results then stay in the catalog only.
+It **never transcodes, never runs AI, and never changes your video files.** (A separate, optional add-on container may later read video Prompts with a language model on NAS boxes with enough memory; this server container stays AI-free.) The only files it writes on a footage share are inside hidden `.cc-index` folders. To forbid even that, mount the share read-only (`:ro`); results then stay in the catalog only.
 
 ## Runs on
 
