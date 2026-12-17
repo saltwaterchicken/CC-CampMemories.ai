@@ -122,7 +122,7 @@ A footage share name **without spaces** is simplest. If yours has spaces, see th
    ```
 
    - **The Mac stays on all the time** (recommended; step 2.1 sets that up): leave the line exactly as it is, with nothing between the quotes. The server then never tries to wake it.
-   - **The Mac may sleep:** type its Ethernet MAC address between the two quotes, e.g. `CAMPMEMORIES_MAC_ADDRESS: "a1:b2:c3:d4:e5:f6"`. The server wakes it at the time on the next line (`CAMPMEMORIES_WAKE_AT`, `"23:00"` unless you change it), and only if there's work waiting.
+   - **The Mac may sleep:** type its Ethernet MAC address between the two quotes, e.g. `CAMPMEMORIES_MAC_ADDRESS: "a1:b2:c3:d4:e5:f6"`. The server wakes it at the time on the next line (`CAMPMEMORIES_WAKE_AT`, `"23:00"` unless you change it; for more than one time a day, separate them with commas, e.g. `"23:00, 11:00"`), and only if there's work waiting.
      - It must be the **Ethernet** address. A sleeping Mac can only be woken through its wired port.
      - An IP address won't do: a sleeping Mac doesn't answer at its IP address, so the wake-up signal is addressed to its network card's MAC address instead.
 
@@ -153,7 +153,7 @@ A footage share name **without spaces** is simplest. If yours has spaces, see th
     environment:
       TZ: America/Chicago                # CHANGE: your time zone, for the daily wake-up time
       CAMPMEMORIES_MAC_ADDRESS: ""       # CHANGE: the Mac's Ethernet MAC address, e.g. a1:b2:c3:d4:e5:f6
-      CAMPMEMORIES_WAKE_AT: "23:00"      # when to wake the Mac if jobs are waiting ("" = never)
+      CAMPMEMORIES_WAKE_AT: "23:00"      # when to wake the Macs if jobs are waiting; several: "23:00, 11:00" ("" = never)
       ...
     volumes:
       ...

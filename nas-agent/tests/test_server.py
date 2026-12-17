@@ -178,6 +178,10 @@ def test_wake_packet_and_time():
     assert p[:6] == b"\xff" * 6 and p[6:12] == bytes.fromhex("aabbcc001122") and len(p) == 102
     assert next_wake("23:00", datetime(2026, 7, 1, 22, 0)) == datetime(2026, 7, 1, 23, 0)
     assert next_wake("23:00", datetime(2026, 7, 1, 23, 0)) == datetime(2026, 7, 2, 23, 0)
+    # several times a day: the soonest one next
+    assert next_wake("23:00, 11:00", datetime(2026, 7, 1, 9, 0)) == datetime(2026, 7, 1, 11, 0)
+    assert next_wake("23:00, 11:00", datetime(2026, 7, 1, 11, 0)) == datetime(2026, 7, 1, 23, 0)
+    assert next_wake("23:00,11:00", datetime(2026, 7, 1, 23, 30)) == datetime(2026, 7, 2, 11, 0)
 
 
 def test_settings_from_env(tmp_path):
@@ -187,6 +191,9 @@ def test_settings_from_env(tmp_path):
     assert len(token) > 20 and Settings.from_env({"CAMPMEMORIES_DATA": str(tmp_path)}).ensure_token() == token
     with pytest.raises(ValueError):
         Settings.from_env({"CAMPMEMORIES_WAKE_AT": "11pm"})
+    with pytest.raises(ValueError):
+        Settings.from_env({"CAMPMEMORIES_WAKE_AT": "23:00, 11am"})
+    assert Settings.from_env({"CAMPMEMORIES_WAKE_AT": "23:00,11:00"}).wake_at == "23:00, 11:00"
 
 
 def test_http_api_end_to_end(env):

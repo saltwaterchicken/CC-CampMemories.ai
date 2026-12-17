@@ -8,7 +8,7 @@ import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .wake import parse_mac
+from .wake import parse_mac, wake_times
 from .matching import DEFAULT_INDEX_NEEDS, parse_needs
 
 VIDEO_EXT = {".mp4", ".mov", ".mxf", ".m4v", ".mts", ".avi", ".mkv"}
@@ -37,7 +37,7 @@ class Settings:
     stall_s: float = 900.0            # ... or if it checks in but reports no progress for this long (0 = never)
     max_attempts: int = 2             # the plan: failed jobs retry once, then wait for review
     mac_address: str = ""             # the Macs' Ethernet MAC addresses, for Wake-on-LAN (comma-separated)
-    wake_at: str = ""                 # "23:00": wake the Mac daily at this local time if jobs are waiting
+    wake_at: str = ""                 # "23:00" or "23:00, 11:00": wake the Macs daily at these local times if jobs are waiting
     wake_broadcast: str = "255.255.255.255"
     view_port: int = 0                # the view-only live page for a Cloudflare tunnel (0 = off)
     view_host: str = "127.0.0.1"      # only this NAS can reach it unless changed
@@ -86,8 +86,8 @@ class Settings:
             parse_mac(m)  # a typo fails at start, not silently at 23:00
         if s.view_port and s.view_port == s.port:
             raise ValueError("CAMPMEMORIES_VIEW_PORT must differ from CAMPMEMORIES_PORT")
-        if s.wake_at and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", s.wake_at):
-            raise ValueError(f"CAMPMEMORIES_WAKE_AT must look like 23:00, not {s.wake_at!r}")
+        if s.wake_at:
+            s.wake_at = ", ".join(wake_times(s.wake_at))  # a typo fails at start; shown as "23:00, 11:00"
         return s
 
     def ensure_token(self) -> str:

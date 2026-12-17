@@ -13,7 +13,7 @@ services:
     environment:
       TZ: America/Chicago                # CHANGE: your time zone, for the daily wake-up time
       CAMPMEMORIES_MAC_ADDRESS: ""       # CHANGE: the Mac's Ethernet MAC address, e.g. a1:b2:c3:d4:e5:f6
-      CAMPMEMORIES_WAKE_AT: "23:00"      # when to wake the Mac if jobs are waiting ("" = never)
+      CAMPMEMORIES_WAKE_AT: "23:00"      # when to wake the Macs if jobs are waiting; several: "23:00, 11:00" ("" = never)
       # CAMPMEMORIES_TOKEN: ""           # optional; left out, one is made on first start in data/token.txt
       # CAMPMEMORIES_PORT: "8750"        # if 8750 is taken on this NAS
       # The live status page for the team, through a Cloudflare tunnel (see docs/remote-status.md).
