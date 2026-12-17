@@ -365,7 +365,7 @@ def test_tags_in_the_prompt_steer_and_only_filters(tmp_path):
     from campmemories.analyze import SPEECH_VERSION
     cfg = Config()
     b = interpret("Start on #Sunset, only #color-war #Lake, lots of kids jumping at #waterfront; only dancing")
-    assert b["only"] == ["color-war", "lake"] and b["first"] == "#sunset" and b["version"] == 2
+    assert b["only"] == ["color-war", "lake"] and b["first"] == "#sunset" and b["version"] == 3
     assert [(w["text"], w["weight"]) for w in b["wants"]] == [("#sunset", 1.0), ("kids jumping at #waterfront", 1.5)]
     assert b["ignored"] == ["only dancing"]                     # "only" needs a #tag
     assert tag_key("Color War") == tag_key("#color_war") == "color-war"

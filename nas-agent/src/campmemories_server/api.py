@@ -50,7 +50,9 @@ POST /api/edits                           {"title", "description", "prompt", "le
                                            "edit_for": "horizontal"|"vertical", "export_both": bool,
                                            "keywords": [...] (only clips tagged with any of them; "only #tag"
                                            in the prompt adds to these),
-                                           "interpreter": "simple" (reads the prompt on the Mac),
+                                           "interpreter": "simple" | "model" (how the Mac reads the prompt;
+                                           "model" also reads the title and description, and needs a Mac
+                                           with the describer's model),
                                            "run_on": a Mac's worker name, or null for any Mac}
                                            Clips rated as rejects (-1 stars) are never used.
 GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: keywords on pooled clips
@@ -118,7 +120,7 @@ MAX_MUSIC = 300 * 1024 * 1024
 VARIANTS = "ABCDE"
 CAMP_SOUND = ("duck", "low", "mute")
 SHAPES = ("horizontal", "vertical")
-INTERPRETERS = ("simple",)  # how the Mac reads a video's Prompt; local and cloud language models come later
+INTERPRETERS = ("simple", "model")  # how the Mac reads a video's Prompt: phrases only, or the language model
 TAG = re.compile(r"#([^\s,;.!?#]+)")
 PHRASES = re.compile(r"[,;.\n!?]+|\bthen\b")
 ONLY = re.compile(r"^(?:(?:and|also|plus)\s+)*only\s+(.+)$")
@@ -350,6 +352,8 @@ class App:
                     if wanted and not wanted & {tag_key(k) for k in t["keywords"]}:
                         continue
                     job["clips"].append({"fp": fp, "paths": paths, "drone": fp in drones, **t})
+                if job["params"].get("interpreter") == "model":  # the language model reads the keyword list
+                    job["keyword_counts"] = self.store.keyword_counts()
                 # What the finished variants of this video used, whichever Mac made them
                 job["earlier"] = self.store.earlier_variants({**job, "params": json.dumps(job["params"])})
         return {"job": job, "lease_s": self.settings.lease_s}

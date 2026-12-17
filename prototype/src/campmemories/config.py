@@ -69,6 +69,10 @@ class Config:
     prompt_sim_lo: float = 0.06
     prompt_sim_hi: float = 0.11
     prompt_min_rel: float = 0.5       # a match at least this strong can open or close the video, and is counted
+    avoid_weight: float = 0.6         # a moment matching a soft Avoid has its score cut by up to this share
+    avoid_min_rel: float = 0.8        # how strong a match to an Avoid must be to count (picture matching is loose)
+    pace_slow: float = 1.35           # a slow part's shots run this much longer than usual (the model's brief)
+    pace_fast: float = 0.7            # ... and a fast part's this much shorter
 
     # Stars from CC Media Sherpa or Premiere (1-5): each star above or below 3 moves a clip's moments by this much
     star_weight: float = 0.08

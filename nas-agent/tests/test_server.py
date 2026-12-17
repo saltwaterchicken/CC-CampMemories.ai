@@ -599,7 +599,7 @@ def test_edit_queue_variants_music_and_outputs(env):
         week = call("POST", "/api/edits", {"title": "Week", "length": 45, "variants": 3, "music": m["id"],
                                            "music_name": "Camp Song.mp3", "edit_for": "vertical", "export_both": True,
                                            "sources": [{"root": "Footage", "path": "day1"}]})[1]
-        dock = call("POST", "/api/edits", {"title": "Dock", "variants": 2})[1]
+        dock = call("POST", "/api/edits", {"title": "Dock", "variants": 2, "interpreter": "model", "prompt": "the dock"})[1]
         assert len(week["jobs"]) == 3 and len(dock["jobs"]) == 2
 
         # Indexing first, then every video's A before any B.
@@ -621,8 +621,10 @@ def test_edit_queue_variants_music_and_outputs(env):
             if p["title"] == "Week":
                 assert p["music"] == m["id"] and p["length"] == 45
                 assert p["edit_for"] == "vertical" and p["export_both"] is True and p["interpreter"] == "simple"
+                assert "keyword_counts" not in job
             else:
                 assert p["edit_for"] == "horizontal" and p["export_both"] is False
+                assert p["interpreter"] == "model" and isinstance(job["keyword_counts"], list)  # for the model
             if p["title"] + p["variant"] == "DockB":
                 call("POST", f"/api/jobs/{job['id']}/fail", {"worker": "mac", "error": "no usable moments"})
                 continue
@@ -1183,3 +1185,11 @@ def test_settings_keep_ntfy_and_the_licence_key(env):
     with pytest.raises(ApiError) as e:
         app.handle("POST", "/api/notify/test", {}, {})
     assert e.value.status == 400
+
+
+def test_the_language_model_interpreter_needs_the_describer():
+    from campmemories_server import matching
+    model = {"prompt": "kids at the lake", "interpreter": "model"}
+    assert "describe" in matching.needs("edit", model)
+    assert "describe" not in matching.needs("edit", {**model, "interpreter": "simple"})
+    assert "describe" not in matching.needs("edit", {**model, "prompt": ""})   # nothing to read

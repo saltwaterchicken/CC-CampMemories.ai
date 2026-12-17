@@ -64,19 +64,22 @@ def plan_pool(
     slots: list[float] | None = None,
     drone_cap_s: float | None = None,
     arrange: Callable[[list[dict]], list[dict]] | None = None,
+    pace: float = 1.0,
 ) -> tuple[list[dict], dict]:
     """Pick moments from the whole pool. Returns (edl clips in capture order, stats for the report).
     With `slots` (seconds per clip, from the music) it picks one moment per slot; the nth pick in
     capture order fills the nth slot, so every pick must be able to fill the longest one.
     `drone_cap_s` caps the seconds taken from clips flagged as drone footage (clip["drone"]), in every pass.
     Moments marked m["_must"] (the brief's first and last) are tried before anything else, and `arrange`
-    reorders the capture-ordered picks (e.g. to open and close on them) before music slots are filled."""
+    reorders the capture-ordered picks (e.g. to open and close on them) before music slots are filled.
+    `pace` scales the shots' lengths (the brief's pace: above 1 slower, below 1 faster); music sets its own."""
     slot_max = max(slots) if slots else 0.0
     if slots:
         target = sum(slots)
     pool_s = sum(c["duration"] for c in clips.values()) or 1.0
     target = min(target, pool_s)
-    expected = max(1.0, target / ((cfg.clip_min_s + cfg.clip_max_s) / 2)) if not slots else len(slots)
+    expected = max(1.0, target / ((cfg.clip_min_s + cfg.clip_max_s) / 2 * pace)) if not slots else len(slots)
+    shortest = max(1.0, cfg.clip_min_s * min(1.0, pace))
 
     used_by_fp: dict[str, list[tuple[float, float]]] = defaultdict(list)
     for fp, a, b in used or []:
@@ -111,7 +114,7 @@ def plan_pool(
         for m in ranked:
             if slots and len(picked) >= len(slots):
                 break
-            if not slots and (total >= target or target - total < cfg.clip_min_s * 0.75):
+            if not slots and (total >= target or target - total < shortest * 0.75):
                 break
             if any(p["_m"] is m for p in picked):
                 continue
@@ -138,10 +141,10 @@ def plan_pool(
             if any(_same_scene(m, p["_m"], clip["day"] == clips[p["fp"]]["day"], strict, cfg) for p in picked):
                 skipped["near-duplicate"] += 1
                 continue
-            length = min(_clip_length(m["score"], cfg), target - total + 0.5) if not slots else slot_max
+            length = min(_clip_length(m["score"], cfg) * pace, target - total + 0.5) if not slots else slot_max
             visual, audio = features(fp)
             a, b = best_subclip(m["start"], m["end"], visual, audio, length)
-            if b - a < (slot_max - 1e-3 if slots else cfg.clip_min_s):
+            if b - a < (slot_max - 1e-3 if slots else shortest):
                 continue  # flash cuts from very short shots read as glitches
             if _overlaps(a, b, [(p["src_in"], p["src_out"]) for p in picked if p["fp"] == fp], gap):
                 continue
@@ -171,6 +174,8 @@ def plan_pool(
         "score": round(p["_m"]["score"], 3), "reason": _reason(p["_m"]), "dark": p["_m"].get("dark", False),
         "day": clips[p["fp"]]["day"], "camera": clips[p["fp"]]["camera"], "name": clips[p["fp"]]["name"],
         **({"prompt": p["_m"]["prompt"]} if p["_m"].get("prompt") else {}),
+        **({"part": p["part"]} if "part" in p else {}),
+        **({"avoided": p["_m"]["avoided"]} if p["_m"].get("avoided") else {}),
     } for p in picked]
     stats = {
         "pool_clips": len(clips), "pool_hours": round(pool_s / 3600, 2), "days": len(day_s),

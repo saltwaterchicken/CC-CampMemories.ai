@@ -676,6 +676,8 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                   name=safe_name(label), drone_max=p.get("drone_max"),
                   edit_for=p.get("edit_for") or "horizontal", export_both=bool(p.get("export_both")),
                   prompt=p.get("prompt"), interpreter=p.get("interpreter") or "simple",
+                  title=title, description=p.get("description") or "",
+                  keyword_counts={k["name"]: int(k["clips"]) for k in job.get("keyword_counts") or []},
                   progress=lambda f: report.progress(job["id"], f), log=lambda m: print(f"  {m}", flush=True))
         reused = False
         try:

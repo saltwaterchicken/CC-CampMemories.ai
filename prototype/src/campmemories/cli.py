@@ -23,7 +23,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -70,14 +70,17 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
              length: float, label: str, music: str | None = None, camp_sound: str = "duck", crop: bool = False,
              used: list | None = None, seed: int = 0, name: str = "reel", record: dict | None = None,
              same_as=None, drone_max: dict | None = None, edit_for: str = "horizontal", export_both: bool = False,
-             prompt: str | None = None, interpreter: str = "simple", progress=None, log=print) -> dict:
+             prompt: str | None = None, interpreter: str = "simple", title: str = "", description: str = "",
+             keyword_counts: dict[str, int] | None = None, progress=None, log=print) -> dict:
     """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
     A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
     brief. With `record` (the edit's params), the moments used are saved in the catalog. `same_as(picks)` may
     name an earlier cut the plan repeats; then SameCut is raised before anything is written or rendered.
     `edit_for` ("horizontal" or "vertical") is the shape the moments and crops are chosen for; `export_both`
     also renders the same cut in the other shape. `prompt` is read by `interpreter` (brief.py) into a brief
-    that favours matching moments and can set the first and last."""
+    that favours matching moments and can set the first and last. The "model" interpreter also reads `title`
+    and `description` with the library's `keyword_counts`, and its brief adds Avoid, a Shape (parts in order,
+    each with its share and pace) and the video's pace."""
     if edit_for not in SHAPES:
         raise ValueError(f"edit_for must be one of {', '.join(SHAPES)}")
     if not clips:
@@ -85,8 +88,15 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     rows = catalog.moments(list(clips))
     scored = pool_scores(rows, cfg)
     apply_stars(scored, clips, cfg)
-    brief = B.interpret(prompt, interpreter)
+    brief = B.interpret(prompt, interpreter, title=title, description=description, length=length,
+                        edit_for=edit_for, keywords=keyword_counts or {}, cache_dir=cache_root / "briefs", log=log)
     matched = B.match(brief, scored, cache_root, cfg, log, clips) if brief["wants"] else None
+    scored, avoided = B.avoid(brief, scored, cache_root, cfg, log, clips)
+    if matched is not None or avoided:
+        matched = {**(matched or {}), "avoided": avoided}
+    if not scored:
+        raise ReelError("Nothing to cut: every moment matched something the Prompt said never to show.")
+    B.parts(brief, scored, cache_root, cfg, clips)
     if seed:
         rng = random.Random(seed)
         for m in scored:
@@ -103,7 +113,8 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         vertical_scores(scored, clips, crop, cache_root, cfg, log)
     edl_clips, stats = plan_pool(scored, clips, length, cfg, feature_loader(cache_root), used or [],
                                  [b - a for a, b in slots] if slots else None, drone_cap_s=drone_cap,
-                                 arrange=B.arrange if brief["first"] or brief["last"] else None)
+                                 arrange=B.arrange_for(brief, cfg, feature_loader(cache_root), bool(slots)),
+                                 pace=B.pace_factor(brief.get("pace"), cfg))
     if not edl_clips:
         raise ReelError("No usable moments found (everything was too dark, blurry or already used).")
     earlier = same_as(edl_clips) if same_as else None
@@ -114,7 +125,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         for s in sources.values():
             s["crop"] = {"top": 0, "bottom": 0}
     edl = make_edl(sources, edl_clips, length, "pool-heuristic-v1")
-    if brief["wants"] or brief["ignored"] or brief.get("only"):
+    if brief["wants"] or brief["ignored"] or brief.get("only") or brief.get("read"):
         edl["brief"] = {**brief, "matched": matched}
     if track:
         add_music(edl, track, slots[:len(edl_clips)], cache_root, camp_sound, cfg)
@@ -231,6 +242,8 @@ def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, c
         made = cut_reel(catalog, clips, cfg, Path(args.cache), out_dir, length=args.length, label=f"{label} reel {stamp}",
                         music=args.music, camp_sound=args.camp_sound, crop=crop_on, used=used,
                         edit_for=args.edit_for, export_both=args.export_both, prompt=args.prompt,
+                        interpreter=args.interpreter, title=args.title or "", description=args.description or "",
+                        keyword_counts=dict(Counter(k for c in clips.values() for k in c.get("keywords") or [])),
                         record={"length": args.length, "days": days} if record else None,
                         log=lambda m: print(m, flush=True))
     except ReelError as e:
@@ -256,6 +269,47 @@ def add_music(edl: dict, track, slots: list, cache_root: Path, camp_sound: str, 
     edl["music"] = {"path": track.path, "start": slots[0][0], "length": edl["length"],
                     "tempo": track.tempo, "track_duration": track.duration,
                     "dip": cfg.music_dip, "fade_s": cfg.music_fade_s}
+
+
+def read_section(b: dict, edl: dict, m: dict) -> list[str]:
+    """"How your Prompt was read": the model's brief in plain words (nothing for Simple's)."""
+    r = b.get("read") or {}
+    out = []
+    if r.get("by", "").startswith("simple"):
+        out += [f"- Read by Simple: {r['by'].split(': ', 1)[-1]}.", ""]
+    if b.get("interpreter") != "model":
+        return out
+    secs = f" in {r['seconds']:.0f} s" if r.get("seconds") and not r.get("cached") else ""
+    out += ["### How your Prompt was read", "",
+            f"Read by the language model{secs}{' (an earlier reading of the same Prompt, reused)' if r.get('cached') else ''}. "
+            f"Mood: **{b.get('mood') or 'not set'}**, pace: **{b.get('pace') or 'medium'}**.", ""]
+    shape = b.get("shape") or []
+    if shape:
+        out.append("**Shape**, in order:")
+        clips = edl["clips"]
+        for k, part in enumerate(shape):
+            secs_used = sum(c["src_out"] - c["src_in"] for c in clips if c.get("part") == k)
+            out.append(f"{k + 1}. {part['part']}: {part['share'] * 100:.0f}% of the length, {part['pace']} "
+                       f"({sum(1 for c in clips if c.get('part') == k)} shot(s), {secs_used:.0f} s)")
+        out.append("")
+    items = b.get("avoid") or []
+    if items:
+        hit = (m or {}).get("avoided") or {}
+        out.append("**Avoid:** " + "; ".join(
+            f"{a['text']} ({'never shown' if a.get('strict') else 'kept to a minimum'}"
+            + (f", {hit.get(a['text'], 0)} moment(s) matched" if hit else "") + ")" for a in items))
+    hints = b.get("footage_hints") or []
+    if hints:
+        out.append("**Footage hints** (not used to filter yet; pick these folders when queuing): "
+                   + "; ".join(f"{h.get('text')} ({h.get('kind')})" for h in hints))
+    for title, key in (("Assumed", "assumed"), ("Couldn't promise", "couldnt_promise"), ("Couldn't use", "couldnt_use")):
+        if b.get(key):
+            out.append(f"**{title}:**")
+            out += [f"- {x}" for x in b[key]]
+    if r.get("fixes"):
+        out.append("**Checked by the app:**")
+        out += [f"- {x}" for x in r["fixes"]]
+    return out + [""]
 
 
 def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool, cfg: Config) -> str:
@@ -305,6 +359,7 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
     if b:
         m = b.get("matched") or {}
         lines += ["", f"## Prompt ({b['interpreter']} interpreter)", "", f"> {b['prompt']}", ""]
+        lines += read_section(b, edl, m)
         if b.get("only"):
             lines.append(f"- **Only clips tagged** {', '.join('#' + t for t in b['only'])}: "
                          f"{len(clips)} clip(s) had one of them")
@@ -513,6 +568,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="the shape the moments and crops are chosen for (vertical = 9:16 for social)")
         sp.add_argument("--export-both", action="store_true", help="also render the cut in the other shape")
         sp.add_argument("--prompt", help='what the video should show, e.g. "start on the lake, lots of color war, end at the campfire"')
+        sp.add_argument("--interpreter", choices=sorted(B.INTERPRETERS), default="simple",
+                        help="how the Prompt is read: simple (phrases, start/end) or model (the language model)")
+        sp.add_argument("--title", help="the video's title (the model interpreter reads it)")
+        sp.add_argument("--description", help="who it's for and how it should feel (the model interpreter reads it)")
         sp.add_argument("--crop-burnins", action="store_true",
                         help="crop burned-in timecode/filename bars if detected (off by default)")
         sp.add_argument("--no-crop-burnins", action="store_true", help=argparse.SUPPRESS)

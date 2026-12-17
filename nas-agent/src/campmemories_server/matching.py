@@ -10,7 +10,8 @@ or shot descriptions. By default indexing needs all three (CAMPMEMORIES_INDEX_NE
 empty lets any worker index). Leaving "describe" out also stops the server asking for descriptions.
 
 Edits read the stored analysis, so they need less: an edits folder, Apple Vision when the video is vertical (or
-exports both shapes), and SigLIP when it has a Prompt (text-to-picture matching).
+exports both shapes), SigLIP when it has a Prompt (text-to-picture matching), and the describer's model when
+that Prompt is read by the language model (the "model" interpreter runs the same Qwen3-VL).
 
 A worker that sends no caps (an older version) is treated as able to do everything, as before.
 
@@ -55,6 +56,8 @@ def needs(kind: str, params, index_needs: tuple[str, ...] = DEFAULT_INDEX_NEEDS)
             out.add("subjects")
         if str(p.get("prompt") or "").strip():
             out.add("vision")
+            if p.get("interpreter") == "model":
+                out.add("describe")
         return out
     return set()
 
