@@ -678,6 +678,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                   prompt=p.get("prompt"), interpreter=p.get("interpreter") or "simple",
                   title=title, description=p.get("description") or "",
                   keyword_counts={k["name"]: int(k["clips"]) for k in job.get("keyword_counts") or []},
+                  recent=job.get("recent") or [], proxies_left_out=int(job.get("proxies_left_out") or 0),
                   progress=lambda f: report.progress(job["id"], f), log=lambda m: print(f"  {m}", flush=True))
         reused = False
         try:

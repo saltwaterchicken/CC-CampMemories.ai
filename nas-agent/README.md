@@ -148,6 +148,7 @@ All of these are environment variables in `compose.yaml`.
 | `CAMPMEMORIES_INDEX_NEEDS` | `speech,vision,describe` | What a Mac must have to index (see [More than one Mac](../docs/more-macs.md)); empty lets any Mac index. Without `describe`, clips count as indexed without shot descriptions |
 | `CAMPMEMORIES_WAKE_AT` | none | Daily wake time, e.g. `23:00`, or several, e.g. `23:00, 11:00`. At each, it wakes the Macs only if jobs are waiting |
 | `CAMPMEMORIES_WAKE_BROADCAST` | `255.255.255.255` | Broadcast address for the wake packet |
+| `CAMPMEMORIES_COOLDOWN_VIDEOS` | `5` | Moments used by the last this-many videos are less likely in a new one (`0` = off) |
 | `CAMPMEMORIES_SCAN_INTERVAL` | `60` | Seconds between scans |
 | `CAMPMEMORIES_SETTLE` | `30` | Seconds a file must stay unchanged before it's indexed |
 | `CAMPMEMORIES_VIEW_PORT` | off | View-only live page for a Cloudflare tunnel (`8751` in `compose.yaml`) |

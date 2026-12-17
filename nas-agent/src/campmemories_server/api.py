@@ -58,7 +58,9 @@ POST /api/edits                           {"title", "description", "prompt", "le
 GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: keywords on pooled clips
                                            one job per variant; every video's A runs before any B, and one variant
                                            of a video at a time. Claimed edit jobs carry their clips (with a drone
-                                           flag) and "earlier": the moments finished variants used.
+                                           flag; a proxy whose original is there too is left out, proxies.py),
+                                           "earlier": the moments finished variants used, and "recent": the
+                                           moments the last few other videos used (CAMPMEMORIES_COOLDOWN_VIDEOS).
 GET  /api/settings                        {"drone_default", "ntfy", "licence_key"}
 POST /api/settings                        {"drone_default": {"unit", "value"} or null, "ntfy": {server, topic, events},
                                            "licence_key": "CI1-..." or ""}
@@ -88,7 +90,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import API_VERSION, __version__, code_id, matching, notify
+from . import API_VERSION, __version__, code_id, matching, notify, proxies
 from .library import LibraryError
 from .live import ONLINE_S, job_title, live_view, plain_reason
 from .store import JOB_STATES, SPEED_KINDS, now
@@ -341,6 +343,11 @@ class App:
                 job["paths"] = pooled + [p for p in job["clip"]["paths"] if p not in pooled]
             if job["kind"] == "edit":
                 found = self.store.indexed_clips_under(job["params"].get("sources") or [])
+                # A proxy and its original are the same footage: use the original only (proxies.py)
+                left_out = proxies.proxy_pairs(self.store.clip_facts(list(found)))
+                for fp in left_out:
+                    found.pop(fp, None)
+                job["proxies_left_out"] = len(left_out)
                 drones = self.store.drone_fps(list(found))
                 tags = self.store.tags_for(list(found))
                 wanted = {tag_key(k) for k in job["params"].get("keywords") or []}
@@ -356,6 +363,8 @@ class App:
                     job["keyword_counts"] = self.store.keyword_counts()
                 # What the finished variants of this video used, whichever Mac made them
                 job["earlier"] = self.store.earlier_variants({**job, "params": json.dumps(job["params"])})
+                # What the last few other videos used: the Mac lowers those moments so videos don't repeat
+                job["recent"] = self.store.recent_uses(job["params"].get("group"), self.settings.cooldown_videos)
         return {"job": job, "lease_s": self.settings.lease_s}
 
     def _job_call(self, fn, job_id):

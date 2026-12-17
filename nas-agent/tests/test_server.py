@@ -617,6 +617,7 @@ def test_edit_queue_variants_music_and_outputs(env):
             order.append(p["title"] + p["variant"])
             names = sorted(c["paths"][0]["rel"] for c in job["clips"])
             assert all(c["drone"] is False for c in job["clips"])      # the Mac hears which clips are drone footage
+            assert isinstance(job["recent"], list) and job["proxies_left_out"] == 0
             assert names == (["day1/a.mov"] if p["title"] == "Week" else ["day1/a.mov", "day2/b.mov"])
             if p["title"] == "Week":
                 assert p["music"] == m["id"] and p["length"] == 45
@@ -1193,3 +1194,35 @@ def test_the_language_model_interpreter_needs_the_describer():
     assert "describe" in matching.needs("edit", model)
     assert "describe" not in matching.needs("edit", {**model, "interpreter": "simple"})
     assert "describe" not in matching.needs("edit", {**model, "prompt": ""})   # nothing to read
+
+
+def test_a_proxy_is_matched_to_its_original_only_when_name_length_and_size_agree():
+    from campmemories_server.proxies import proxy_pairs
+
+    uhd, hd = 3840 * 2160, 1920 * 1080
+
+    def c(fp, rel, d, pixels):
+        return {"fp": fp, "rels": [rel], "duration": d, "pixels": pixels}
+    # the GoPro case: a ProRes proxy, in another folder, bigger on disk than the HEVC original (size isn't used)
+    gopro = [c("orig", "GoPro/GX010114.MP4", 704.704, uhd), c("prox", "Week3 Proxies/GX010114_Proxy.mov", 704.704, hd)]
+    assert proxy_pairs(gopro) == {"prox": "orig"}
+    assert proxy_pairs([c("o", "a/B.mov", 30, hd), c("p", "Proxies/B.mov", 30, hd)]) == {"p": "o"}  # same size, folder
+    assert proxy_pairs([c("o", "a/B.mov", 30, hd), c("p", "a/b proxy.MP4", 30.08, hd)]) == {"p": "o"}  # case, space
+    # never merged: lengths 0.3 s apart (a short generic name used on two days), a bigger picture than the
+    # "original", no proxy mark, or no original among the clips
+    assert proxy_pairs([c("o", "d1/2026-07-21-CL_L.MP4", 4.371, hd), c("p", "d2/2026-07-21-CL_L_Proxy.mov", 4.738, hd)]) == {}
+    assert proxy_pairs([c("o", "a/B.mov", 30, hd), c("p", "a/B_Proxy.mov", 30, uhd)]) == {}
+    assert proxy_pairs([gopro[0], c("p", "07-12/GX010114.MP4", 704.704, hd)]) == {}
+    assert proxy_pairs([gopro[1]]) == {}
+    assert proxy_pairs([c("o", "a/Proxy.mov", 30, hd), c("p", "b/Proxy_proxy.mov", 30, hd)]) == {"p": "o"}
+
+
+def test_recent_uses_are_the_last_few_other_videos(tmp_path):
+    store = Store(tmp_path / "c.sqlite")
+    for i, g in enumerate(["g1", "g1", "g2", "g3"]):
+        j = store.add_job("edit", None, {"group": g, "variant": "AB"[i % 2]}, 100 + i)
+        with store.write() as db:
+            db.execute("UPDATE jobs SET state='done', updated=?, output=? WHERE id=?",
+                       (200 + i, json.dumps({"edit": {"data": {"uses": [[f"fp{i}", 1.0, 3.0]]}}}), j))
+    assert store.recent_uses("g3", 2) == [["fp2", 1.0, 3.0], ["fp1", 1.0, 3.0], ["fp0", 1.0, 3.0]]  # g2, then g1
+    assert store.recent_uses("g3", 1) == [["fp2", 1.0, 3.0]] and store.recent_uses(None, 0) == []

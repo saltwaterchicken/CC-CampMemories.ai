@@ -431,6 +431,39 @@ class Store:
                 out.append({"variant": json.loads(r["params"]).get("variant"), "uses": data["uses"]})
         return out
 
+    def recent_uses(self, group: str | None, videos: int) -> list[list]:
+        """The moments ([fp, in, out]) the last `videos` finished videos used, other than this one (`group`):
+        every finished variant of each, as the Macs reported them."""
+        if videos <= 0:
+            return []
+        groups: list[str] = []
+        out: list[list] = []
+        for r in self.read("SELECT params, output FROM jobs WHERE kind='edit' AND state='done' ORDER BY updated DESC, id DESC"):
+            g = json.loads(r["params"] or "{}").get("group")
+            if not g or g == group:
+                continue
+            if g not in groups:
+                if len(groups) >= videos:
+                    break
+                groups.append(g)
+            out += ((json.loads(r["output"] or "{}").get("edit") or {}).get("data") or {}).get("uses") or []
+        return out
+
+    def clip_facts(self, fps: list[str]) -> list[dict]:
+        """For telling proxies from originals (proxies.py): each clip's paths, length and picture size."""
+        out = []
+        for i in range(0, len(fps), 500):
+            part = fps[i:i + 500]
+            rels: dict[str, list[str]] = {}
+            for r in self.read(f"SELECT fp, rel FROM paths WHERE fp IN ({','.join('?' * len(part))})", tuple(part)):
+                rels.setdefault(r["fp"], []).append(r["rel"])
+            for r in self.read(f"SELECT fp, json_extract(probe, '$.duration') d, json_extract(probe, '$.width') w, "
+                               f"json_extract(probe, '$.height') h FROM clips WHERE fp IN ({','.join('?' * len(part))})",
+                               tuple(part)):
+                out.append({"fp": r["fp"], "rels": rels.get(r["fp"], []), "duration": r["d"],
+                            "pixels": (r["w"] or 0) * (r["h"] or 0)})
+        return out
+
     def _own(self, db, job_id: int, worker: str):
         row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if row is None:

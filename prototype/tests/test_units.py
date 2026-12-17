@@ -396,3 +396,14 @@ def test_indexing_steps_reach_the_hook_and_never_break_indexing():
         A.on_step(None)
     A.step("picture")                   # nobody listening: nothing happens
     assert seen == ["speech"] and set(A.STEPS) == {"proxy", "picture", "speech", "describe"}
+
+
+def test_moments_recent_videos_used_are_less_likely():
+    from campmemories.cli import cool_down
+    cfg = Config()
+    scored = [{"fp": "go", "start": a, "end": a + 4, "score": 2.0} for a in (134.0, 140.0, 300.0)] + \
+             [{"fp": "cl", "start": 0.0, "end": 4.0, "score": 1.0}]
+    assert cool_down(scored, [["go", 137.2, 141.2], ["other", 0, 5]], cfg) == 2   # 134-138 and 140-144 overlap it
+    s = {(m["fp"], m["start"]): m["score"] for m in scored}
+    assert s[("go", 134.0)] == s[("go", 140.0)] == 2.0 * cfg.recent_weight
+    assert s[("go", 300.0)] == 2.0 and s[("cl", 0.0)] == 1.0 and cool_down(scored, [], cfg) == 0

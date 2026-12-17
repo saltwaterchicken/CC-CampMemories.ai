@@ -71,7 +71,8 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
              used: list | None = None, seed: int = 0, name: str = "reel", record: dict | None = None,
              same_as=None, drone_max: dict | None = None, edit_for: str = "horizontal", export_both: bool = False,
              prompt: str | None = None, interpreter: str = "simple", title: str = "", description: str = "",
-             keyword_counts: dict[str, int] | None = None, progress=None, log=print) -> dict:
+             keyword_counts: dict[str, int] | None = None, recent: list | None = None, proxies_left_out: int = 0,
+             progress=None, log=print) -> dict:
     """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
     A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
     brief. With `record` (the edit's params), the moments used are saved in the catalog. `same_as(picks)` may
@@ -80,7 +81,9 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     also renders the same cut in the other shape. `prompt` is read by `interpreter` (brief.py) into a brief
     that favours matching moments and can set the first and last. The "model" interpreter also reads `title`
     and `description` with the library's `keyword_counts`, and its brief adds Avoid, a Shape (parts in order,
-    each with its share and pace) and the video's pace."""
+    each with its share and pace) and the video's pace. `recent` ([fp, in, out] used by the last few other
+    videos) lowers those moments' scores (cfg.recent_weight), so videos don't keep repeating the same shots;
+    `proxies_left_out` (the server's count of proxies dropped in favour of their originals) is for the report."""
     if edit_for not in SHAPES:
         raise ValueError(f"edit_for must be one of {', '.join(SHAPES)}")
     if not clips:
@@ -88,6 +91,9 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     rows = catalog.moments(list(clips))
     scored = pool_scores(rows, cfg)
     apply_stars(scored, clips, cfg)
+    lowered = cool_down(scored, recent or [], cfg)
+    if lowered:
+        log(f"Cooldown: {lowered} moment(s) used by recent videos are less likely this time")
     brief = B.interpret(prompt, interpreter, title=title, description=description, length=length,
                         edit_for=edit_for, keywords=keyword_counts or {}, cache_dir=cache_root / "briefs", log=log)
     matched = B.match(brief, scored, cache_root, cfg, log, clips) if brief["wants"] else None
@@ -115,6 +121,9 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
                                  [b - a for a, b in slots] if slots else None, drone_cap_s=drone_cap,
                                  arrange=B.arrange_for(brief, cfg, feature_loader(cache_root), bool(slots)),
                                  pace=B.pace_factor(brief.get("pace"), cfg))
+    stats["recent_lowered"] = lowered
+    stats["recent_picked"] = sum(1 for c in edl_clips if c.get("recent"))
+    stats["proxies_left_out"] = proxies_left_out
     if not edl_clips:
         raise ReelError("No usable moments found (everything was too dark, blurry or already used).")
     earlier = same_as(edl_clips) if same_as else None
@@ -162,6 +171,21 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
 
 
 SHAPES = ("horizontal", "vertical")
+
+
+def cool_down(scored: list[dict], recent: list, cfg: Config) -> int:
+    """Moments that overlap what recent videos used get their score cut to cfg.recent_weight of it (they can
+    still win, if they're far better than anything else). Returns how many were lowered."""
+    used: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for fp, a, b in recent:
+        used[fp].append((float(a), float(b)))
+    n = 0
+    for m in scored:
+        if any(m["start"] < b and m["end"] > a for a, b in used.get(m["fp"], ())):
+            m["score"] *= cfg.recent_weight
+            m["recent"] = True
+            n += 1
+    return n
 
 
 def apply_stars(scored: list[dict], clips: dict, cfg: Config) -> None:
@@ -334,6 +358,10 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
             + (f" (limit {stats['drone_cap_s']:.1f}s)" if stats.get("drone_cap_s") is not None else " (no limit)")
             if stats.get("drone_clips") else "none in the sources"),
         f"- Excluded as used in recent edits: {stats['excluded_as_recently_used']}",
+        *([f"- Used by recent videos (less likely this time): {stats['recent_lowered']} moment(s); "
+           f"{stats['recent_picked']} of them made it in anyway"] if stats.get("recent_lowered") else []),
+        *([f"- Proxies left out (their originals are in the sources): {stats['proxies_left_out']}"]
+          if stats.get("proxies_left_out") else []),
         f"- Skipped for variety: " + (", ".join(f"{v} {k}" for k, v in stats["skipped"].items()) or "none"),
         f"- Reel: {len(edl['clips'])} clips, {edl['length']:.1f}s, "
         f"{edl['output']['width']}x{edl['output']['height']}, edited for **{edl.get('edited_for', 'horizontal')}**"

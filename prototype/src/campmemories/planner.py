@@ -175,6 +175,7 @@ def plan_pool(
         "day": clips[p["fp"]]["day"], "camera": clips[p["fp"]]["camera"], "name": clips[p["fp"]]["name"],
         **({"prompt": p["_m"]["prompt"]} if p["_m"].get("prompt") else {}),
         **({"part": p["part"]} if "part" in p else {}),
+        **({"recent": True} if p["_m"].get("recent") else {}),
         **({"avoided": p["_m"]["avoided"]} if p["_m"].get("avoided") else {}),
     } for p in picked]
     stats = {

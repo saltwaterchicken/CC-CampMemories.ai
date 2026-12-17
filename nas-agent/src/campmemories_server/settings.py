@@ -39,6 +39,7 @@ class Settings:
     mac_address: str = ""             # the Macs' Ethernet MAC addresses, for Wake-on-LAN (comma-separated)
     wake_at: str = ""                 # "23:00" or "23:00, 11:00": wake the Macs daily at these local times if jobs are waiting
     wake_broadcast: str = "255.255.255.255"
+    cooldown_videos: int = 5          # moments used by the last N other videos are lowered in a new edit (0 = off)
     view_port: int = 0                # the view-only live page for a Cloudflare tunnel (0 = off)
     view_host: str = "127.0.0.1"      # only this NAS can reach it unless changed
     index_needs: tuple = DEFAULT_INDEX_NEEDS  # what a worker must have to index (see matching.py)
@@ -79,6 +80,7 @@ class Settings:
         s.mac_address = e.get("CAMPMEMORIES_MAC_ADDRESS", "").strip()
         s.wake_at = e.get("CAMPMEMORIES_WAKE_AT", "").strip()
         s.wake_broadcast = e.get("CAMPMEMORIES_WAKE_BROADCAST", s.wake_broadcast).strip()
+        s.cooldown_videos = int(e.get("CAMPMEMORIES_COOLDOWN_VIDEOS") or s.cooldown_videos)
         s.view_port = int(e.get("CAMPMEMORIES_VIEW_PORT") or 0)
         s.view_host = e.get("CAMPMEMORIES_VIEW_HOST", s.view_host).strip() or s.view_host
         s.index_needs = parse_needs(e.get("CAMPMEMORIES_INDEX_NEEDS"))

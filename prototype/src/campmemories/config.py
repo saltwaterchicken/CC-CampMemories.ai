@@ -31,6 +31,7 @@ class Config:
     scene_sim_other_day: float = 0.95
     max_per_clip: int = 2
     reuse_cooldown_edits: int = 3     # don't reuse moments from the last N edits in this season
+    recent_weight: float = 0.4        # a moment the last few videos used keeps this share of its score (NAS edits)
     variant_min_share: float = 0.7    # a variant avoiding earlier variants' moments must reach this share of the
                                       # asked length, or it shares their moments instead
     variant_jitter: float = 0.15      # variants B-E: each moment's score moves up to ±15% (seeded), for other picks
