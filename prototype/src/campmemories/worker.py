@@ -790,6 +790,47 @@ class KeepAwake:
             self.p.terminate()
 
 
+WAKE_HOLD_S = 300      # after the Mac wakes from sleep, stay awake this long to remount and look for work
+WAKE_JUMP_S = 30       # the wall clock ran this much ahead of the process's own clock: the Mac was asleep
+IDLE_STEP_S = 5        # idle waits are cut into steps this short, so a woken Mac asks for work within seconds
+
+
+def hold_awake(seconds: float) -> None:
+    """Keeps the Mac from idle sleep for a while (a timed caffeinate that ends on its own)."""
+    if sys.platform == "darwin" and shutil.which("caffeinate"):
+        try:
+            subprocess.Popen(["caffeinate", "-i", "-t", str(int(seconds))])
+        except OSError:
+            pass
+
+
+def _awake_clock() -> float:
+    """Seconds the Mac has been awake: macOS's uptime clock stops while it sleeps (elsewhere, monotonic)."""
+    if hasattr(time, "CLOCK_UPTIME_RAW"):
+        return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    return time.monotonic()
+
+
+def idle_wait(seconds: float, step: float = IDLE_STEP_S, clock=time.time, mono=_awake_clock,
+              sleep=time.sleep) -> bool:
+    """Waits between looks for work. Returns True early when the Mac has just woken from sleep.
+
+    A Mac woken by the NAS (Wake-on-LAN) often wakes only briefly and sleeps again within a minute unless
+    something holds it awake. The uptime clock stops while the Mac sleeps and the wall
+    clock doesn't, so a gap between them means it slept: then hold it awake and look for work at once."""
+    end = mono() + seconds
+    while True:
+        w0, m0 = clock(), mono()
+        left = end - m0
+        if left <= 0:
+            return False
+        sleep(min(step, left))
+        if (clock() - w0) - (mono() - m0) > WAKE_JUMP_S:
+            print(f"  woke from sleep: staying awake {WAKE_HOLD_S // 60} min to look for work", flush=True)
+            hold_awake(WAKE_HOLD_S)
+            return True
+
+
 def shares_missing(shares: dict[str, Path]) -> list[str]:
     """Shares that aren't mounted right now (an empty mount point counts as not mounted)."""
     out = []
@@ -846,7 +887,7 @@ def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, l
             reporter.waiting(msg)
             if not watch:
                 break
-            time.sleep(idle_s)
+            idle_wait(idle_s)
             continue
         told = ""
         got = server.call("POST", "/api/jobs/claim", {"worker": worker, "kinds": kinds, "caps": caps})
@@ -855,7 +896,7 @@ def _work(server, shares, catalog, cache_root, cfg, worker, transcribe, watch, l
             reporter.idle()
             if not watch:
                 break
-            time.sleep(idle_s)
+            idle_wait(idle_s)
             continue
         n = len(rep.done) + len(rep.failed) + 1
         print(f"[{n}] {job.get('kind', 'index')} job {job['id']}", flush=True)

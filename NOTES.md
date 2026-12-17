@@ -5,6 +5,16 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+**Tonight (2026-12-16) at the Mac mini: why it never woke on its own.** The NAS wakes the Macs (Wake-on-LAN at `CAMPMEMORIES_WAKE_AT`, only if jobs are waiting then); the Mac app doesn't schedule wakes. The NAS's compose file has one MAC address, which isn't the MacBook's, so it should be the mini's. Check on the mini:
+1. System Settings › Network › Ethernet › Details › Hardware: the address matches the one in the compose file.
+2. The mini is on a **wired** connection (Wi-Fi generally doesn't wake from the packet).
+3. System Settings › Energy: "Wake for network access" is on.
+4. The NAS container was recreated after the address went in (saving the file isn't enough).
+5. The server page's Wake-on-LAN lines: "Last sent" after a night with jobs queued at 23:00. "Never" = the NAS side; a time with the mini still asleep = the Mac side.
+6. Any other M2 to wake needs its own Ethernet address added (comma-separated).
+- **Fixed in the worker (2026-12-16):** a Mac woken by the packet often wakes only briefly and sleeps again, and the idle worker looked for work only every 60 s, holding the Mac awake only during a job. Now the idle wait runs in 5 s steps and notices a wake (macOS's uptime clock stops during sleep, the wall clock doesn't); it then holds the Mac awake 5 min (timed `caffeinate`) and asks for work at once (`worker.idle_wait`, `hold_awake`). Needs the new app build on the mini.
+- **Not changed:** the NAS checks the queue only at 23:00, so work queued later that night waits for the next night.
+
 **NAS rule changed 2026-12-15 (Prompt interpreter only).** The user: the Mac mini (16 GB) is the only Mac reliably on the network; the MacBook Pro (128 GB) rarely is. So the Prompt interpreter may run on the NAS, in an **optional add-on container** (separate from the server container, which stays AI-free and portable), on NAS boxes with enough memory: the summer DXP2800 (Intel N100, 4 cores, no usable GPU) will get the spare 32 GB module (Intel lists 16 GB as the N100's maximum; check it's stable). Indexing and describing stay on the Macs (they run fine on a 16 GB Mac). The editor brain (choosing and ordering shots) isn't part of this decision.
 - **Both workflows stay options for end users:** the interpreter on a Mac, or on the NAS. The setup wizard asks what's on the network and turns the NAS add-on on or off.
 - **Measuring:** first on the 128 GB MacBook (quality and speed of each candidate model; downloads need the user's OK each time), then on the DXP2800 once it's online (speed on the N100's CPU, and how much it slows file serving to the Macs while it thinks). My rough guesses before measuring: a Prompt takes ~1-2 min with an 8-12B model and ~5-10 min with a 27B on the N100.

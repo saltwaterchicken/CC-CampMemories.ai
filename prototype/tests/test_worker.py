@@ -348,3 +348,27 @@ def test_the_stopped_report_comes_after_one_already_on_its_way(tmp_path):
         _time.sleep(0.05)
     assert order == ["idle", "stopped"]
     assert r.build and W.models_state(r.models) == [{"role": "SigLIP", "model": "nobody/nothing", "downloaded": False}]
+
+
+def test_idle_wait_notices_the_mac_woke(monkeypatch):
+    """A Mac woken by the NAS sleeps again within a minute unless held: the idle wait must notice the wake,
+    hold it awake and return at once, so the worker asks for work while it can."""
+    from campmemories import worker as W
+    held = []
+    monkeypatch.setattr(W, "hold_awake", held.append)
+    t = {"wall": 1000.0, "up": 50.0}
+
+    def plain_sleep(s):                      # an ordinary wait: both clocks move together
+        t["wall"] += s
+        t["up"] += s
+    assert W.idle_wait(60, clock=lambda: t["wall"], mono=lambda: t["up"], sleep=plain_sleep) is False
+    assert held == [] and t["up"] == 110.0
+
+    steps = []
+
+    def asleep_on_step_two(s):               # the Mac sleeps 3 hours during the second step
+        steps.append(s)
+        t["wall"] += s + (3 * 3600 if len(steps) == 2 else 0)
+        t["up"] += s
+    assert W.idle_wait(60, clock=lambda: t["wall"], mono=lambda: t["up"], sleep=asleep_on_step_two) is True
+    assert held == [W.WAKE_HOLD_S] and len(steps) == 2 and max(steps) <= W.IDLE_STEP_S
