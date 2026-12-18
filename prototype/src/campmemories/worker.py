@@ -28,6 +28,7 @@ jobs it can do in full. A Mac without Whisper or SigLIP never indexes, because c
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import platform
@@ -41,6 +42,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -657,9 +659,12 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
             report.working(job["id"], label, "fetching the music", "exporting")
             d = cache_root / "music"
             d.mkdir(parents=True, exist_ok=True)
-            music = d / p["music"]
+            # A track is named by its path in the NAS's music library, which may hold folders and spaces; the
+            # copy here is keyed by the name and its version, so a track replaced under the same name is fetched again.
+            key = hashlib.sha256(f"{p['music']}|{p.get('music_rev') or ''}".encode()).hexdigest()[:16]
+            music = d / f"{key}{Path(p['music']).suffix.lower()}"
             if not music.exists():
-                server.download(f"/api/music/{p['music']}", music)
+                server.download(f"/api/music/{urllib.parse.quote(p['music'])}", music)
         when = datetime.fromtimestamp(job.get("created") or time.time()).strftime("%Y-%m-%d")
         folder = Path(f"{when} {safe_name(title)}") / safe_name(label)
         out_dir = out_root / folder

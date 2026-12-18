@@ -594,8 +594,12 @@ def test_edit_queue_variants_music_and_outputs(env):
         assert call("POST", "/api/edits", {"title": "x", "interpreter": "gpt"})[0] == 400
 
         code, m = call("PUT", "/api/music?name=Camp%20Song.mp3", raw=b"ID3-fake-track")
-        assert code == 200 and m["id"].endswith(".mp3")
-        assert call("GET", f"/api/music/{m['id']}")[1] == b"ID3-fake-track"
+        assert code == 200 and m == {"id": "Camp Song.mp3", "name": "Camp Song", "bytes": 14, "existing": False}
+        assert call("GET", "/api/music/Camp%20Song.mp3")[1] == b"ID3-fake-track"
+        again = call("PUT", "/api/music?name=other.mp3", raw=b"ID3-fake-track")[1]       # the same song: no copy
+        assert again["id"] == "Camp Song.mp3" and again["existing"] is True
+        assert call("GET", "/api/music")[1]["tracks"] == [{"id": "Camp Song.mp3", "name": "Camp Song", "bytes": 14}]
+        assert call("GET", "/api/music/..%2Fc.sqlite")[0] == 404
         week = call("POST", "/api/edits", {"title": "Week", "length": 45, "variants": 3, "music": m["id"],
                                            "music_name": "Camp Song.mp3", "edit_for": "vertical", "export_both": True,
                                            "sources": [{"root": "Footage", "path": "day1"}]})[1]
@@ -620,7 +624,7 @@ def test_edit_queue_variants_music_and_outputs(env):
             assert isinstance(job["recent"], list) and job["proxies_left_out"] == 0
             assert names == (["day1/a.mov"] if p["title"] == "Week" else ["day1/a.mov", "day2/b.mov"])
             if p["title"] == "Week":
-                assert p["music"] == m["id"] and p["length"] == 45
+                assert p["music"] == "Camp Song.mp3" and p["music_rev"].startswith("14-") and p["length"] == 45
                 assert p["edit_for"] == "vertical" and p["export_both"] is True and p["interpreter"] == "simple"
                 assert "keyword_counts" not in job
             else:
@@ -1228,3 +1232,40 @@ def test_recent_uses_are_the_last_few_other_videos(tmp_path):
                        (200 + i, json.dumps({"edit": {"data": {"uses": [[f"fp{i}", 1.0, 3.0]]}}}), j))
     assert store.recent_uses("g3", 2) == [["fp2", 1.0, 3.0], ["fp1", 1.0, 3.0], ["fp0", 1.0, 3.0]]  # g2, then g1
     assert store.recent_uses("g3", 1) == [["fp2", 1.0, 3.0]] and store.recent_uses(None, 0) == []
+
+
+def test_music_library_lists_finder_tracks_and_tidies_old_uploads(tmp_path):
+    from campmemories_server import music
+    d = tmp_path / "music"
+    (d / "Summer").mkdir(parents=True)
+    (d / "Summer" / "The Dance.mp3").write_bytes(b"dance")       # put there in Finder
+    (d / "notes.txt").write_text("x")
+    (d / ".hidden.mp3").write_bytes(b"h")
+    assert [t["name"] for t in music.tracks(d)] == ["Summer / The Dance"]
+    assert music.resolve(d, "Summer/The Dance.mp3") == d / "Summer" / "The Dance.mp3"
+    for bad in ("../x.mp3", "/etc/passwd", ".hidden.mp3", "notes.txt", "Summer/../notes.txt", None, 5):
+        assert music.resolve(d, bad) is None
+    assert music.safe_name("../a/b\\x:y.MP3", "mp3") == "x y.mp3" and music.safe_name(".mp3", "mp3") == "Track.mp3"
+
+    # old random names: renamed to the uploaded name, repeat copies dropped, unknown ones left, old ids still work
+    (d / "aaaaaaaaaaaaaaaa.mp3").write_bytes(b"song")
+    (d / "bbbbbbbbbbbbbbbb.mp3").write_bytes(b"song")
+    (d / "cccccccccccccccc.mp3").write_bytes(b"dance")
+    (d / "dddddddddddddddd.m4a").write_bytes(b"other")
+    (d / "0000000000000000.mp3").write_bytes(b"song")             # a copy with no name, sorted first
+    (d / "eeeeeeeeeeeeeeee.m4a").write_bytes(b"chain")             # its name is right
+    (d / "1111111111111111.m4a").write_bytes(b"chain")             # uploaded under the other's random name
+    moved = music.tidy(d, {"aaaaaaaaaaaaaaaa.mp3": "Camp Song.mp3", "bbbbbbbbbbbbbbbb.mp3": "Camp Song.mp3",
+                           "eeeeeeeeeeeeeeee.m4a": "The Chain.m4a", "1111111111111111.m4a": "eeeeeeeeeeeeeeee.m4a"})
+    assert moved == {"aaaaaaaaaaaaaaaa.mp3": "Camp Song.mp3", "bbbbbbbbbbbbbbbb.mp3": "Camp Song.mp3",
+                     "0000000000000000.mp3": "Camp Song.mp3", "cccccccccccccccc.mp3": "Summer/The Dance.mp3",
+                     "eeeeeeeeeeeeeeee.m4a": "The Chain.m4a", "1111111111111111.m4a": "The Chain.m4a"}
+    assert sorted(t["id"] for t in music.tracks(d)) == ["Camp Song.mp3", "Summer/The Dance.mp3", "The Chain.m4a",
+                                                        "dddddddddddddddd.m4a"]
+    assert music.resolve(d, "bbbbbbbbbbbbbbbb.mp3") == d / "Camp Song.mp3"
+    assert music.tidy(d, {}) == {}                                  # nothing left to do the second time
+
+    # a different song with a taken name gets " (2)"
+    import io
+    r = music.save(d, "Camp Song.mp3", io.BytesIO(b"new song"), 8)
+    assert r["id"] == "Camp Song (2).mp3" and r["existing"] is False

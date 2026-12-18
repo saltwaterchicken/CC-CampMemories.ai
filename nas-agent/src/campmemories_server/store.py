@@ -431,6 +431,15 @@ class Store:
                 out.append({"variant": json.loads(r["params"]).get("variant"), "uses": data["uses"]})
         return out
 
+    def music_names(self) -> dict[str, str]:
+        """{music id: the name it was uploaded with}, from the videos that used it (music.tidy)."""
+        out = {}
+        for r in self.read("SELECT json_extract(params,'$.music') m, json_extract(params,'$.music_name') n FROM jobs "
+                           "WHERE kind='edit' AND json_extract(params,'$.music') IS NOT NULL ORDER BY id"):
+            if r["n"]:
+                out[r["m"]] = r["n"]
+        return out
+
     def recent_uses(self, group: str | None, videos: int) -> list[list]:
         """The moments ([fp, in, out]) the last `videos` finished videos used, other than this one (`group`):
         every finished variant of each, as the Macs reported them."""

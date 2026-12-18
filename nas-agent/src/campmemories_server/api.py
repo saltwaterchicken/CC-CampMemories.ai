@@ -65,8 +65,9 @@ GET  /api/settings                        {"drone_default", "ntfy", "licence_key
 POST /api/settings                        {"drone_default": {"unit", "value"} or null, "ntfy": {server, topic, events},
                                            "licence_key": "CI1-..." or ""}
 POST /api/notify/test                     send a test alert to the ntfy topic now
-PUT  /api/music?name=song.mp3             a music track for edits, raw bytes (up to 300 MB) -> {"id"}
-GET  /api/music/<id>                      the track, for the Mac
+GET  /api/music                          the music library (music.py) -> {"tracks": [{"id", "name", "bytes"}]}
+PUT  /api/music?name=song.mp3             add a track, raw bytes (up to 300 MB) -> {"id", "name", "existing"}
+GET  /api/music/<id>                      the track, for the Mac (id = its path in the library, URL-encoded)
 GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
 POST /api/wake                            send Wake-on-LAN to every Mac now (CAMPMEMORIES_MAC_ADDRESS, comma-separated)
@@ -88,9 +89,9 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
-from . import API_VERSION, __version__, code_id, matching, notify, proxies
+from . import API_VERSION, __version__, code_id, matching, music as library_music, notify, proxies
 from .library import LibraryError
 from .live import ONLINE_S, job_title, live_view, plain_reason
 from .store import JOB_STATES, SPEED_KINDS, now
@@ -114,9 +115,8 @@ MAX_SPEEDTEST = 64 * 1024 * 1024
 MAX_REPORT = 32 * 1024
 FP = r"([0-9a-f]{24})"
 PROXY_ROUTE = re.compile(rf"/api/clips/{FP}/proxy")
-MUSIC_EXT = ("mp3", "m4a", "aac", "wav", "aif", "aiff", "flac")
-MUSIC_ID = re.compile(rf"[0-9a-f]{{16}}\.(?:{'|'.join(MUSIC_EXT)})")
-MUSIC_ROUTE = re.compile(rf"/api/music/({MUSIC_ID.pattern})")
+MUSIC_EXT = library_music.EXT
+MUSIC_ROUTE = re.compile(r"/api/music/(.+)")
 POSTER_ROUTE = re.compile(r"/api/videos/(\d+)/poster\.jpg")
 MAX_MUSIC = 300 * 1024 * 1024
 VARIANTS = "ABCDE"
@@ -165,6 +165,10 @@ class App:
         self.trigger_scan, self.status_extra, self.waker = scanner_trigger, status_extra, waker
         self.started = now()
         self.code = code_id()
+        try:  # once: old random-named uploads get their song names back
+            library_music.tidy(self._music_dir(), store.music_names())
+        except OSError as e:
+            log.warning("couldn't tidy the music folder: %s", e)
         self.routes: list[tuple[str, re.Pattern, Callable]] = [
             ("GET", re.compile(r"/api/status"), self.status),
             ("GET", re.compile(r"/api/clips"), self.list_clips),
@@ -192,6 +196,7 @@ class App:
             ("POST", re.compile(r"/api/wake"), self.wake),
             ("GET", re.compile(r"/api/live"), self.live),
             ("GET", re.compile(r"/api/settings"), self.settings_get),
+            ("GET", re.compile(r"/api/music"), self.music_list),
             ("GET", re.compile(r"/api/keywords"), self.keywords),
             ("POST", re.compile(r"/api/settings"), self.settings_set),
             ("POST", re.compile(r"/api/notify/test"), self.notify_test),
@@ -502,10 +507,12 @@ class App:
                 raise ApiError(400, "bad source path")
             sources.append({"root": src["root"], "path": src.get("path", "").strip("/")})
         music = body.get("music") or None
-        if music is not None and not (isinstance(music, str) and MUSIC_ID.fullmatch(music)
-                                      and (self._music_dir() / music).is_file()):
-            raise ApiError(400, "unknown music track; upload it first")
-        camp = body.get("camp_sound") or "duck"
+        track = library_music.resolve(self._music_dir(), music) if music is not None else None
+        if music is not None and track is None:
+            raise ApiError(400, "unknown music track; pick one from the list or upload it")
+        if track is not None:  # an old random id becomes the track's name now
+            music = track.relative_to(self._music_dir()).as_posix()
+        camp = body.get("camp_sound") or "mute"
         if camp not in CAMP_SOUND:
             raise ApiError(400, f"camp_sound must be one of {', '.join(CAMP_SOUND)}")
         drone = (self._drone_max(body["drone_max"]) if "drone_max" in body
@@ -529,7 +536,7 @@ class App:
         group = secrets.token_hex(4)
         shared = {"group": group, "title": title[:120], "description": str(body.get("description") or "")[:4000],
                   "prompt": str(body.get("prompt") or "")[:4000], "length": length, "sources": sources,
-                  "variants": variants, "music": music, "music_name": str(body.get("music_name") or "")[:200] or None,
+                  "variants": variants, "music": music, "music_rev": library_music.rev(track) if track else None, "music_name": str(body.get("music_name") or "")[:200] or (track.name if track else None),
                   "camp_sound": camp, "drone_max": drone, "edit_for": edit_for, "keywords": keywords,
                   "interpreter": interpreter, "run_on": run_on,
                   "export_both": bool(body.get("export_both"))}
@@ -566,25 +573,16 @@ class App:
     def _music_dir(self) -> Path:
         return self.settings.data / "music"
 
+    def music_list(self, query, body):
+        return {"tracks": library_music.tracks(self._music_dir())}
+
     def put_music(self, name: str, src, length: int) -> dict:
-        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-        if ext not in MUSIC_EXT:
-            raise ApiError(400, f"music must be one of: {', '.join(MUSIC_EXT)}")
-        d = self._music_dir()
-        d.mkdir(parents=True, exist_ok=True)
-        mid = f"{secrets.token_hex(8)}.{ext}"
-        tmp = d / f".{mid}.part"
-        left = length
-        with tmp.open("wb") as fh:
-            while left > 0:
-                chunk = src.read(min(left, 1 << 20))
-                if not chunk:
-                    tmp.unlink(missing_ok=True)
-                    raise ApiError(400, "upload ended early")
-                fh.write(chunk)
-                left -= len(chunk)
-        tmp.rename(d / mid)
-        return {"id": mid, "name": name[:200], "bytes": length}
+        try:
+            return library_music.save(self._music_dir(), name, src, length)
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
+        except EOFError as e:
+            raise ApiError(400, str(e)) from None
 
     def problems(self, query, body):
         return {"problems": self.store.problems()}
@@ -745,8 +743,8 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                 return self._send_file(jpeg, "image/jpeg") if jpeg else self._send(404, {"error": "no poster"})
             music = MUSIC_ROUTE.fullmatch(url.path)
             if music and method == "GET":
-                f = app._music_dir() / music.group(1)
-                if not f.is_file():
+                f = library_music.resolve(app._music_dir(), unquote(music.group(1)))
+                if f is None:
                     return self._send(404, {"error": "no such track"})
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")

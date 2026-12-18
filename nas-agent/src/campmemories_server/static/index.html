@@ -205,16 +205,20 @@
           <label class="whole"><input type="checkbox" id="e-all"> The whole pool</label>
           <div class="tree" id="src-tree" style="max-height:380px"></div>
           <div class="sub" id="e-src-sum" style="margin-top:6px"></div></div>
+        <label>Music (optional)
+          <select id="e-music-pick"><option value="">No music</option></select>
+          <span class="note" style="margin:0">or upload from this computer
+            <input id="e-music" type="file" accept=".mp3,.m4a,.aac,.wav,.aif,.aiff,.flac,audio/*" aria-label="Upload a track"></span>
+          <span class="note" style="margin:0" id="e-music-msg">Tracks in the NAS's music folder are listed here; add more there in Finder.</span></label>
+        <label>Scene's sounds from clips
+          <select id="e-camp"><option value="mute" selected>Muted</option><option value="low">Low</option>
+            <option value="duck">Low, spoken cues pop up</option></select></label>
         <label>Most drone footage
           <span class="pair"><input id="e-drone" type="number" min="0" step="1" value="20" aria-label="Drone amount">
             <select id="e-drone-unit" aria-label="Drone unit"><option value="pct">% of the video</option>
               <option value="min">minutes</option><option value="none">no limit</option></select></span>
           <span class="note" style="margin:0">Drone clips are found from their camera metadata.
             <button type="button" class="linkbtn" id="e-drone-save">Make this the default</button></span></label>
-        <label>Music (optional)<input id="e-music" type="file" accept=".mp3,.m4a,.aac,.wav,.aif,.aiff,.flac,audio/*"></label>
-        <label>Camp sound under music
-          <select id="e-camp"><option value="duck">Low, spoken cues pop up</option><option value="low">Low</option>
-            <option value="mute">Muted</option></select></label>
         <div class="wide actions"><button type="submit" id="e-submit">Queue for tonight</button>
           <span class="sub" id="e-msg"></span></div>
       </form>
@@ -695,6 +699,42 @@
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) { throw new Error(j.error || "upload failed"); } return j; }); });
   }
 
+  // --- the music library: the NAS's music folder, plus anything uploaded here ----------------------
+  var musicSig = "";
+  function loadMusic(select) {
+    return api("/api/music").then(function (r) {
+      var sig = JSON.stringify(r.tracks);
+      if (sig === musicSig) { return; }   // unchanged: leave the list alone (it may be open)
+      musicSig = sig;
+      var el = $("e-music-pick"), keep = select || el.value;
+      while (el.options.length > 1) { el.remove(1); }
+      r.tracks.forEach(function (t) {
+        var o = document.createElement("option");
+        o.value = t.id; o.textContent = t.name;
+        el.appendChild(o);
+      });
+      el.value = r.tracks.some(function (t) { return t.id === keep; }) ? keep : "";
+      $("e-music-msg").textContent = r.tracks.length
+        ? r.tracks.length + " track" + (r.tracks.length === 1 ? "" : "s") + " in the NAS's music folder; add more there in Finder."
+        : "No tracks yet. Upload one, or put songs in the NAS's music folder in Finder.";
+    }).catch(function () {});
+  }
+  $("e-music-pick").addEventListener("focus", function () { loadMusic(); });
+  $("e-music").addEventListener("change", function () {
+    var file = this.files[0], input = this;
+    if (!file) { return; }
+    $("e-music-msg").textContent = "Uploading " + file.name + "…";
+    uploadMusic(file).then(function (m) {
+      musicSig = "";
+      return loadMusic(m.id).then(function () {
+        $("e-music-pick").value = m.id;
+        $("e-music-msg").textContent = m.existing ? "Already in the library as \u201c" + m.name + "\u201d: picked it."
+                                                  : "Added \u201c" + m.name + "\u201d to the library and picked it.";
+      });
+    }).catch(function (e) { $("e-music-msg").textContent = "Upload didn't work: " + e.message; })
+      .then(function () { input.value = ""; });
+  });
+
   $("edit-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var title = $("e-title").value.trim();
@@ -715,13 +755,14 @@
       return;
     }
     var drone = unit === "none" ? null : { unit: unit, value: amount };
-    var file = $("e-music").files[0];
+    var pick = $("e-music-pick"), track = pick.value || null;
+    var trackName = track ? pick.options[pick.selectedIndex].textContent : null;
     $("e-submit").disabled = true;
-    $("e-msg").textContent = file ? "Uploading the music…" : "";
-    (file ? uploadMusic(file) : Promise.resolve(null)).then(function (m) {
+    $("e-msg").textContent = "";
+    Promise.resolve(null).then(function () {
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
-        music: m && m.id, music_name: m && m.name, camp_sound: $("e-camp").value, drone_max: drone,
+        music: track, music_name: trackName, camp_sound: $("e-camp").value, drone_max: drone,
         edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value,
         run_on: $("e-runon").value || null });
     }).then(function (r) {
@@ -899,6 +940,7 @@
     $("login").hidden = true; $("app").hidden = false;
     setView(view);
     loadSettings().catch(function () { /* the default stays 20 % */ });
+    loadMusic();
     srcSummary();
     refresh();
     clearInterval(timer);
