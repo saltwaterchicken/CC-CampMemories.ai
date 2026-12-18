@@ -1215,6 +1215,8 @@ def test_a_proxy_is_matched_to_its_original_only_when_name_length_and_size_agree
     assert proxy_pairs([gopro[0], c("p", "07-12/GX010114.MP4", 704.704, hd)]) == {}
     assert proxy_pairs([gopro[1]]) == {}
     assert proxy_pairs([c("o", "a/Proxy.mov", 30, hd), c("p", "b/Proxy_proxy.mov", 30, hd)]) == {"p": "o"}
+    # a name ending in an underscore: the mark takes it, the original keeps it
+    assert proxy_pairs([c("o", "d/2026-07-10-ES_.MP4", 48.25, uhd), c("p", "d/2026-07-10-ES__Proxy.mov", 48.25, hd)]) == {"p": "o"}
 
 
 def test_recent_uses_are_the_last_few_other_videos(tmp_path):

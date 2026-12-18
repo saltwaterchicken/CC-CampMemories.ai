@@ -6,7 +6,8 @@ edit's clips, the edit uses only the original.
 
 A clip counts as the proxy of another only when all three hold, so two different recordings are never merged:
 - **Name:** it's marked as a proxy (the name ends in "proxy", as in GX010114_Proxy.mov, or it sits in a folder
-  named Proxy or Proxies), and without that mark its name is the other clip's name (GX010114.MP4).
+  named Proxy or Proxies), and without that mark its name is the other clip's name (GX010114.MP4), ignoring
+  spaces, dots, dashes and underscores at the end (2026-07-10-ES__Proxy.mov is the proxy of 2026-07-10-ES_.MP4).
 - **Length:** the two last the same, within PROXY_LENGTH_S (about 3 frames). Real pairs in a season's footage
   agree to a few milliseconds; short generic names (2026-07-21-CL_L) repeat across days, and those with a
   bigger gap are different recordings.
@@ -30,7 +31,8 @@ def _stem(rel: str) -> tuple[str, bool]:
     stem = p.stem
     base = MARK.sub("", stem) or stem  # a file named just "Proxy" keeps its name
     marked = base != stem or any(FOLDER.match(part) for part in p.parts[:-1])
-    return base.casefold(), marked
+    # the mark takes the separators before "Proxy" with it, so CL__Proxy.mov must still meet CL_.MP4
+    return (base.rstrip(" _.-") or base).casefold(), marked
 
 
 def proxy_pairs(clips: list[dict]) -> dict[str, str]:
