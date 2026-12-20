@@ -1269,3 +1269,55 @@ def test_music_library_lists_finder_tracks_and_tidies_old_uploads(tmp_path):
     import io
     r = music.save(d, "Camp Song.mp3", io.BytesIO(b"new song"), 8)
     assert r["id"] == "Camp Song (2).mp3" and r["existing"] is False
+
+
+def test_save_mp4_links_are_signed_and_expire(env, tmp_path, monkeypatch):
+    from campmemories_server import api as api_mod
+    footage, s, store, scan = env
+    edits = tmp_path / "edits"
+    (edits / "2026-12-20 Lake" / "Lake A").mkdir(parents=True)
+    (edits / "2026-12-20 Lake" / "Lake A" / "Lake A.mp4").write_bytes(b"mp4-bytes")
+    (edits / "2026-12-20 Lake" / "Lake A" / "Lake A - Premiere.xml").write_text("<xml/>")
+    (tmp_path / "secret.mp4").write_bytes(b"not yours")
+    s.edits = edits
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    srv = make_server(app, "secret", "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def done(folder, files):
+        jid = store.add_job("edit", None, {"group": f"g{folder}", "title": "Lake", "variant": "A"}, 1000.0)
+        with store._db() as db:
+            db.execute("UPDATE jobs SET state='done', output=? WHERE id=?",
+                       (json.dumps({"edit": {"data": {"folder": folder, "files": files}}}), jid))
+        return jid
+
+    def get(path):
+        try:
+            with urllib.request.urlopen(base + path) as r:
+                return r.status, r.read(), r.headers.get("Content-Disposition")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), None
+    try:
+        good = done("2026-12-20 Lake/Lake A", ["Lake A.mp4", "Lake A - Premiere.xml"])
+        sneaky = done("..", ["secret.mp4"])                       # a folder outside the share is never served
+        gone = done("2026-12-20 Lake/Lake B", ["Lake B.mp4"])     # not on the share (yet)
+        variants = {v["id"]: v for g in app.edits({}, {})["edits"] for v in g["variants"]}
+        links = variants[good]["downloads"]
+        assert [d["name"] for d in links] == ["Lake A.mp4"] and links[0]["bytes"] == 9      # only the MP4
+        assert variants[sneaky]["downloads"] == [] and variants[gone]["downloads"] == []
+        assert {g["title"]: g["music"] for g in app.edits({}, {})["edits"]}["Lake"] is None
+        code, body, disp = get(links[0]["url"])                                              # no token needed
+        assert code == 200 and body == b"mp4-bytes" and disp.startswith("attachment") and "Lake%20A.mp4" in disp
+        url = links[0]["url"].split("/")
+        tampered = "/".join(url[:5] + ["0" * 32] + url[6:])
+        assert get(tampered)[0] == 404
+        other = "/".join(url[:2] + [str(sneaky)] + url[3:])                                  # a link for another job
+        assert get(other)[0] == 404
+        monkeypatch.setattr(api_mod, "now", lambda: 10.0 ** 12)                              # far in the future
+        assert get(links[0]["url"])[0] == 404
+        s.edits = None
+        monkeypatch.undo()
+        assert app.edits({}, {})["downloads"] is False
+    finally:
+        srv.shutdown()

@@ -108,6 +108,7 @@
   .variant { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 14px; }
   .variant b { width: 18px; }
   .variant .where { color: var(--muted); font-size: 13px; word-break: break-all; }
+  a.linkbtn.save { text-decoration: none; white-space: nowrap; }
   .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
   .chip.done { color: var(--accent); } .chip.running { color: var(--ink); } .chip.queued { color: var(--muted); }
 </style>
@@ -634,6 +635,38 @@
     return d.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
   }
 
+  // --- Copy to a new video: the form filled with everything a queued video used -------------------
+  // Its new variants get new seeds, and the cooldown steers them away from the moments the first one used,
+  // so a copy gives more versions to look through. The title gets the next free number ("Lake 2").
+  function copyVideo(g, list) {
+    var taken = list.map(function (x) { return x.title; }), base = g.title.replace(/ \d+$/, ""), n = 2;
+    while (taken.indexOf(base + " " + n) >= 0) { n++; }
+    $("e-title").value = base + " " + n;
+    $("e-length").value = String(g.length || 60);
+    $("e-variants").value = String(Math.min(5, g.variants.length || 1));
+    $("e-desc").value = g.description || "";
+    $("e-prompt").value = g.prompt || "";
+    $("e-shape").value = g.edit_for || "horizontal";
+    $("e-both").checked = !!g.export_both;
+    showShape();
+    $("e-interp").value = g.interpreter || "simple";
+    var runOn = $("e-runon");
+    runOn.value = Array.prototype.some.call(runOn.options, function (o) { return o.value === (g.run_on || ""); }) ? (g.run_on || "") : "";
+    $("e-camp").value = g.camp_sound || "mute";
+    showDrone(g.drone_max || null);
+    $("e-all").checked = !g.sources.length;
+    srcEntries = g.sources.map(function (x) { return { root: x.root, path: x.path || "" }; });
+    srcSummary(); srcTree.draw();
+    musicSig = "";
+    loadMusic(g.music || "").then(function () {
+      if (!g.music) { $("e-music-pick").value = ""; }
+      var gone = g.music && $("e-music-pick").value !== g.music;
+      $("e-msg").textContent = "Copied from \u201c" + g.title + "\u201d. Change anything (sources, Run on, Prompt…), then Queue for tonight."
+        + (gone ? " Its music (" + (g.music_name || g.music) + ") isn't in the library any more: pick another." : "");
+    });
+    $("edit-form").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   // --- tonight's videos --------------------------------------------------------------------
   var STATE = { queued: "waiting", running: "making now", done: "done", review: "needs a look" };
   function renderEdits(list) {
@@ -651,6 +684,11 @@
         (g.run_on ? " · on " + macName(g.run_on) + " only" : "") + (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
         " · queued " + fmtWhen(g.created);
       box.appendChild(meta);
+      var cp = document.createElement("button"); cp.className = "linkbtn"; cp.type = "button";
+      cp.textContent = "Copy to a new video";
+      cp.title = "Fills the form above with everything this video used, to change and queue again";
+      cp.addEventListener("click", function () { copyVideo(g, list); });
+      box.appendChild(cp);
       var vs = document.createElement("div"); vs.className = "variants";
       g.variants.forEach(function (v) {
         var row = document.createElement("div"); row.className = "variant";
@@ -672,6 +710,7 @@
         else if (v.state === "running" && v.worker) { where.textContent = "on " + macName(v.worker); }
         else if (v.state === "queued" && v.error) { where.textContent = v.error; where.className = "where warn"; }
         row.appendChild(where);
+        (v.downloads || []).forEach(function (d) { row.appendChild(saveLink(d, v.downloads.length > 1)); });
         if (v.state === "running") {   // stuck? let another Mac have it (with Run on, the same Mac starts it again)
           var h = document.createElement("button"); h.className = "linkbtn"; h.type = "button";
           h.textContent = g.run_on ? "Start again" : "Hand to another Mac";
@@ -691,6 +730,31 @@
       box.appendChild(vs);
       el.appendChild(box);
     });
+  }
+
+  // --- Save MP4: a finished edit's video, from the edits share (signed links, no token needed) ---------
+  // On an iPhone or iPad over https the share sheet opens (Save Video puts it in Photos); anywhere else,
+  // including http, it's a normal download (on an iPhone: Files, then Share, Save Video).
+  function fmtBytes(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB"; }
+  function saveLink(d, named) {
+    var a = document.createElement("a");
+    a.className = "linkbtn save"; a.href = d.url; a.setAttribute("download", d.name);
+    a.textContent = "Save MP4" + (named ? " (" + d.name + ")" : "") + " · " + fmtBytes(d.bytes);
+    a.addEventListener("click", function (ev) {
+      if (!(window.isSecureContext && navigator.canShare && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
+            && navigator.maxTouchPoints > 0)) { return; }   // a plain download
+      ev.preventDefault();
+      a.textContent = "Loading the video…";
+      fetch(d.url).then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.blob(); })
+        .then(function (b) {
+          var file = new File([b], d.name, { type: "video/mp4" });
+          if (!navigator.canShare({ files: [file] })) { location.href = d.url; return; }
+          return navigator.share({ files: [file] });
+        })
+        .catch(function () { /* cancelled, or couldn't share: the link still works */ })
+        .then(function () { a.textContent = "Save MP4" + (named ? " (" + d.name + ")" : "") + " · " + fmtBytes(d.bytes); });
+    });
+    return a;
   }
 
   function uploadMusic(file) {

@@ -20,6 +20,8 @@ services:
       # This port shows only the live page, with no token, and only to this NAS itself (127.0.0.1).
       # Publish it only through the tunnel below, with Cloudflare Access in front. "" turns it off.
       CAMPMEMORIES_VIEW_PORT: "8751"
+      # The edits share, read-only, so the Videos page can offer each finished video's MP4 (Save MP4).
+      CAMPMEMORIES_EDITS: "/edits"
     volumes:
       # CHANGE: your footage share's exact name, in both places on the line below (after /volume1/ and after /footage/).
       #   Synology and UGREEN: /volume1/Footage   Unraid: /mnt/user/Footage
@@ -33,6 +35,10 @@ services:
       # The app's own data (catalog and token). Leave it if you made the folder docker/campmemories. Keep it backed up.
       #   Synology: /volume1/docker/campmemories   UGREEN: /volume1/docker/campmemories   Unraid: /mnt/user/appdata/campmemories
       - /volume1/docker/campmemories:/data
+      # The edits share the Macs save finished videos to, read-only (":ro"): the server only reads it, for the
+      # Videos page's Save MP4 links. Change the part before the colon if your share has another name or place.
+      #   Synology and UGREEN: /volume1/CampMemories Edits   Unraid: /mnt/user/CampMemories Edits
+      - "/volume1/CampMemories Edits:/edits:ro"
 
   # Optional: the Cloudflare tunnel that puts the live page on a link your team can open from anywhere,
   # behind Cloudflare Access (an emailed one-time code). Setup: docs/remote-status.md.

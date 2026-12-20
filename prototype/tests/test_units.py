@@ -407,3 +407,15 @@ def test_moments_recent_videos_used_are_less_likely():
     s = {(m["fp"], m["start"]): m["score"] for m in scored}
     assert s[("go", 134.0)] == s[("go", 140.0)] == 2.0 * cfg.recent_weight
     assert s[("go", 300.0)] == 2.0 and s[("cl", 0.0)] == 1.0 and cool_down(scored, [], cfg) == 0
+
+
+def test_a_copy_with_the_same_title_never_lands_in_the_first_videos_folder(tmp_path):
+    from campmemories.worker import video_folder
+    assert video_folder(tmp_path, "2026-12-20 Lake", "g1") == "2026-12-20 Lake"
+    (tmp_path / "2026-12-20 Lake" / "Lake A").mkdir()
+    assert video_folder(tmp_path, "2026-12-20 Lake", "g1") == "2026-12-20 Lake"          # its own later variants
+    assert video_folder(tmp_path, "2026-12-20 Lake", "g2") == "2026-12-20 Lake (2)"      # a copy, same day and title
+    assert video_folder(tmp_path, "2026-12-20 Lake", "g2") == "2026-12-20 Lake (2)"
+    (tmp_path / "2026-12-20 Old").mkdir()
+    (tmp_path / "2026-12-20 Old" / "Old A").mkdir()                                      # made before folders were marked
+    assert video_folder(tmp_path, "2026-12-20 Old", "g3") == "2026-12-20 Old (2)"

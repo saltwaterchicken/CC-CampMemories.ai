@@ -571,6 +571,10 @@ class Store:
             if db.execute("DELETE FROM jobs WHERE id=? AND state IN ('queued','review')", (job_id,)).rowcount == 0:
                 raise KeyError(job_id)
 
+    def get_job(self, job_id: int) -> dict | None:
+        rows = self.read("SELECT * FROM jobs WHERE id=?", (job_id,))
+        return dict(rows[0]) if rows else None
+
     def edit_jobs(self, limit: int = 300) -> list[dict]:
         return [dict(r) for r in self.read("SELECT * FROM jobs WHERE kind='edit' ORDER BY id DESC LIMIT ?", (limit,))]
 

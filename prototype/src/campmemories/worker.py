@@ -666,10 +666,10 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
             if not music.exists():
                 server.download(f"/api/music/{urllib.parse.quote(p['music'])}", music)
         when = datetime.fromtimestamp(job.get("created") or time.time()).strftime("%Y-%m-%d")
-        folder = Path(f"{when} {safe_name(title)}") / safe_name(label)
+        group = p.get("group") or f"job{job['id']}"
+        folder = Path(video_folder(out_root, f"{when} {safe_name(title)}", group)) / safe_name(label)
         out_dir = out_root / folder
         report.working(job["id"], label, "planning and rendering", "exporting")
-        group = p.get("group") or f"job{job['id']}"
         if "earlier" in job:
             # The server's record of this video's finished variants, whichever Mac made them
             earlier_cuts = [(f"{title} {e['variant']}", [tuple(u) for u in e["uses"]]) for e in job["earlier"]]
@@ -741,7 +741,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
         if p.get("description"):
             brief += ["", "## Description", "", p["description"]]
         if p.get("prompt"):
-            brief += ["", "## Prompt (saved; it doesn't steer the cut yet)", "", p["prompt"]]
+            brief += ["", "## Prompt", "", p["prompt"]]
         rp = out_dir / "report.md"
         rp.write_text("\n".join(brief) + "\n\n" + rp.read_text())
         report.working(job["id"], label, "sending results", "exporting")
@@ -755,6 +755,27 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                      "uses": [[c["fp"], round(c["src_in"], 3), round(c["src_out"], 3)] for c in made["clips"]]}}}})
     A.log(f"edit saved in {out_dir}")
     return label
+
+
+VIDEO_MARK = ".campmemories-video"
+
+
+def video_folder(out_root: Path, name: str, group: str) -> str:
+    """The folder for one video's variants: its date and title, unless another video (a copy queued the same
+    day with the same title) already has it, then "<name> (2)" and so on. A mark file says whose it is, so a
+    video's later variants and retries find their own folder again."""
+    n = 1
+    while True:
+        cand = name if n == 1 else f"{name} ({n})"
+        d = out_root / cand
+        mark = d / VIDEO_MARK
+        if not d.exists() or (d.is_dir() and not any(d.iterdir())):
+            d.mkdir(parents=True, exist_ok=True)
+            mark.write_text(group)
+            return cand
+        if mark.is_file() and mark.read_text().strip() == group:
+            return cand
+        n += 1
 
 
 def poster_jpeg(video: Path, length: float, width: int = 320) -> str | None:

@@ -144,6 +144,7 @@ A footage share name **without spaces** is simplest. If yours has spaces, see th
 
 **Leave everything else as it is**, including:
 - the data line, `- /volume1/docker/campmemories:/data`, which already matches the folder from step 1.5;
+- the edits line, `- "/volume1/CampMemories Edits:/edits:ro"`, which matches the share from step 1.3 (on Unraid: `/mnt/user/CampMemories Edits`);
 - `CAMPMEMORIES_VIEW_PORT`;
 - the `cloudflared` part at the bottom, whose lines all start with `#`.
 
@@ -278,7 +279,7 @@ The **CC CampMemories.ai Setup** window opens by itself. Work down its five sect
    - `edl.json`;
    - `report.md`, which says which moments were used and why.
 
-The prompt and description are saved with each video, but they don't steer the cut yet.
+   **On a phone or tablet,** open the server page's **Videos** and tap **Save MP4** beside a finished variant: no shares to mount. Away from camp it works through Tailscale too. On an iPhone over `http://` the video goes to **Files** (Downloads); open it there, tap Share, then **Save Video** to put it in Photos. Over `https://` (Tailscale's HTTPS address) the share sheet opens straight away. A link lasts about six hours; the page always shows fresh ones. This needs the edits share line in `compose.yaml` (below the data line); a NAS set up before 2026-12-20 should add it from the repository's `compose.yaml`.
 
 ---
 

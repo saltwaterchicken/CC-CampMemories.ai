@@ -65,6 +65,8 @@ GET  /api/settings                        {"drone_default", "ntfy", "licence_key
 POST /api/settings                        {"drone_default": {"unit", "value"} or null, "ntfy": {server, topic, events},
                                            "licence_key": "CI1-..." or ""}
 POST /api/notify/test                     send a test alert to the ntfy topic now
+GET  /download/<job>/<n>/<until>/<sig>/<name>.mp4   a finished edit's MP4 from the edits share (CAMPMEMORIES_EDITS);
+                                          no token: the link is signed and expires (the Videos page's Save MP4)
 GET  /api/music                          the music library (music.py) -> {"tracks": [{"id", "name", "bytes"}]}
 PUT  /api/music?name=song.mp3             add a track, raw bytes (up to 300 MB) -> {"id", "name", "existing"}
 GET  /api/music/<id>                      the track, for the Mac (id = its path in the library, URL-encoded)
@@ -89,7 +91,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import API_VERSION, __version__, code_id, matching, music as library_music, notify, proxies
 from .library import LibraryError
@@ -116,6 +118,8 @@ MAX_REPORT = 32 * 1024
 FP = r"([0-9a-f]{24})"
 PROXY_ROUTE = re.compile(rf"/api/clips/{FP}/proxy")
 MUSIC_EXT = library_music.EXT
+DOWNLOAD_HOURS = 6
+DOWNLOAD_ROUTE = re.compile(r"/download/(\d+)/(\d+)/(\d+)/([0-9a-f]{32})/[^/]+")
 MUSIC_ROUTE = re.compile(r"/api/music/(.+)")
 POSTER_ROUTE = re.compile(r"/api/videos/(\d+)/poster\.jpg")
 MAX_MUSIC = 300 * 1024 * 1024
@@ -554,7 +558,8 @@ class App:
             g = groups.setdefault(p.get("group") or f"job{j['id']}", {
                 "group": p.get("group"), "title": p.get("title"), "description": p.get("description"),
                 "prompt": p.get("prompt"), "length": p.get("length"), "sources": p.get("sources") or [],
-                "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"), "drone_max": p.get("drone_max"),
+                "music": self._music_id(p.get("music")), "music_name": p.get("music_name"), "camp_sound": p.get("camp_sound"),
+                "drone_max": p.get("drone_max"),
                 "edit_for": p.get("edit_for") or "horizontal", "export_both": bool(p.get("export_both")),
                 "keywords": p.get("keywords") or [], "interpreter": p.get("interpreter") or "simple",
                 "run_on": p.get("run_on"),
@@ -565,13 +570,68 @@ class App:
                                   "worker": j["worker"], "updated": j["updated"], "error": j["error"],
                                   "reason": plain_reason(j["error"]) if j["state"] == "review" else None,
                                   "output": json.loads(j["output"]) if j.get("output") else None})
+            if j["state"] == "done":
+                g["variants"][-1]["downloads"] = self._download_links(j)
         out = sorted(groups.values(), key=lambda g: -g["created"])
         for g in out:
             g["variants"].sort(key=lambda v: v["variant"] or "")
-        return {"edits": out}
+        return {"edits": out, "downloads": self.settings.edits is not None}
+
+    # --- Save MP4: a finished edit's MP4, straight from the edits share --------------------------------
+    # A plain link can't carry the page's token, so each link is signed with a key kept in the catalog and
+    # expires after DOWNLOAD_HOURS (rounded up to the hour, so the page's links don't change every refresh).
+
+    def _download_key(self) -> bytes:
+        key = self.store.get_meta("download_key")
+        if not key:
+            key = secrets.token_hex(32)
+            self.store.set_meta("download_key", key)
+        return bytes.fromhex(key)
+
+    def _sign(self, job: int, n: int, until: int) -> str:
+        return hmac.new(self._download_key(), f"{job}:{n}:{until}".encode(), "sha256").hexdigest()[:32]
+
+    def _edit_mp4s(self, job: dict) -> list[Path]:
+        """The MP4s a finished edit saved, as found on the edits share now."""
+        root = self.settings.edits
+        data = ((json.loads(job["output"] or "{}").get("edit") or {}).get("data") or {}) if job.get("output") else {}
+        if root is None or not data.get("folder"):
+            return []
+        out = []
+        for name in data.get("files") or []:
+            if not str(name).lower().endswith(".mp4"):
+                continue
+            f = root / data["folder"] / name
+            try:
+                if f.is_file() and f.resolve().is_relative_to(root.resolve()):
+                    out.append(f)
+            except OSError:
+                continue
+        return out
+
+    def _download_links(self, job: dict) -> list[dict]:
+        until = (int(now()) // 3600 + DOWNLOAD_HOURS + 1) * 3600
+        return [{"name": f.name, "bytes": f.stat().st_size,
+                 "url": f"/download/{job['id']}/{n}/{until}/{self._sign(job['id'], n, until)}/{quote(f.name)}"}
+                for n, f in enumerate(self._edit_mp4s(job))]
+
+    def download_file(self, job_id: int, n: int, until: int, sig: str) -> Path | None:
+        """The file a Save MP4 link names, if its signature is right and it hasn't expired."""
+        if until < now() or not hmac.compare_digest(sig, self._sign(job_id, n, until)):
+            return None
+        job = self.store.get_job(job_id)
+        if not job or job.get("kind") != "edit" or job.get("state") != "done":
+            return None
+        files = self._edit_mp4s(job)
+        return files[n] if 0 <= n < len(files) else None
 
     def _music_dir(self) -> Path:
         return self.settings.data / "music"
+
+    def _music_id(self, track_id):
+        """A track's id as the library names it now (an old random id becomes its song's name)."""
+        f = library_music.resolve(self._music_dir(), track_id) if track_id else None
+        return f.relative_to(self._music_dir()).as_posix() if f else track_id
 
     def music_list(self, query, body):
         return {"tracks": library_music.tracks(self._music_dir())}
@@ -683,6 +743,20 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
             self.end_headers()
             self.wfile.write(page)
 
+        def _send_path(self, f: Path, kind: str, name: str) -> None:
+            """A file from disk, streamed, as a download named name."""
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(f.stat().st_size))
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(name)}")
+            self.end_headers()
+            try:
+                with f.open("rb") as fh:
+                    while chunk := fh.read(1 << 20):
+                        self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass   # the phone or browser stopped the download
+
         def _send_file(self, data: bytes, kind: str) -> None:
             self.send_response(200)
             self.send_header("Content-Type", kind)
@@ -722,6 +796,13 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                 return self._send_page(LIVE_PAGE)
             if method == "GET" and url.path == "/mesh":
                 return self._send_page(MESH_PAGE)
+            dl = DOWNLOAD_ROUTE.fullmatch(url.path)
+            if dl and method == "GET":   # signed instead of the token: a plain link a phone can open
+                f = app.download_file(int(dl.group(1)), int(dl.group(2)), int(dl.group(3)), dl.group(4))
+                if f is None:
+                    return self._send(404, {"error": "this link has expired or the video isn't there; "
+                                                    "open the Videos page again for a fresh one"})
+                return self._send_path(f, "video/mp4", f.name)
             given = self.headers.get("Authorization", "")
             if not hmac.compare_digest(given.encode(), f"Bearer {token}".encode()):
                 return self._send(401, {"error": "missing or wrong token"})
