@@ -53,7 +53,9 @@ POST /api/edits                           {"title", "description", "prompt", "le
                                            "interpreter": "simple" | "model" (how the Mac reads the prompt;
                                            "model" also reads the title and description, and needs a Mac
                                            with the describer's model),
-                                           "run_on": a Mac's worker name, or null for any Mac}
+                                           "run_on": a Mac's worker name, or null for any Mac,
+                                           "cloud": bool (Claude reads the Prompt and plans the cut, from text,
+                                           with the key and cap below; made on the Mac as usual if it can't)}
                                            Clips rated as rejects (-1 stars) are never used.
 GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: keywords on pooled clips
                                            one job per variant; every video's A runs before any B, and one variant
@@ -65,6 +67,13 @@ GET  /api/settings                        {"drone_default", "ntfy", "licence_key
 POST /api/settings                        {"drone_default": {"unit", "value"} or null, "ntfy": {server, topic, events},
                                            "licence_key": "CI1-..." or ""}
 POST /api/notify/test                     send a test alert to the ntfy topic now
+GET  /api/cloud                           Claude (cloud AI): {"has_key", "key_hint", "cap_usd", "month", "spent_usd",
+                                           "left_usd", "estimate": {"read_usd", "plan_usd", "measured"}}; never the key
+POST /api/cloud                           {"key": "sk-ant-..." or "" (removes it), "cap_usd": 0-1000 a month}
+POST /api/cloud/usage                     a Mac reports one Claude call: {"job", "worker", "what", "model", "usd",
+                                           "input_tokens", "output_tokens", "cache_read", "cache_write"}
+                                          A claimed edit that asked for Claude carries "cloud": {"key", "left_usd"}
+                                          or, when there's no key or the month's cap is reached, "cloud_off": why.
 GET  /download/<job>/<n>/<until>/<sig>/<name>.mp4   a finished edit's MP4 from the edits share (CAMPMEMORIES_EDITS);
                                           no token: the link is signed and expires (the Videos page's Save MP4)
 GET  /api/music                          the music library (music.py) -> {"tracks": [{"id", "name", "bytes"}]}
@@ -126,6 +135,10 @@ MAX_MUSIC = 300 * 1024 * 1024
 VARIANTS = "ABCDE"
 CAMP_SOUND = ("duck", "low", "mute")
 SHAPES = ("horizontal", "vertical")
+CLOUD_CAP = 25.0          # dollars a month for Claude (cloud AI), until the admin sets another (Settings → Cloud AI)
+CLOUD_MIN_LEFT = 0.75     # no Claude for a video with less than this left (cloud.MIN_LEFT_USD on the Mac)
+# What a call costs until enough real ones have been made to average (Opus 5.5, text only)
+CLOUD_GUESS = {"read the Prompt": 0.06, "plan the cut": 0.20}
 INTERPRETERS = ("simple", "model")  # how the Mac reads a video's Prompt: phrases only, or the language model
 TAG = re.compile(r"#([^\s,;.!?#]+)")
 PHRASES = re.compile(r"[,;.\n!?]+|\bthen\b")
@@ -204,6 +217,9 @@ class App:
             ("GET", re.compile(r"/api/keywords"), self.keywords),
             ("POST", re.compile(r"/api/settings"), self.settings_set),
             ("POST", re.compile(r"/api/notify/test"), self.notify_test),
+            ("GET", re.compile(r"/api/cloud"), self.cloud_get),
+            ("POST", re.compile(r"/api/cloud"), self.cloud_set),
+            ("POST", re.compile(r"/api/cloud/usage"), self.cloud_usage),
             ("POST", re.compile(r"/api/workers/report"), self.report),
             ("POST", re.compile(r"/api/workers/forget"), self.forget_worker),
             ("POST", re.compile(r"/api/workers/label"), self.label_worker),
@@ -368,8 +384,10 @@ class App:
                     if wanted and not wanted & {tag_key(k) for k in t["keywords"]}:
                         continue
                     job["clips"].append({"fp": fp, "paths": paths, "drone": fp in drones, **t})
-                if job["params"].get("interpreter") == "model":  # the language model reads the keyword list
-                    job["keyword_counts"] = self.store.keyword_counts()
+                if job["params"].get("interpreter") == "model" or job["params"].get("cloud"):
+                    job["keyword_counts"] = self.store.keyword_counts()  # the language model reads the keyword list
+                if job["params"].get("cloud"):
+                    self._cloud_for(job)
                 # What the finished variants of this video used, whichever Mac made them
                 job["earlier"] = self.store.earlier_variants({**job, "params": json.dumps(job["params"])})
                 # What the last few other videos used: the Mac lowers those moments so videos don't repeat
@@ -477,6 +495,67 @@ class App:
             self.store.set_meta("licence_key", key or None)
         return self.settings_get(query, {})
 
+    # --- Claude (cloud AI): the user's own API key, kept here for every Mac, and a monthly cap ------------------
+
+    def _cloud_state(self) -> dict:
+        key = self.store.get_meta("cloud_key", None)
+        cap = float(self.store.get_meta("cloud_cap", CLOUD_CAP))
+        month = self.store.month()
+        spent = self.store.cloud_spent(month)
+        est, measured = {}, True
+        for what, guess in CLOUD_GUESS.items():
+            avg, n = self.store.cloud_average(what)
+            est[what] = round(avg, 4) if n >= 3 else guess
+            measured = measured and n >= 3
+        return {"has_key": bool(key), "key_hint": ("…" + key[-4:]) if key else None, "cap_usd": cap,
+                "month": month, "spent_usd": round(spent, 2), "left_usd": round(max(0.0, cap - spent), 2),
+                "estimate": {"read_usd": est["read the Prompt"], "plan_usd": est["plan the cut"],
+                             "measured": measured}}
+
+    def cloud_get(self, query, body):
+        return self._cloud_state()
+
+    def cloud_set(self, query, body):
+        if "key" in body:
+            key = "".join(str(body["key"] or "").split())
+            if key and (not key.startswith("sk-ant-") or len(key) > 400):
+                raise ApiError(400, "That doesn't look like an Anthropic API key (they start with sk-ant-).")
+            self.store.set_meta("cloud_key", key or None)
+        if "cap_usd" in body:
+            try:
+                cap = float(body["cap_usd"])
+            except (TypeError, ValueError):
+                raise ApiError(400, "cap_usd is dollars a month") from None
+            if not 0 <= cap <= 1000:
+                raise ApiError(400, "the monthly cap is 0 to 1000 dollars")
+            self.store.set_meta("cloud_cap", round(cap, 2))
+        return self._cloud_state()
+
+    def cloud_usage(self, query, body):
+        try:
+            usd = float(body["usd"])
+            job = int(body["job"]) if body.get("job") is not None else None
+            tokens = {k: int(body.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read", "cache_write")}
+        except (KeyError, TypeError, ValueError):
+            raise ApiError(400, "usage is {job, worker, what, model, usd, input_tokens, output_tokens, ...}") from None
+        if not 0 <= usd < 100:
+            raise ApiError(400, "usd must be 0 to 100")
+        self.store.add_cloud_usage(job, str(body.get("worker") or "")[:100], str(body.get("what") or "")[:60],
+                                   str(body.get("model") or "")[:80], usd, tokens, now())
+        return {"spent_usd": round(self.store.cloud_spent(self.store.month()), 2)}
+
+    def _cloud_for(self, job: dict) -> None:
+        """An edit that asked for Claude gets the key and what's left this month, or the reason it can't."""
+        key = self.store.get_meta("cloud_key", None)
+        st = self._cloud_state()
+        if not key:
+            job["cloud_off"] = "no Anthropic API key is set (Settings → Cloud AI on a Mac)"
+        elif st["left_usd"] < CLOUD_MIN_LEFT:
+            job["cloud_off"] = (f"this month's ${st['cap_usd']:.2f} cloud AI cap is reached "
+                                f"(${st['spent_usd']:.2f} spent)")
+        else:
+            job["cloud"] = {"key": key, "left_usd": st["left_usd"]}
+
     def notify_test(self, query, body):
         """Settings window → Send a test: sends one alert now and says if it went."""
         cfg = notify.settings_of(self.store)
@@ -542,7 +621,7 @@ class App:
                   "prompt": str(body.get("prompt") or "")[:4000], "length": length, "sources": sources,
                   "variants": variants, "music": music, "music_rev": library_music.rev(track) if track else None, "music_name": str(body.get("music_name") or "")[:200] or (track.name if track else None),
                   "camp_sound": camp, "drone_max": drone, "edit_for": edit_for, "keywords": keywords,
-                  "interpreter": interpreter, "run_on": run_on,
+                  "interpreter": interpreter, "run_on": run_on, "cloud": bool(body.get("cloud")),
                   "export_both": bool(body.get("export_both"))}
         ids = []
         for i in range(variants):
@@ -553,6 +632,7 @@ class App:
 
     def edits(self, query, body):
         groups: dict[str, dict] = {}
+        cloud_usd = self.store.cloud_by_job()
         for j in self.store.edit_jobs():
             p = json.loads(j["params"] or "{}")
             g = groups.setdefault(p.get("group") or f"job{j['id']}", {
@@ -562,14 +642,15 @@ class App:
                 "drone_max": p.get("drone_max"),
                 "edit_for": p.get("edit_for") or "horizontal", "export_both": bool(p.get("export_both")),
                 "keywords": p.get("keywords") or [], "interpreter": p.get("interpreter") or "simple",
-                "run_on": p.get("run_on"),
+                "run_on": p.get("run_on"), "cloud": bool(p.get("cloud")),
                 "created": j["created"],
                 "variants": []})
             g["created"] = min(g["created"], j["created"])
             g["variants"].append({"id": j["id"], "variant": p.get("variant"), "seed": p.get("seed"), "state": j["state"],
                                   "worker": j["worker"], "updated": j["updated"], "error": j["error"],
                                   "reason": plain_reason(j["error"]) if j["state"] == "review" else None,
-                                  "output": json.loads(j["output"]) if j.get("output") else None})
+                                  "output": json.loads(j["output"]) if j.get("output") else None,
+                                  **({"cloud_usd": round(cloud_usd[j["id"]], 3)} if j["id"] in cloud_usd else {})})
             if j["state"] == "done":
                 g["variants"][-1]["downloads"] = self._download_links(j)
         out = sorted(groups.values(), key=lambda g: -g["created"])

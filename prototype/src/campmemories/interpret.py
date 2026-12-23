@@ -350,22 +350,25 @@ def available() -> bool:
 
 
 def read(title: str, description: str, prompt: str, length: float, edit_for: str, keywords: dict[str, int],
-         only: list[str], cache_dir: Path | None = None, log=print, generate=None) -> tuple[dict | None, dict]:
+         only: list[str], cache_dir: Path | None = None, log=print, generate=None,
+         model_id: str | None = None) -> tuple[dict | None, dict]:
     """The model's reading of one video, guarded. Returns (brief or None, notes): notes has "fixes", "tries",
     "seconds" and, when the model gave no usable answer twice, "failed" (the caller falls back to Simple).
-    Readings are cached by everything they depend on, so a video's variants read the Prompt once."""
+    Readings are cached by everything they depend on, so a video's variants read the Prompt once. `generate` and
+    `model_id` put another model in (cloud.py: Claude); the default is the describer's local model."""
     import time
     from . import describe as D
     generate = generate or _generate
     user = request(title, length, edit_for, description, prompt, keywords)
-    key = hashlib.sha256(json.dumps([READ_VERSION, D.MODEL, D.REVISION, INSTRUCTIONS, user, sorted(only)]
+    who = model_id or D.MODEL
+    key = hashlib.sha256(json.dumps([READ_VERSION, who, D.REVISION if who == D.MODEL else "", INSTRUCTIONS, user, sorted(only)]
                                     ).encode()).hexdigest()[:24]
     cached = cache_dir / f"{key}.json" if cache_dir else None
     if cached and cached.exists():
         got = json.loads(cached.read_text())
         log("Prompt: using this video's earlier reading")
         return got["brief"], {**got["notes"], "cached": True}
-    log(f"Prompt: reading it with {D.MODEL.split('/')[-1]} (a minute or less)")
+    log(f"Prompt: reading it with {who.split('/')[-1]} (a minute or less)")
     t0, answer, brief, tries = time.time(), None, None, 0
     for tries in (1, 2):
         answer = generate(INSTRUCTIONS, user, 1500, answer if tries == 2 else None)

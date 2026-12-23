@@ -196,6 +196,10 @@
         <label>Interpreter
           <select id="e-interp"><option value="model">Language model: reads the Title, Description and Prompt</option><option value="simple">Simple: phrases and start/end</option></select>
           <span class="note" style="margin:0">How the Prompt is read. The language model runs on the Mac (about a minute on a 16 GB Mac, once per video) and explains its reading in the report.</span></label>
+        <label>Claude (cloud AI)
+          <span class="note checkrow" style="margin:0"><input type="checkbox" id="e-cloud" aria-label="Use Claude">
+            <span>Claude reads the Prompt and plans the cut</span></span>
+          <span class="note" style="margin:0" id="e-cloud-note">Checking…</span></label>
         <label>Run on
           <select id="e-runon"><option value="">Any Mac</option></select>
           <span class="note" style="margin:0">Any Mac: whichever free Mac can do it, and a stuck one is replaced. One Mac:
@@ -635,6 +639,35 @@
     return d.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
   }
 
+  // --- Claude (cloud AI): the key and the monthly cap are set in the Mac app (Settings → Cloud AI) ---------
+  // Claude gets text only (the Prompt, and each candidate moment as a line); the Mac renders from the originals.
+  var cloudState = null;
+  function money(v) { return "$" + (+v || 0).toFixed(2); }
+  function loadCloud() {
+    return api("/api/cloud").then(function (c) { cloudState = c; showCloud(); })
+      .catch(function () { cloudState = null; showCloud(); });
+  }
+  function showCloud() {
+    var box = $("e-cloud"), note = $("e-cloud-note"), c = cloudState;
+    if (!c || !c.has_key) {
+      box.checked = false; box.disabled = true;
+      note.textContent = c ? "Off: add an Anthropic API key in the Mac app (menu bar → Settings… → Cloud AI)."
+                           : "Couldn't ask the server about Claude.";
+      return;
+    }
+    box.disabled = false;
+    var n = +$("e-variants").value || 1, cost = c.estimate.read_usd + n * c.estimate.plan_usd;
+    var left = Math.max(0, c.cap_usd - c.spent_usd);
+    note.textContent = (box.checked ? "About " + money(cost) + " for " + n + " variant" + (n === 1 ? "" : "s")
+        + (c.estimate.measured ? "" : " (a first guess)") + ". " : "Text only; the video is still made on a Mac. ")
+      + money(c.spent_usd) + " of " + money(c.cap_usd) + " used this month."
+      + (box.checked && left < cost ? " Not enough left for all of it: the rest is made without Claude." : "");
+  }
+  $("e-cloud").addEventListener("change", showCloud);
+  $("e-variants").addEventListener("change", showCloud);
+  // A key added in the Mac app shows up when you come back to this page
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && cloudState !== undefined) { loadCloud(); } });
+
   // --- Copy to a new video: the form filled with everything a queued video used -------------------
   // Its new variants get new seeds, and the cooldown steers them away from the moments the first one used,
   // so a copy gives more versions to look through. The title gets the next free number ("Lake 2").
@@ -650,6 +683,8 @@
     $("e-both").checked = !!g.export_both;
     showShape();
     $("e-interp").value = g.interpreter || "simple";
+    $("e-cloud").checked = !!g.cloud && !!(cloudState && cloudState.has_key);
+    showCloud();
     var runOn = $("e-runon");
     runOn.value = Array.prototype.some.call(runOn.options, function (o) { return o.value === (g.run_on || ""); }) ? (g.run_on || "") : "";
     $("e-camp").value = g.camp_sound || "mute";
@@ -682,6 +717,10 @@
         (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
         (g.keywords && g.keywords.length ? " · only clips tagged " + g.keywords.map(function (k) { return "#" + tagToken(k); }).join(", ") : "") +
         (g.run_on ? " · on " + macName(g.run_on) + " only" : "") + (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
+        (g.cloud ? " · Claude" + (function () {
+          var usd = g.variants.reduce(function (t, v) { return t + (v.cloud_usd || 0); }, 0);
+          return usd ? " " + money(usd) : "";
+        })() : "") +
         " · queued " + fmtWhen(g.created);
       box.appendChild(meta);
       var cp = document.createElement("button"); cp.className = "linkbtn"; cp.type = "button";
@@ -828,10 +867,11 @@
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
         music: track, music_name: trackName, camp_sound: $("e-camp").value, drone_max: drone,
         edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value,
-        run_on: $("e-runon").value || null });
+        run_on: $("e-runon").value || null, cloud: $("e-cloud").checked });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
       $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); showShape(); srcTree.draw(); refresh();
+      loadCloud();
     }).catch(function (e) { $("e-msg").textContent = "Didn't queue: " + e.message; })
       .then(function () { $("e-submit").disabled = false; });
   });
@@ -1005,6 +1045,7 @@
     setView(view);
     loadSettings().catch(function () { /* the default stays 20 % */ });
     loadMusic();
+    loadCloud();
     srcSummary();
     refresh();
     clearInterval(timer);

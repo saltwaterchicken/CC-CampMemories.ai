@@ -72,7 +72,10 @@ def plan_pool(
     `drone_cap_s` caps the seconds taken from clips flagged as drone footage (clip["drone"]), in every pass.
     Moments marked m["_must"] (the brief's first and last) are tried before anything else, and `arrange`
     reorders the capture-ordered picks (e.g. to open and close on them) before music slots are filled.
-    `pace` scales the shots' lengths (the brief's pace: above 1 slower, below 1 faster); music sets its own."""
+    `pace` scales the shots' lengths (the brief's pace: above 1 slower, below 1 faster); music sets its own.
+    Moments marked m["_pick"] (Claude's plan, cloud.py) go in first, in that order, under the same rules (drone
+    limit, near-duplicates, spacing within a file; not the per-day and per-clip caps, which are Claude's call);
+    the usual passes then fill any gap. The each-day and night passes are left to Claude then."""
     slot_max = max(slots) if slots else 0.0
     if slots:
         target = sum(slots)
@@ -107,11 +110,16 @@ def plan_pool(
     n_target = len(slots) if slots else expected
     dark_share = sum(m.get("dark", False) for m in fresh) / max(1, len(fresh))
     night_quota = math.floor(n_target * dark_share * cfg.night_share)
-    passes = ((["brief"] if any(m.get("_must") for m in fresh) else [])
-              + (["each day"] if expected >= len(day_s) > 1 else []) + (["night"] if night_quota else []) + ["strict", "relaxed"])
+    chosen = sorted((m for m in fresh if m.get("_pick") is not None), key=lambda m: m["_pick"])
+    if chosen:
+        passes = ["cloud", "strict", "relaxed"]
+    else:
+        passes = ((["brief"] if any(m.get("_must") for m in fresh) else [])
+                  + (["each day"] if expected >= len(day_s) > 1 else []) + (["night"] if night_quota else [])
+                  + ["strict", "relaxed"])
     for pass_name in passes:
-        strict = pass_name != "relaxed"
-        for m in ranked:
+        strict = pass_name not in ("relaxed", "cloud")
+        for m in (chosen if pass_name == "cloud" else ranked):
             if slots and len(picked) >= len(slots):
                 break
             if not slots and (total >= target or target - total < shortest * 0.75):
@@ -177,6 +185,7 @@ def plan_pool(
         **({"part": p["part"]} if "part" in p else {}),
         **({"recent": True} if p["_m"].get("recent") else {}),
         **({"avoided": p["_m"]["avoided"]} if p["_m"].get("avoided") else {}),
+        **({"claude": p["_m"].get("_why") or "picked"} if p["_m"].get("_pick") is not None else {}),
     } for p in picked]
     stats = {
         "pool_clips": len(clips), "pool_hours": round(pool_s / 3600, 2), "days": len(day_s),
@@ -186,6 +195,8 @@ def plan_pool(
         "dark_picked": sum(p["_m"].get("dark", False) for p in picked),
         "drone_clips": sum(bool(c.get("drone")) for c in clips.values()), "drone_cap_s": drone_cap_s,
         "drone_s": round(sum(p["src_out"] - p["src_in"] for p in picked if clips[p["fp"]].get("drone")), 1),
+        **({"cloud_chosen": len(chosen), "cloud_kept": sum(p["_m"].get("_pick") is not None for p in picked)}
+           if chosen else {}),
     }
     return out, stats
 

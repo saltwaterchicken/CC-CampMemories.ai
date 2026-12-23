@@ -72,7 +72,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
              same_as=None, drone_max: dict | None = None, edit_for: str = "horizontal", export_both: bool = False,
              prompt: str | None = None, interpreter: str = "simple", title: str = "", description: str = "",
              keyword_counts: dict[str, int] | None = None, recent: list | None = None, proxies_left_out: int = 0,
-             progress=None, log=print) -> dict:
+             cloud=None, cloud_off: str | None = None, progress=None, log=print) -> dict:
     """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
     A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
     brief. With `record` (the edit's params), the moments used are saved in the catalog. `same_as(picks)` may
@@ -83,7 +83,10 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     and `description` with the library's `keyword_counts`, and its brief adds Avoid, a Shape (parts in order,
     each with its share and pace) and the video's pace. `recent` ([fp, in, out] used by the last few other
     videos) lowers those moments' scores (cfg.recent_weight), so videos don't keep repeating the same shots;
-    `proxies_left_out` (the server's count of proxies dropped in favour of their originals) is for the report."""
+    `proxies_left_out` (the server's count of proxies dropped in favour of their originals) is for the report.
+    `cloud` (a cloud.Session) has Claude read the Prompt and plan the cut from text; any step it can't do is done
+    here as usual, and the report says what was sent, what it cost and what fell back. `cloud_off`: why the
+    server didn't give this video Claude though it asked (no key, the month's cap), for the report."""
     if edit_for not in SHAPES:
         raise ValueError(f"edit_for must be one of {', '.join(SHAPES)}")
     if not clips:
@@ -94,8 +97,16 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     lowered = cool_down(scored, recent or [], cfg)
     if lowered:
         log(f"Cooldown: {lowered} moment(s) used by recent videos are less likely this time")
-    brief = B.interpret(prompt, interpreter, title=title, description=description, length=length,
-                        edit_for=edit_for, keywords=keyword_counts or {}, cache_dir=cache_root / "briefs", log=log)
+    cloud_info = {"fell_back": []} if cloud is not None else None
+    brief = None
+    if cloud is not None and (prompt or "").strip():
+        brief = B.claude(prompt.strip(), cloud, title=title, description=description, length=length,
+                         edit_for=edit_for, keywords=keyword_counts or {}, cache_dir=cache_root / "briefs", log=log)
+        if brief is None:
+            cloud_info["fell_back"].append("reading the Prompt")
+    if brief is None:
+        brief = B.interpret(prompt, interpreter, title=title, description=description, length=length,
+                            edit_for=edit_for, keywords=keyword_counts or {}, cache_dir=cache_root / "briefs", log=log)
     matched = B.match(brief, scored, cache_root, cfg, log, clips) if brief["wants"] else None
     scored, avoided = B.avoid(brief, scored, cache_root, cfg, log, clips)
     if matched is not None or avoided:
@@ -117,10 +128,29 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         drone_cap = (length * drone_max["value"] / 100 if drone_max["unit"] == "pct" else drone_max["value"] * 60)
     if edit_for == "vertical":
         vertical_scores(scored, clips, crop, cache_root, cfg, log)
+    arrange = B.arrange_for(brief, cfg, feature_loader(cache_root), bool(slots))
+    if cloud is not None:
+        from . import cloud as C
+        pace = B.pace_factor(brief.get("pace"), cfg)
+        shots = len(slots) if slots else max(1, round(length / ((cfg.clip_min_s + cfg.clip_max_s) / 2 * pace)))
+        cands = C.candidates(scored, clips, cache_root, used)
+        log(f"Claude: planning the cut from {len(cands)} moments (text only)")
+        try:
+            cloud_info["plan"] = C.plan(cloud, brief, cands, clips, cache_root, title, description, length,
+                                        edit_for, shots, bool(slots))
+            arrange = C.arrange_for(brief, cfg, feature_loader(cache_root), bool(slots))
+            log(f"Claude: picked {cloud_info['plan']['picks']} moments")
+        except C.CloudError as e:
+            cloud_info["fell_back"].append(f"planning the cut ({e})")
+            log(f"Claude: couldn't plan the cut ({e}); planning it on this Mac")
     edl_clips, stats = plan_pool(scored, clips, length, cfg, feature_loader(cache_root), used or [],
                                  [b - a for a, b in slots] if slots else None, drone_cap_s=drone_cap,
-                                 arrange=B.arrange_for(brief, cfg, feature_loader(cache_root), bool(slots)),
-                                 pace=B.pace_factor(brief.get("pace"), cfg))
+                                 arrange=arrange, pace=B.pace_factor(brief.get("pace"), cfg))
+    if cloud is not None:
+        stats["cloud"] = {**cloud.summary(), **cloud_info}
+    elif cloud_off:
+        stats["cloud"] = {"off": cloud_off}
+        log(f"Claude: not used ({cloud_off}); made on this Mac")
     stats["recent_lowered"] = lowered
     stats["recent_picked"] = sum(1 for c in edl_clips if c.get("recent"))
     stats["proxies_left_out"] = proxies_left_out
@@ -171,6 +201,43 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
 
 
 SHAPES = ("horizontal", "vertical")
+
+
+def cloud_section(stats: dict, edl: dict) -> list[str]:
+    """The report's Claude (cloud) part: what it did, what was sent, what it cost, and what fell back."""
+    c = stats["cloud"]
+    b = edl.get("brief") or {}
+    lines = ["", "## Claude (cloud)", ""]
+    if c.get("off"):
+        return lines + [f"- Not used: {c['off']}. This video was made on this Mac; nothing was sent."]
+    if b.get("interpreter") == "claude":
+        lines.append("- **Read the Prompt**" + (" (this video's earlier reading, no new cost)"
+                                                if (b.get("read") or {}).get("cached") else ""))
+    plan = c.get("plan")
+    if plan:
+        kept = stats.get("cloud_kept", 0)
+        lines.append(f"- **Planned the cut:** picked {plan['picks']} of the {plan['sent']['moments']} moments sent; "
+                     f"{kept} made it in" + (f" (the rest broke a rule here: length, drone limit, a near-duplicate "
+                                            f"or too close in one file)" if kept < plan["picks"] else "")
+                     + (f"; this Mac added {len(edl['clips']) - kept} to fill the length"
+                        if len(edl["clips"]) > kept else ""))
+        if plan.get("notes"):
+            lines.append(f"- Claude's notes: {plan['notes']}")
+    for what in c.get("fell_back") or []:
+        lines.append(f"- Done on this Mac instead: {what}")
+    lines.append("- Sent: text only. " + ("The Title, Description and Prompt with the keyword list; " if b.get(
+        "interpreter") == "claude" else "") + (f"{plan['sent']['moments']} moments as one line each (day, camera, "
+        f"length, score, the shot's description, what's said, keywords). " if plan else "")
+        + "No video, pictures, file names or paths.")
+    calls = c.get("calls") or []
+    if calls:
+        lines.append(f"- Cost: **${c['usd']:.2f}** (" + "; ".join(
+            f"{k['what']}: {k['input_tokens'] + k['cache_read'] + k['cache_write']:,} tokens in, "
+            f"{k['output_tokens']:,} out, ${k['usd']:.3f}" + (f", answered by {k['model']}" if k["model"] != c["model"] else "")
+            for k in calls) + ")")
+    else:
+        lines.append("- Cost: nothing this time")
+    return lines
 
 
 def cool_down(scored: list[dict], recent: list, cfg: Config) -> int:
@@ -386,7 +453,8 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
     b = edl.get("brief")
     if b:
         m = b.get("matched") or {}
-        lines += ["", f"## Prompt ({b['interpreter']} interpreter)", "", f"> {b['prompt']}", ""]
+        who = "read by Claude, cloud" if b["interpreter"] == "claude" else f"{b['interpreter']} interpreter"
+        lines += ["", f"## Prompt ({who})", "", f"> {b['prompt']}", ""]
         lines += read_section(b, edl, m)
         if b.get("only"):
             lines.append(f"- **Only clips tagged** {', '.join('#' + t for t in b['only'])}: "
@@ -407,6 +475,8 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
             if b.get(place) and not any(c.get("prompt", {}).get("phrase") == b[place] for c in
                                         (edl["clips"][:1] if place == "first" else edl["clips"][-1:])):
                 lines.append(f"- No moment matched **{b[place]}** well enough to {'open' if place == 'first' else 'close'} the video.")
+    if stats.get("cloud"):
+        lines += cloud_section(stats, edl)
     lines += ["", "## Picks", "", "| # | Day | Camera | File | In | Out | Score | Why |", "|---|---|---|---|---|---|---|---|"]
     for i, c in enumerate(edl["clips"], 1):
         src = clips.get(c.get("fp"), {})
@@ -417,7 +487,8 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
                      + (f", vertical fit {c['vfit']:.2f}" if "vfit" in c else "")
                      + (f"; tagged {tags.strip()}" if tags.strip() else "")
                      + (f"; prompt: {c['prompt']['phrase']} ({c['prompt']['how']}, {c['prompt']['strength']:.2f})"
-                        if c.get("prompt") else "") + " |")
+                        if c.get("prompt") else "")
+                     + (f"; Claude: {c['claude']}" if c.get("claude") else "") + " |")
     return "\n".join(lines) + "\n"
 
 

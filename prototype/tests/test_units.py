@@ -1,4 +1,7 @@
+import json
 from dataclasses import asdict
+
+import pytest
 
 import numpy as np
 
@@ -419,3 +422,96 @@ def test_a_copy_with_the_same_title_never_lands_in_the_first_videos_folder(tmp_p
     (tmp_path / "2026-12-20 Old").mkdir()
     (tmp_path / "2026-12-20 Old" / "Old A").mkdir()                                      # made before folders were marked
     assert video_folder(tmp_path, "2026-12-20 Old", "g3") == "2026-12-20 Old (2)"
+
+
+class _FakeClaude:
+    """Stands in for anthropic.Anthropic(): answers in order, records what was sent. No network, no cost."""
+
+    def __init__(self, *answers):
+        self.answers, self.sent = list(answers), []
+        self.beta = self.messages = self
+
+    def create(self, **kw):
+        from types import SimpleNamespace as NS
+        self.sent.append(kw)
+        a = self.answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        stop = "refusal" if a == "refusal" else "end_turn"
+        return NS(model="claude-opus-5-5", stop_reason=stop,
+                  content=[NS(type="text", text="" if stop == "refusal" else json.dumps(a))],
+                  usage=NS(input_tokens=10_000, output_tokens=2_000, cache_read_input_tokens=0,
+                           cache_creation_input_tokens=0))
+
+
+def test_claude_plans_the_cut_from_text_and_the_planner_keeps_its_rules(tmp_path):
+    from campmemories import cloud as C
+    from campmemories.analyze import SPEECH_VERSION
+    from campmemories.describe import DESCRIBE_VERSION
+    from campmemories.media import ClipCache
+    cfg = Config()
+    clips = {f"c{i}": _clip(f"c{i}", f"2026-07-0{1 + i % 3}") for i in range(6)}
+    clips["c1"]["drone"] = True
+    rng = np.random.default_rng(0)
+    rows = [_row(fp, k * 5, motion=rng.random(), sharp=rng.random() + 1, loud=-20 + rng.random(), day=clips[fp]["day"])
+            for fp in clips for k in range(20)]
+    scored = pool_scores(rows, cfg)
+    ClipCache(tmp_path, "c0").save("describe", DESCRIBE_VERSION, {"key": [], "shots": [
+        {"start": 0.0, "end": 100.0, "description": "kids paddle canoes on the lake", "activity": "canoeing"}]})
+    ClipCache(tmp_path, "c0").save("speech", SPEECH_VERSION, [{"start": 0.0, "end": 100.0, "text": "Paddle harder!"}])
+    cands = C.candidates(scored, clips, tmp_path)
+    assert len(cands) <= C.CANDIDATES and max(sum(m["fp"] == fp for m in cands) for fp in clips) <= C.PER_CLIP
+    drone = next(i for i, m in enumerate(cands) if m["fp"] == "c1")
+    canoe = next(i for i, m in enumerate(cands) if m["fp"] == "c0")
+    other = next(i for i, m in enumerate(cands) if m["fp"] == "c2")
+    fake = _FakeClaude({"picks": [{"id": other, "part": 0, "why": "sets the scene"},
+                                  {"id": 9999, "part": 0, "why": "made up"},          # not in the list: ignored
+                                  {"id": canoe, "part": 0, "why": "the canoe race"},
+                                  {"id": canoe, "part": 0, "why": "twice"},           # repeated: ignored
+                                  {"id": drone, "part": 0, "why": "from above"}], "notes": "Built around the lake."})
+    told = []
+    session = C.Session("sk-ant-test", 25.0, told.append, client=fake)
+    got = C.plan(session, {"prompt": "the lake", "wants": []}, cands, clips, tmp_path, "Lake", "", 30, "horizontal",
+                 8, False)
+    assert got["picks"] == 3 and got["notes"] == "Built around the lake."
+    sent = fake.sent[0]
+    text = sent["messages"][0]["content"]
+    assert "kids paddle canoes" in text and "Paddle harder!" in text and "drone" in text
+    assert ".mov" not in text and "/" not in text.split("Candidate moments")[1]   # no file names or paths
+    assert sent["model"] == "claude-opus-5-5" and sent["fallbacks"] == "default"
+    assert sent["output_config"]["format"]["type"] == "json_schema" and sent["output_config"]["effort"] == "high"
+    assert told[0]["usd"] == session.spent == (10_000 * 4 + 2_000 * 20) / 1e6       # reported to the NAS at once
+    f = _features()
+    picks, stats = plan_pool(scored, clips, 30, cfg, lambda fp: f, drone_cap_s=0,
+                             arrange=C.arrange_for({}, cfg))
+    names = [c["fp"] for c in picks]
+    assert names[0] == "c2" and picks[0]["claude"] == "sets the scene"           # Claude's opener, Claude's why
+    assert names[-1] == "c0" and picks[-1]["claude"] == "the canoe race"          # ... and closer; fillers between
+    assert "c1" not in names                              # the drone limit still holds against Claude's pick
+    assert stats["cloud_chosen"] == 3 and stats["cloud_kept"] == 2
+    assert 28 <= sum(c["src_out"] - c["src_in"] for c in picks) <= 31               # the planner filled the rest
+
+    with pytest.raises(C.CloudError, match="declined"):
+        C.Session("k", 25.0, client=_FakeClaude("refusal")).ask("x", "s", "u", {}, "low")
+    broke = _FakeClaude()
+    with pytest.raises(C.CloudError, match="cap"):
+        C.Session("k", 0.5, client=broke).ask("x", "s", "u", {}, "low")
+    assert broke.sent == []                               # nothing is sent with the month's money gone
+
+
+def test_claude_reads_the_prompt_once_per_video(tmp_path):
+    from campmemories import brief as B
+    from campmemories import cloud as C
+    answer = {"shape": [{"part": "the race", "share": 1.0, "pace": "fast"}],
+              "look_for": [{"text": "canoe race", "weight": 2, "keyword": None}], "first": None, "last": None,
+              "avoid": [], "mood": "energetic", "pace": "fast", "only": [], "footage_hints": [], "assumed": [],
+              "couldnt_promise": [], "couldnt_use": []}
+    fake = _FakeClaude(answer)
+    session = C.Session("sk-ant-test", 25.0, client=fake)
+    kw = dict(title="Race", length=60, cache_dir=tmp_path / "briefs", log=lambda m: None)
+    b = B.claude("the canoe race", session, **kw)
+    assert b["interpreter"] == "claude" and b["read"]["by"] == "Claude (cloud)" and b["shape"][0]["part"] == "the race"
+    assert fake.sent[0]["output_config"]["effort"] == "medium" and len(fake.sent) == 1
+    again = B.claude("the canoe race", C.Session("k", 25.0, client=_FakeClaude()), **kw)   # variant B: cached
+    assert again["read"]["cached"] and again["wants"] == b["wants"]
+    assert B.claude("other words", C.Session("k", 25.0, client=_FakeClaude("refusal")), **kw) is None

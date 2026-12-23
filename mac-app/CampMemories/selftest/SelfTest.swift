@@ -32,6 +32,7 @@ struct SelfTest {
         check(s.smbURL(share: "CampMemories Edits") == "smb://nas.local/CampMemories%20Edits", "share URL is encoded")
 
         licenceChecks()
+        uninstallChecks()
 
         print("Settings")
         let old = try? JSONDecoder().decode(AppConfig.self, from: Data(#"{"server":"http://nas:8750","shares":[{"name":"F"}]}"#.utf8))
@@ -137,5 +138,31 @@ extension SelfTest {
         check(License.check(nil) == .missing && License.check("  ") == .missing, "no key is missing")
         if case .invalid = License.check("ABC-123") { check(true, "a non-key is refused") } else { check(false, "a non-key is refused") }
         check(License.check(make("2027-08-31"), now: now, publicKey: pub).license?.daysLeft(at: now) == 261, "days left count today")
+    }
+}
+
+
+extension SelfTest {
+    /// Uninstall lists only what's there, only our own models, and never a translocated app (a fake home folder).
+    static func uninstallChecks() {
+        print("Uninstall")
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appending(path: "cm-uninstall-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: home) }
+        for p in ["Library/Application Support/CampMemories/worker", "Library/Caches/CampMemories/seasons",
+                  "Library/Logs/CampMemories", ".cache/huggingface/hub/models--google--siglip-base-patch16-224",
+                  ".cache/huggingface/hub/models--someone--other-model", "Apps/CC CampMemories.ai.app"] {
+            try? fm.createDirectory(at: home.appending(path: p), withIntermediateDirectories: true)
+        }
+        let app = home.appending(path: "Apps/CC CampMemories.ai.app")
+        let found = Uninstall.items(home: home, app: app)
+        let rel = { (u: URL) in String(u.path.dropFirst(home.path.count + 1)) }
+        check((found[.worker] ?? []).map(rel) == ["Library/Application Support/CampMemories", "Library/Caches/CampMemories",
+                                                  "Library/Logs/CampMemories"], "the worker part lists only what's there")
+        check((found[.models] ?? []).map(rel) == [".cache/huggingface/hub/models--google--siglip-base-patch16-224"],
+              "only our own models, never another app's")
+        check(found[.app] == [app], "the app is offered")
+        check(Uninstall.items(home: home, app: URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/y/CC.app"))[.app] == [],
+              "a translocated copy is never offered")
     }
 }

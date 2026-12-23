@@ -613,6 +613,19 @@ def restore_clip(server: Server, fp: str, path: Path, catalog: Catalog, cache_ro
     catalog.put_clip({**clip, "path": str(path), "name": path.name}, rows)
 
 
+def cloud_session(job: dict, server: Server, worker: str):
+    """Claude for this edit (cloud.py), when the video asked for it and the server gave a key and money left.
+    Each call's cost goes to the server at once, which keeps the month's spend against the cap."""
+    c = job.get("cloud")
+    if not (job["params"].get("cloud") and isinstance(c, dict) and c.get("key")):
+        return None
+    from . import cloud as C
+
+    def tell(call: dict) -> None:
+        server.call("POST", "/api/cloud/usage", {"job": job["id"], "worker": worker, **call})
+    return C.Session(c["key"], float(c.get("left_usd") or 0), tell)
+
+
 def safe_name(s: str) -> str:
     """A title as a folder name on any share (no slashes or characters SMB refuses)."""
     s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", s).strip(" .")
@@ -684,6 +697,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                   title=title, description=p.get("description") or "",
                   keyword_counts={k["name"]: int(k["clips"]) for k in job.get("keyword_counts") or []},
                   recent=job.get("recent") or [], proxies_left_out=int(job.get("proxies_left_out") or 0),
+                  cloud=cloud_session(job, server, worker), cloud_off=job.get("cloud_off"),
                   progress=lambda f: report.progress(job["id"], f), log=lambda m: print(f"  {m}", flush=True))
         reused = False
         try:

@@ -23,6 +23,9 @@ vision = [
     "torch>=2.15.0",
     "transformers>=5.25.0",
 ]
+cloud = [
+    "anthropic>=1.0",
+]
 
 [project.scripts]
 campmemories = "campmemories.cli:main"

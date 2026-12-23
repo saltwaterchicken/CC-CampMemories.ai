@@ -1321,3 +1321,42 @@ def test_save_mp4_links_are_signed_and_expire(env, tmp_path, monkeypatch):
         assert app.edits({}, {})["downloads"] is False
     finally:
         srv.shutdown()
+
+
+def test_cloud_key_cap_spend_and_claim(env):
+    footage, s, store, scan = env
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    got = app.handle("GET", "/api/cloud", {}, None)
+    assert got["has_key"] is False and got["cap_usd"] == 25.0 and got["spent_usd"] == 0
+    assert got["estimate"]["measured"] is False and got["estimate"]["plan_usd"] > 0
+    with pytest.raises(ApiError) as e:
+        app.handle("POST", "/api/cloud", {}, {"key": "not-a-key"})
+    assert e.value.status == 400
+    with pytest.raises(ApiError):
+        app.handle("POST", "/api/cloud", {}, {"cap_usd": 5000})
+    got = app.handle("POST", "/api/cloud", {}, {"key": " sk-ant-test-1234 ", "cap_usd": 2})
+    assert got["has_key"] and got["key_hint"] == "…1234" and got["cap_usd"] == 2.0
+    assert "sk-ant" not in json.dumps(got) and "sk-ant" not in json.dumps(app.handle("GET", "/api/settings", {}, None))
+
+    group = app.handle("POST", "/api/edits", {}, {"title": "Lake", "prompt": "kids at the lake", "cloud": True,
+                                                  "variants": 2})["group"]
+    job = app.handle("POST", "/api/jobs/claim", {}, {"worker": "mac"})["job"]
+    assert job["params"]["cloud"] is True and job["cloud"] == {"key": "sk-ant-test-1234", "left_usd": 2.0}
+    assert "keyword_counts" in job and "cloud_off" not in job
+    assert "sk-ant" not in json.dumps(store.jobs())                    # the key is never kept in a job
+
+    app.handle("POST", "/api/cloud/usage", {}, {"job": job["id"], "worker": "mac", "what": "plan the cut",
+                                                "model": "claude-opus-5-5", "usd": 1.5, "input_tokens": 9000})
+    got = app.handle("GET", "/api/cloud", {}, None)
+    assert got["spent_usd"] == 1.5 and got["left_usd"] == 0.5
+    edits = app.handle("GET", "/api/edits", {}, None)["edits"]
+    assert edits[0]["cloud"] is True and edits[0]["variants"][0]["cloud_usd"] == 1.5
+    with pytest.raises(ApiError):
+        app.handle("POST", "/api/cloud/usage", {}, {"job": job["id"], "usd": -1})
+
+    store.complete(job["id"], "mac", {}, 1e10)
+    job = app.handle("POST", "/api/jobs/claim", {}, {"worker": "mac"})["job"]  # variant B: the cap is reached
+    assert job["params"]["group"] == group and "cloud" not in job and "cap is reached" in job["cloud_off"]
+
+    app.handle("POST", "/api/cloud", {}, {"key": ""})                     # removed: the next video gets no Claude
+    assert app.handle("GET", "/api/cloud", {}, None)["has_key"] is False

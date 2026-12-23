@@ -1,6 +1,6 @@
 // Settings… (menu bar): a small window that stays on top, in the black theme of the mesh view and live page, with
-// a blue accent. Two tabs: Licence (the key kept on the NAS for every Mac) and Notifications (ntfy alerts the NAS
-// sends). A third tab, Setup, is shown greyed out for later. Mock-up: docs/settings-mockup.html.
+// a blue accent. Three tabs: Licence (the key kept on the NAS for every Mac), Notifications (ntfy alerts the NAS
+// sends) and Cloud AI (CloudTab.swift: the Anthropic API key and the monthly cap). Setup is shown greyed out for later. Mock-up: docs/settings-mockup.html.
 
 import AppKit
 import SwiftUI
@@ -40,7 +40,7 @@ enum SettingsWindow {
     }
 }
 
-enum SettingsTab: String, CaseIterable { case licence = "Licence", notifications = "Notifications" }
+enum SettingsTab: String, CaseIterable { case licence = "Licence", notifications = "Notifications", cloud = "Cloud AI" }
 
 /// What the NAS keeps: the ntfy settings and the licence key.
 @MainActor
@@ -121,6 +121,7 @@ struct SettingsView: View {
             HStack(spacing: 4) {
                 tabButton(.licence, "key")
                 tabButton(.notifications, "bell")
+                tabButton(.cloud, "cloud")
                 VStack(spacing: 3) {
                     Image(systemName: "gearshape").font(.system(size: 18)).frame(height: 24)
                     Text("Setup (later)").font(.system(size: 11))
@@ -135,6 +136,7 @@ struct SettingsView: View {
                 switch tab {
                 case .licence: LicenceTab(model: model)
                 case .notifications: NotificationsTab(model: model, state: state)
+                case .cloud: CloudTab(model: model)
                 }
             }
             .padding(.horizontal, 26).padding(.top, 20).padding(.bottom, 24)

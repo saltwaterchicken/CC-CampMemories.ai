@@ -60,7 +60,11 @@ CREATE TABLE IF NOT EXISTS labels (name TEXT PRIMARY KEY, label TEXT, updated RE
 CREATE TABLE IF NOT EXISTS paused (name TEXT PRIMARY KEY, at REAL);
 -- A small still of each finished video (sent by the Mac with the edit), for the mesh view's Videos cluster.
 CREATE TABLE IF NOT EXISTS posters (job INTEGER PRIMARY KEY, jpeg BLOB, at REAL);
+-- What Claude (cloud AI) cost, call by call, as each Mac reports it: the month's spend is checked against the cap.
+CREATE TABLE IF NOT EXISTS cloud_usage (at REAL, month TEXT, job INTEGER, worker TEXT, what TEXT, model TEXT,
+                                        usd REAL, tokens TEXT);
 CREATE INDEX IF NOT EXISTS speeds_at ON speeds(at);
+CREATE INDEX IF NOT EXISTS cloud_month ON cloud_usage(month);
 """
 
 # True when path row p sits in the pool: its share, a folder above it, or the file itself was added.
@@ -709,6 +713,31 @@ class Store:
                 "recent": [{"id": r["id"], "params": r["params"], "worker": r["worker"], "at": r["updated"],
                             "poster": bool(r["poster"])}
                            for r in rows]}
+
+    # --- Claude (cloud AI) spend ---------------------------------------------------------------------------
+
+    @staticmethod
+    def month(at: float | None = None) -> str:
+        """The NAS's calendar month, "2026-12": the cap starts again on the 1st."""
+        return time.strftime("%Y-%m", time.localtime(at if at is not None else time.time()))
+
+    def add_cloud_usage(self, job: int | None, worker: str, what: str, model: str, usd: float, tokens: dict,
+                        at: float) -> None:
+        with self.write() as db:
+            db.execute("INSERT INTO cloud_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (at, self.month(at), job, worker, what, model, usd, json.dumps(tokens)))
+
+    def cloud_spent(self, month: str) -> float:
+        return float(self.read("SELECT COALESCE(SUM(usd), 0) AS s FROM cloud_usage WHERE month=?", (month,))[0]["s"])
+
+    def cloud_average(self, what: str, last: int = 20) -> tuple[float | None, int]:
+        """The average cost of the last few calls of one kind ("read the Prompt", "plan the cut"), and how many."""
+        rows = self.read("SELECT usd FROM cloud_usage WHERE what=? ORDER BY at DESC LIMIT ?", (what, last))
+        return (sum(r["usd"] for r in rows) / len(rows) if rows else None), len(rows)
+
+    def cloud_by_job(self) -> dict[int, float]:
+        return {r["job"]: r["s"] for r in self.read(
+            "SELECT job, SUM(usd) AS s FROM cloud_usage WHERE job IS NOT NULL GROUP BY job")}
 
     def labels(self) -> dict[str, str]:
         return {r["name"]: r["label"] for r in self.read("SELECT name, label FROM labels")}

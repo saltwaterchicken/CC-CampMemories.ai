@@ -166,6 +166,30 @@ def model(prompt: str, title: str = "", description: str = "", length: float = 6
     return b
 
 
+def claude(prompt: str, session, title: str = "", description: str = "", length: float = 60,
+           edit_for: str = "horizontal", keywords: dict | None = None, cache_dir: Path | None = None,
+           log=print) -> dict | None:
+    """Claude (cloud.py) reads the Prompt with the local model's instructions and checks. None when it can't
+    (the caller then reads it locally)."""
+    from . import cloud as C
+    from . import interpret as I
+    only = simple(prompt)["only"]
+    try:
+        v3, notes = I.read(title, description, prompt, length, edit_for, keywords or {}, only, cache_dir, log,
+                           generate=C.reader(session), model_id=C.MODEL)
+    except C.CloudError as e:
+        log(f"Prompt: Claude couldn't read it ({e}); reading it on this Mac")
+        return None
+    if v3 is None:
+        log("Prompt: Claude's answers weren't usable; reading it on this Mac")
+        return None
+    b = from_v3(v3, prompt)
+    b["interpreter"] = "claude"
+    b["read"] = {"by": "Claude (cloud)", "fixes": notes.get("fixes") or [], "seconds": notes.get("seconds"),
+                 "cached": bool(notes.get("cached"))}
+    return b
+
+
 INTERPRETERS = {"simple": simple, "model": model}
 
 

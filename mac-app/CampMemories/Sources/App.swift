@@ -111,6 +111,7 @@ struct MenuView: View {
         Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.setLoginItem($0) }))
         Text("Build " + Paths.build)
         Divider()
+        Button("Uninstall CC CampMemories.ai…") { UninstallWindow.show(model: model) }
         Button(model.config.isSetUp ? "Quit (the worker keeps running)" : "Quit") { NSApp.terminate(nil) }
     }
 }
