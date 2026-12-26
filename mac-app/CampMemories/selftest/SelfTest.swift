@@ -143,6 +143,43 @@ extension SelfTest {
 
 
 extension SelfTest {
+    /// The models' big files live in a store shared with other apps' models: ours are counted and offered, a file
+    /// another model links to isn't.
+    static func sharedModelChecks(hub: URL, home: URL) {
+        let fm = FileManager.default
+        let siglip = "models--google--siglip-base-patch16-224", other = "models--someone--other-model"
+        let hash = { (c: Character) in String(repeating: String(c), count: 64) }
+        func file(_ c: Character, users: [String], listed: [String]? = nil) {
+            let dir = hub.appending(path: "blobs/\(c)\(c)")
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? Data(count: 1_000_000).write(to: dir.appending(path: hash(c)))
+            let refs = (listed ?? users).map { "\($0)/blobs/\(c)\n" }.joined()
+            try? refs.write(to: dir.appending(path: hash(c) + ".refs"), atomically: true, encoding: .utf8)
+            for u in users {
+                let blobs = hub.appending(path: "\(u)/blobs")
+                try? fm.createDirectory(at: blobs, withIntermediateDirectories: true)
+                try? fm.createSymbolicLink(atPath: blobs.appending(path: String(c)).path,
+                                           withDestinationPath: "../../blobs/\(c)\(c)/\(hash(c))")
+            }
+        }
+        file("a", users: [siglip])
+        file("b", users: [siglip, other])
+        file("c", users: [other])
+        file("d", users: [siglip, other], listed: [siglip])     // a list that misses the other model
+        file("e", users: [], listed: [siglip])                  // left by an uninstall that took only the links
+        let names = { Uninstall.sharedModelFiles(hub: hub).map { String($0.lastPathComponent.prefix(1)) + ($0.pathExtension) } }
+        check(names().isEmpty, "a store without the library's mark is left alone")
+        try? "1\n".write(to: hub.appending(path: "blobs/.huggingface-shared-blobs"), atomically: true, encoding: .utf8)
+        check(names() == ["a", "arefs", "e", "erefs"], "only our models' big files, never one another model uses: \(names())")
+        let models = Uninstall.items(home: home, app: nil)[.models] ?? []
+        check(Uninstall.size(of: models) >= 2_000_000, "their real size is counted")
+        for u in models { try? fm.removeItem(at: u) }
+        let link = hub.appending(path: "\(other)/blobs/b").path
+        check(fm.contents(atPath: link)?.count == 1_000_000, "the other model still works afterwards")
+        try? "2\n".write(to: hub.appending(path: "blobs/.huggingface-shared-blobs"), atomically: true, encoding: .utf8)
+        check(names().isEmpty, "a newer layout is left alone")
+    }
+
     /// Uninstall lists only what's there, only our own models, and never a translocated app (a fake home folder).
     static func uninstallChecks() {
         print("Uninstall")
@@ -162,6 +199,7 @@ extension SelfTest {
         check((found[.models] ?? []).map(rel) == [".cache/huggingface/hub/models--google--siglip-base-patch16-224"],
               "only our own models, never another app's")
         check(found[.app] == [app], "the app is offered")
+        sharedModelChecks(hub: home.appending(path: ".cache/huggingface/hub"), home: home)
         check(Uninstall.items(home: home, app: URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/y/CC.app"))[.app] == [],
               "a translocated copy is never offered")
     }

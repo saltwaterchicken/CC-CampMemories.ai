@@ -50,9 +50,53 @@ enum Uninstall {
         let hub = home.appending(path: ".cache/huggingface/hub")
         let models = Self.models.map { hub.appending(path: "models--" + $0.replacingOccurrences(of: "/", with: "--")) }
         let exists = { (u: URL) in fm.fileExists(atPath: u.path) }
-        var out: [Part: [URL]] = [.worker: worker.filter(exists), .models: models.filter(exists)]
+        var out: [Part: [URL]] = [.worker: worker.filter(exists),
+                                  .models: models.filter(exists) + sharedModelFiles(hub: hub, fileManager: fm)]
         out[.app] = app.flatMap { isRemovableApp($0) && exists($0) ? [$0] : nil } ?? []
         return out
+    }
+
+    /// The big files of our models. The download library keeps them in one store for every model (hub/blobs/<first
+    /// two characters>/<hash>, with a "<hash>.refs" list of who uses it), and a model's own folder has only links
+    /// there. A file is ours to remove only if no other model's folder links to it; if that can't be told, it stays.
+    /// Files left by an uninstall that removed only the links are found by their .refs list.
+    static func sharedModelFiles(hub: URL, fileManager fm: FileManager = .default) -> [URL] {
+        let store = hub.appending(path: "blobs")
+        // The library's own mark, with the layout it had when this was written
+        guard let mark = try? String(contentsOf: store.appending(path: ".huggingface-shared-blobs"), encoding: .utf8),
+              mark.trimmingCharacters(in: .whitespacesAndNewlines) == "1",
+              let folders = try? fm.contentsOfDirectory(atPath: hub.path) else { return [] }
+        let ours = Set(Self.models.map { "models--" + $0.replacingOccurrences(of: "/", with: "--") })
+        var mine: Set<String> = [], others: Set<String> = []
+        for folder in folders where folder.contains("--") {
+            let blobs = hub.appending(path: folder).appending(path: "blobs")
+            guard fm.fileExists(atPath: blobs.path) else { continue }
+            guard let names = try? fm.contentsOfDirectory(atPath: blobs.path) else { return [] }
+            for name in names {
+                guard let link = try? fm.destinationOfSymbolicLink(atPath: blobs.appending(path: name).path) else { continue }
+                // "../../blobs/42/4233…": the last two parts name the file in the store
+                let parts = link.split(separator: "/").suffix(3).map(String.init)
+                guard parts.count == 3, parts[0] == "blobs", isStoreName(parts[2], in: parts[1]) else { continue }
+                if ours.contains(folder) { mine.insert(parts[2]) } else { others.insert(parts[2]) }
+            }
+        }
+        for prefix in (try? fm.contentsOfDirectory(atPath: store.path)) ?? [] {
+            for name in (try? fm.contentsOfDirectory(atPath: store.appending(path: prefix).path)) ?? []
+            where name.hasSuffix(".refs") && isStoreName(String(name.dropLast(5)), in: prefix) {
+                let list = try? String(contentsOf: store.appending(path: prefix).appending(path: name), encoding: .utf8)
+                let users = (list ?? "").split(separator: "\n").map { String($0.prefix { $0 != "/" }) }
+                if !users.isEmpty, users.allSatisfy(ours.contains) { mine.insert(String(name.dropLast(5))) }
+            }
+        }
+        return mine.subtracting(others).sorted().flatMap { hash -> [URL] in
+            let file = store.appending(path: String(hash.prefix(2))).appending(path: hash)
+            guard fm.fileExists(atPath: file.path) else { return [] }
+            return [file, file.appendingPathExtension("refs")].filter { fm.fileExists(atPath: $0.path) }
+        }
+    }
+
+    private static func isStoreName(_ name: String, in prefix: String) -> Bool {
+        name.count == 64 && prefix.count == 2 && name.hasPrefix(prefix) && name.allSatisfy { "0123456789abcdef".contains($0) }
     }
 
     /// A .app the user put somewhere, not one macOS runs from a hidden quarantine copy (App Translocation).

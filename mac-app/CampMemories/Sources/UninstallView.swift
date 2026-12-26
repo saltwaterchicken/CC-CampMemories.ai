@@ -83,7 +83,7 @@ struct UninstallView: View {
             .disabled(urls.isEmpty || working)
             Text(urls.isEmpty ? part.note + " Nothing of this is on this Mac." : part.note)
                 .font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            ForEach(urls, id: \.self) { u in
+            ForEach(urls.filter { $0.pathExtension != "refs" }, id: \.self) { u in
                 Text(u.path.replacingOccurrences(of: Paths.home.path, with: "~"))
                     .font(.caption.monospaced()).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
             }
@@ -110,7 +110,11 @@ struct UninstallView: View {
             model.setLoginItem(false)
         }
         var urls: [URL] = []
-        for p in [Uninstall.Part.worker, .models, .app] where parts.contains(p) { urls += items[p] ?? [] }
+        // Looked up again: another app may have started using one of the shared model files since the window opened
+        let now = Uninstall.items(home: Paths.home, app: Bundle.main.bundleURL)
+        for p in [Uninstall.Part.worker, .models, .app] where parts.contains(p) {
+            urls += (items[p] ?? []).filter((now[p] ?? []).contains)
+        }
         let failed = await Task.detached { Uninstall.moveToTrash(urls) }.value
         if parts.contains(.worker) { Uninstall.removePreferences() }
         if failed.isEmpty {
