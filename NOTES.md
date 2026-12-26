@@ -5,6 +5,17 @@ This repo is public: no local paths, names, keys or footage details here. Those 
 
 ## Next up
 
+**Fades from and to black (2026-12-26).** Two dropdowns in the Videos form (Off, 0.5, 1, 2 s), saved together as the default for new videos (`fade_default`), copied by Copy to a new video. `prototype/.../fades.py`.
+- **In the video:** the length stays; the last frame is fully black; a fade longer than a shot carries on across the cut. An end card stays bright on top of the black (the user's choice). Sound fades with the picture; music never faster than its usual 1.5 s, and 3 s under an end card.
+- **Premiere and Final Cut:** opacity and level keyframes on the clips themselves, so they can be changed or deleted. The Premiere file opens with a timeline (the user, 2026-12-26). Final Cut's file is checked against Apple's own DTD but not opened.
+- **Old Mac apps** don't get these videos (the `fades` capability).
+- **ffmpeg trap:** `fade` uses 16 for black, which is dark grey in full-range footage, so the picture goes to normal range first. The same step now runs before an end card, whose filters label the picture as normal range.
+
+**Premiere files with an "&" came in empty (fixed 2026-12-26).** The user's exports with an end card opened as an empty project in Premiere 26.2, with no error. Cause, found by changing one thing at a time in a failing file: an "&" in a path, written `%26` as in any web address (the card's file name had one). Written `&amp;` it opens, so `render.premiere_url` does that for footage, music and cards. The transparency tag, position, link and timecode made no difference. An "&" in a name alone wasn't tried; names get "and" to be safe (`premiere_name`), and so does the copy in the edits folder's "End Cards".
+- **Confirmed by the user in Premiere:** a real export with the card, a test with the card and fades, and a test with footage in a folder with an "&" all open with a timeline.
+- **Videos already made** need new Premiere files; these can be written from each video's `edl.json` without rendering again.
+- **Music offline on other Macs:** the exports point to the music in the working Mac's own cache. Fix idea: keep a copy in the edits share, as end cards already do.
+
 **Uninstaller missed the AI models' big files (2026-12-26).** The user saw "The AI models · 7 MB" in the Uninstall window. huggingface_hub 2.x keeps big files in one store for all models (`hub/blobs`), with only links in each model's folder, so the window counted the links and would have left about 8 GB behind. Now the linked files are counted and go to the Trash too, except any another model's folder also links to; if the store's layout mark isn't the one we know, it's left alone (`Uninstall.sharedModelFiles`). It also finds files left by an uninstall made before this. Checked on made-up folders and by measuring this Mac's real ones; a real uninstall hasn't been run.
 
 **End cards (2026-12-26, pushed as bff9a64).** The user wanted the logo animation from their older videos on new edits: step 1 was making that card once (a white ProRes 4444 clip, kept outside this repo), step 2 a panel where any user uploads their own alpha-channel clip. Built: an End cards panel on the Videos page and an End card dropdown in the form (`nas-agent/.../endcards.py`, `prototype/.../endcard.py`).

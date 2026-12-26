@@ -55,6 +55,8 @@ POST /api/edits                           {"title", "description", "prompt", "le
                                            with the describer's model),
                                            "run_on": a Mac's worker name, or null for any Mac,
                                            "end_card": id or null (left out = the default),
+                                           "fade_in", "fade_out": seconds from and to black: 0, 0.5, 1 or 2
+                                           (left out = the default),
                                            "cloud": bool (Claude reads the Prompt and plans the cut, from text,
                                            with the key and cap below; made on the Mac as usual if it can't)}
                                            Clips rated as rejects (-1 stars) are never used.
@@ -64,8 +66,9 @@ GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: key
                                            flag; a proxy whose original is there too is left out, proxies.py),
                                            "earlier": the moments finished variants used, and "recent": the
                                            moments the last few other videos used (CAMPMEMORIES_COOLDOWN_VIDEOS).
-GET  /api/settings                        {"drone_default", "end_card_default", "ntfy", "licence_key"}
-POST /api/settings                        {"drone_default": {"unit", "value"} or null, "ntfy": {server, topic, events},
+GET  /api/settings                        {"drone_default", "end_card_default", "fade_default", "ntfy", "licence_key"}
+POST /api/settings                        {"drone_default": {"unit", "value"} or null,
+                                           "fade_default": {"in", "out"} (seconds), "ntfy": {server, topic, events},
                                            "licence_key": "CI1-..." or ""}
 POST /api/notify/test                     send a test alert to the ntfy topic now
 GET  /api/cloud                           Claude (cloud AI): {"has_key", "key_hint", "cap_usd", "month", "spent_usd",
@@ -137,6 +140,7 @@ DOWNLOAD_HOURS = 6
 DOWNLOAD_ROUTE = re.compile(r"/download/(\d+)/(\d+)/(\d+)/([0-9a-f]{32})/[^/]+")
 MUSIC_ROUTE = re.compile(r"/api/music/(.+)")
 POSTER_ROUTE = re.compile(r"/api/videos/(\d+)/poster\.jpg")
+FADES = (0, 0.5, 1, 2)   # seconds, as the page offers them
 CARD_ROUTE = re.compile(r"/api/endcards/(.+)")
 MAX_MUSIC = 300 * 1024 * 1024
 MAX_CARD = 2 * 1024 ** 3
@@ -481,9 +485,24 @@ class App:
             raise ApiError(400, "drone_max: 0 to 100 %, or 0 to 30 minutes")
         return {"unit": unit, "value": value}
 
+    @staticmethod
+    def _fade(v) -> float:
+        """Seconds from or to black: one of FADES."""
+        try:
+            s = float(v or 0)
+        except (TypeError, ValueError):
+            s = None
+        if s not in FADES:
+            raise ApiError(400, "a fade is 0 (none), 0.5, 1 or 2 seconds")
+        return s
+
+    def _fade_default(self) -> dict:
+        return self.store.get_meta("fade_default", None) or {"in": 0.0, "out": 0.0}
+
     def settings_get(self, query, body):
         return {"drone_default": self.store.get_meta("drone_default", DRONE_DEFAULT),
                 "end_card_default": self._card_default(),
+                "fade_default": self._fade_default(),
                 "ntfy": notify.settings_of(self.store),
                 # Kept here for every Mac; each Mac's app checks it (an Ed25519 signature) itself
                 "licence_key": self.store.get_meta("licence_key", None)}
@@ -492,6 +511,11 @@ class App:
         if "end_card_default" in body:
             card = self._card(body["end_card_default"])
             self.store.set_meta("end_card_default", card["id"] if card else None)
+        if "fade_default" in body:
+            f = body["fade_default"] or {}
+            if not isinstance(f, dict):
+                raise ApiError(400, 'fade_default is {"in": seconds, "out": seconds}')
+            self.store.set_meta("fade_default", {"in": self._fade(f.get("in")), "out": self._fade(f.get("out"))})
         if "drone_default" in body:
             self.store.set_meta("drone_default", self._drone_max(body["drone_default"]))
         if "ntfy" in body:
@@ -609,6 +633,8 @@ class App:
         if track is not None:  # an old random id becomes the track's name now
             music = track.relative_to(self._music_dir()).as_posix()
         card = self._card(body["end_card"] if "end_card" in body else self._card_default())
+        fades = {k: self._fade(body[f"fade_{k}"]) if f"fade_{k}" in body else v
+                 for k, v in self._fade_default().items()}
         camp = body.get("camp_sound") or "mute"
         if camp not in CAMP_SOUND:
             raise ApiError(400, f"camp_sound must be one of {', '.join(CAMP_SOUND)}")
@@ -636,7 +662,7 @@ class App:
                   "variants": variants, "music": music, "music_rev": library_music.rev(track) if track else None, "music_name": str(body.get("music_name") or "")[:200] or (track.name if track else None),
                   "camp_sound": camp, "drone_max": drone, "edit_for": edit_for, "keywords": keywords,
                   "interpreter": interpreter, "run_on": run_on, "cloud": bool(body.get("cloud")),
-                  "end_card": card,
+                  "end_card": card, "fade_in": fades["in"], "fade_out": fades["out"],
                   "export_both": bool(body.get("export_both"))}
         ids = []
         for i in range(variants):
@@ -659,6 +685,7 @@ class App:
                 "keywords": p.get("keywords") or [], "interpreter": p.get("interpreter") or "simple",
                 "run_on": p.get("run_on"), "cloud": bool(p.get("cloud")),
                 "end_card": p.get("end_card"),
+                "fade_in": p.get("fade_in") or 0, "fade_out": p.get("fade_out") or 0,
                 "created": j["created"],
                 "variants": []})
             g["created"] = min(g["created"], j["created"])

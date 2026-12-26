@@ -234,14 +234,14 @@ def machine_info() -> dict:
 def capabilities(transcribe: bool, edits_out: Path | None) -> dict:
     """What this Mac can do, sent with each claim so the server only hands it jobs it can do in full:
     speech (Whisper), vision (SigLIP picture search), describe (Qwen3-VL shot descriptions), subjects (Apple Vision, for vertical crops), edits (an
-    edits folder), endcard (this version can add one). Checked once at start: installing an extra means restarting the worker anyway."""
+    edits folder), endcard and fades (this version can add them). Checked once at start: installing an extra means restarting the worker anyway."""
     from . import describe as D
     from . import embed as E
     from . import subjects as S
 
     return {"can": {"speech": bool(transcribe and A.speech_available()), "vision": E.available(),
                     "describe": D.available(), "subjects": S.available(), "edits": edits_out is not None,
-                    "endcard": True},
+                    "endcard": True, "fades": True},
             "machine": machine_info()}
 
 
@@ -649,10 +649,11 @@ def fetch_card(server: Server, card: dict, cache_root: Path, out_root: Path, cfg
     """A video's end card for each shape, from the NAS. A copy goes into the edits folder's "End Cards", where the
     Premiere and Final Cut files point, so they open with the card on any Mac."""
     from . import endcard as EC
+    from .render import no_ampersand   # Premiere can't open a file that names a card with one
 
     def one(ref: dict, name: str) -> dict:
         f = fetch(server, "endcards", ref["id"], ref.get("rev"), cache_root / "endcards")
-        return EC.load(EC.keep_copy(f, out_root / "End Cards", safe_name(name)), name, cfg)
+        return EC.load(EC.keep_copy(f, out_root / "End Cards", safe_name(no_ampersand(name))), name, cfg)
 
     main = one(card, card["name"])
     v = card.get("vertical")
@@ -722,6 +723,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                   keyword_counts={k["name"]: int(k["clips"]) for k in job.get("keyword_counts") or []},
                   recent=job.get("recent") or [], proxies_left_out=int(job.get("proxies_left_out") or 0),
                   cloud=cloud_session(job, server, worker), cloud_off=job.get("cloud_off"), end_card=end_card,
+                  fade_in=float(p.get("fade_in") or 0), fade_out=float(p.get("fade_out") or 0),
                   progress=lambda f: report.progress(job["id"], f), log=lambda m: print(f"  {m}", flush=True))
         reused = False
         try:
@@ -918,7 +920,7 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
     worker = worker or socket.gethostname().split(".")[0]
     caps = capabilities(transcribe, edits_out)
     names = {"speech": "Whisper", "vision": "SigLIP", "describe": "Qwen3-VL (describing)", "subjects": "Apple Vision",
-             "edits": "an edits folder", "endcard": "end cards"}
+             "edits": "an edits folder", "endcard": "end cards", "fades": "fades"}
     has = [n for k, n in names.items() if caps["can"][k]]
     print(f"  this Mac has: {', '.join(has) or 'none of Whisper, SigLIP, Apple Vision'}; the server hands it only "
           "jobs it can do in full", flush=True)

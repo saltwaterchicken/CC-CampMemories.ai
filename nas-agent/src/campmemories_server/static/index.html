@@ -240,6 +240,15 @@
           <select id="e-card"><option value="">No end card</option></select>
           <span class="note" style="margin:0">Plays over the end, with the music fading under it; the video keeps its
             length. <button type="button" class="linkbtn" id="e-card-open">Add or manage end cards</button></span></label>
+        <label>Fade in from black
+          <select id="e-fade-in"><option value="0">Off</option><option value="0.5">½ second</option>
+            <option value="1">1 second</option><option value="2">2 seconds</option></select>
+          <span class="note" style="margin:0">Over the first moments. The sound fades in with the picture.</span></label>
+        <label>Fade out to black
+          <select id="e-fade-out"><option value="0">Off</option><option value="0.5">½ second</option>
+            <option value="1">1 second</option><option value="2">2 seconds</option></select>
+          <span class="note" style="margin:0">Over the last moments, with the sound. An end card stays on top of the black.
+            <button type="button" class="linkbtn" id="e-fade-save">Make both fades the default</button></span></label>
         <label>Most drone footage
           <span class="pair"><input id="e-drone" type="number" min="0" step="1" value="20" aria-label="Drone amount">
             <select id="e-drone-unit" aria-label="Drone unit"><option value="pct">% of the video</option>
@@ -711,6 +720,7 @@
     runOn.value = Array.prototype.some.call(runOn.options, function (o) { return o.value === (g.run_on || ""); }) ? (g.run_on || "") : "";
     $("e-camp").value = g.camp_sound || "mute";
     showDrone(g.drone_max || null);
+    showFades({ "in": g.fade_in, out: g.fade_out });
     $("e-all").checked = !g.sources.length;
     srcEntries = g.sources.map(function (x) { return { root: x.root, path: x.path || "" }; });
     srcSummary(); srcTree.draw();
@@ -739,6 +749,7 @@
       var src = g.sources.length ? g.sources.map(function (s) { return s.root + (s.path ? "/" + s.path : ""); }).join(", ") : "whole pool";
       meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") +
         (g.end_card ? " · end card: " + g.end_card.name : "") +
+        (g.fade_in ? " · fade in " + g.fade_in + " s" : "") + (g.fade_out ? " · fade out " + g.fade_out + " s" : "") +
         (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
         (g.keywords && g.keywords.length ? " · only clips tagged " + g.keywords.map(function (k) { return "#" + tagToken(k); }).join(", ") : "") +
         (g.run_on ? " · on " + macName(g.run_on) + " only" : "") + (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
@@ -975,11 +986,12 @@
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
         music: track, music_name: trackName, camp_sound: $("e-camp").value, drone_max: drone, end_card: $("e-card").value || null,
+        fade_in: +$("e-fade-in").value, fade_out: +$("e-fade-out").value,
         edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value,
         run_on: $("e-runon").value || null, cloud: $("e-cloud").checked });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
-      $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); showShape(); srcTree.draw(); refresh();
+      $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); showFades(fadeDefault); showShape(); srcTree.draw(); refresh();
       loadCards(cardDefault || "");
       loadCloud();
     }).catch(function (e) { $("e-msg").textContent = "Didn't queue: " + e.message; })
@@ -1229,8 +1241,24 @@
       $("e-msg").textContent = "Saved: new videos start with " + (d ? d.value + (unit === "pct" ? " %" : " min") + " of drone footage at most." : "no drone limit.");
     }).catch(function (e) { $("e-msg").textContent = "Didn't save: " + e.message; });
   });
+
+  // --- fades from and to black: each video's start from the saved default ---------------------
+  var fadeDefault = { "in": 0, out: 0 };
+  function showFades(f) { $("e-fade-in").value = String(f["in"] || 0); $("e-fade-out").value = String(f.out || 0); }
+  function fadeWords(s) { return s ? s + " s" : "off"; }
+  $("e-fade-save").addEventListener("click", function () {
+    var f = { "in": +$("e-fade-in").value, out: +$("e-fade-out").value };
+    api("/api/settings", "POST", { fade_default: f }).then(function (r) {
+      fadeDefault = r.fade_default;
+      $("e-msg").textContent = "Saved: new videos start with fade in " + fadeWords(f["in"]) + ", fade out " + fadeWords(f.out) + ".";
+    }).catch(function (e) { $("e-msg").textContent = "Didn't save: " + e.message; });
+  });
+
   function loadSettings() {
-    return api("/api/settings").then(function (r) { droneDefault = r.drone_default; showDrone(droneDefault); });
+    return api("/api/settings").then(function (r) {
+      droneDefault = r.drone_default; showDrone(droneDefault);
+      fadeDefault = r.fade_default; showFades(fadeDefault);
+    });
   }
 
   if (token) { showApp(); } else { showLogin(); }

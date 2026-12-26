@@ -38,6 +38,7 @@ from .music import analyze_track, choose_section, cut_slots, frame_lengths
 from .planner import make_edl, plan_pool
 from . import brief as B
 from . import endcard as EC
+from . import fades as F
 from . import subjects as S
 from .render import render, to_fcpxml, to_xmeml
 
@@ -73,7 +74,8 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
              same_as=None, drone_max: dict | None = None, edit_for: str = "horizontal", export_both: bool = False,
              prompt: str | None = None, interpreter: str = "simple", title: str = "", description: str = "",
              keyword_counts: dict[str, int] | None = None, recent: list | None = None, proxies_left_out: int = 0,
-             cloud=None, cloud_off: str | None = None, end_card: dict | None = None, progress=None, log=print) -> dict:
+             cloud=None, cloud_off: str | None = None, end_card: dict | None = None,
+             fade_in: float = 0, fade_out: float = 0, progress=None, log=print) -> dict:
     """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
     A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
     brief. With `record` (the edit's params), the moments used are saved in the catalog. `same_as(picks)` may
@@ -89,7 +91,8 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     here as usual, and the report says what was sent, what it cost and what fell back. `cloud_off`: why the
     server didn't give this video Claude though it asked (no key, the month's cap), for the report.
     `end_card` ({"horizontal": a card from endcard.load, "vertical": its own version, or the same card}) is laid
-    over the end; the video keeps its length and the final shot is held under it as far as its footage goes."""
+    over the end; the video keeps its length and the final shot is held under it as far as its footage goes.
+    `fade_in` and `fade_out` are seconds from and to black (fades.py)."""
     if edit_for not in SHAPES:
         raise ValueError(f"edit_for must be one of {', '.join(SHAPES)}")
     if not clips:
@@ -189,6 +192,9 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
             edl["music"]["fade_s"] = cfg.end_card_fade_s
         if unfilled > 0:
             log(f"Only {n_slots - unfilled} of {n_slots} music cuts could be filled; the reel is shorter.")
+    fades = F.plan(fade_in, fade_out, edl["length"], cfg, music=bool(track), card=bool(end_card))
+    if fades and track and fades["out_s"]:
+        edl["music"]["fade_s"] = fades["sound_out_s"]
     shapes = [edit_for] + ([s for s in SHAPES if s != edit_for] if export_both else [])
     out_dir.mkdir(parents=True, exist_ok=True)
     files, main = [], None
@@ -198,6 +204,8 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         e["shape"], e["edited_for"] = shape, edit_for
         if end_card:
             e["end_card"] = end_card[shape]
+        if fades:
+            e["fades"] = fades
         edl_name = "edl.json" if k == 0 else f"edl - {shape.title()}.json"
         (out_dir / edl_name).write_text(json.dumps(e, indent=2))
         files.append(edl_name)
@@ -361,6 +369,7 @@ def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, c
     try:
         made = cut_reel(catalog, clips, cfg, Path(args.cache), out_dir, length=args.length, label=f"{label} reel {stamp}",
                         music=args.music, camp_sound=args.camp_sound, crop=crop_on, used=used, end_card=cards,
+                        fade_in=args.fade_in, fade_out=args.fade_out,
                         edit_for=args.edit_for, export_both=args.export_both, prompt=args.prompt,
                         interpreter=args.interpreter, title=args.title or "", description=args.description or "",
                         keyword_counts=dict(Counter(k for c in clips.values() for k in c.get("keywords") or [])),
@@ -489,6 +498,11 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
                      + ("all of it over the final shot" if alone >= shown - 0.1 else
                         f"the final shot is under its last {alone:.1f}s, as long as it could be held")
                      + (" (held longer for it)" if last.get("held") else ""))
+    if edl.get("fades"):
+        f = edl["fades"]
+        lines.append("- Fades: " + " and ".join(
+            [f"in from black over {f['in_s']:g}s"] * bool(f["in_s"]) + [f"out to black over {f['out_s']:g}s"] * bool(f["out_s"]))
+            + (", with the end card staying on top" if card and f["out_s"] else ""))
     b = edl.get("brief")
     if b:
         m = b.get("matched") or {}
@@ -701,6 +715,8 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--out", default="out", help="output folder")
         sp.add_argument("--music", help="cut to this music file")
         sp.add_argument("--end-card", help="lay this clip or PNG (usually with an alpha channel) over the end")
+        sp.add_argument("--fade-in", type=float, default=0, help="fade in from black over this many seconds")
+        sp.add_argument("--fade-out", type=float, default=0, help="fade out to black over this many seconds")
         sp.add_argument("--end-card-vertical", help="its version for vertical videos (else it's scaled to fit)")
         sp.add_argument("--camp-sound", choices=["duck", "low", "mute"], default="duck",
                         help="camp sound under music: duck (low, spoken cues pop up), low, or mute")

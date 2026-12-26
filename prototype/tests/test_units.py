@@ -183,7 +183,7 @@ def test_premiere_xml_cuts_crops_and_music():
                      "dip": 0.35, "fade_s": 1.0}}
     root = ET.fromstring(to_xmeml(edl, "Week 2 & more"))
     seq = root.find("sequence")
-    assert seq.findtext("name") == "Week 2 & more" and seq.findtext("duration") == "135"
+    assert seq.findtext("name") == "Week 2 and more" and seq.findtext("duration") == "135"
     assert seq.findtext("rate/timebase") == "30" and seq.findtext("rate/ntsc") == "TRUE"
     v = seq.findall("media/video/track/clipitem")
     assert [(c.findtext("start"), c.findtext("end")) for c in v] == [("0", "60"), ("60", "90"), ("90", "135")]

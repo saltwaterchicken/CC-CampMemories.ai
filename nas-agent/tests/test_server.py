@@ -1417,6 +1417,33 @@ def test_end_cards_library_default_and_vertical_version(env, tmp_path):
     assert app.card_list({}, None)["default"] is None and params() is None
 
 
+def test_fades_default_and_per_video(env):
+    from campmemories_server import matching
+    from campmemories_server.api import ApiError
+    footage, s, store, scan = env
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+
+    def made(**b):
+        p = json.loads(store.get_job(app.add_edit({}, {"title": "x", **b})["jobs"][0])["params"])
+        return p["fade_in"], p["fade_out"]
+    assert app.settings_get({}, None)["fade_default"] == {"in": 0, "out": 0} and made() == (0, 0)
+    assert made(fade_in=0.5, fade_out=2) == (0.5, 2)
+    for bad in ({"fade_in": 9}, {"fade_out": -1}, {"fade_out": "soon"}, {"fade_in": [1]}):
+        with pytest.raises(ApiError, match="a fade is"):
+            made(**bad)
+    assert app.settings_set({}, {"fade_default": {"in": 1, "out": 2}})["fade_default"] == {"in": 1, "out": 2}
+    assert made() == (1, 2) and made(fade_in=0) == (0, 2) and made(fade_in=0, fade_out=0) == (0, 0)
+    assert {(e["fade_in"], e["fade_out"]) for e in app.edits({}, None)["edits"]} == {(0, 0), (0.5, 2), (1, 2), (0, 2)}
+    with pytest.raises(ApiError):
+        app.settings_set({}, {"fade_default": {"in": 7}})
+    # a Mac app from before fades doesn't get these videos
+    old = {"can": {"edits": True, "endcard": True}}
+    new = {"can": {**old["can"], "fades": True}}
+    for p in ({"fade_in": 1}, {"fade_out": 0.5}):
+        assert not matching.can_do(old, "edit", p) and matching.can_do(new, "edit", p)
+    assert matching.can_do(old, "edit", {"fade_in": 0, "fade_out": 0})
+
+
 def test_end_card_videos_wait_for_a_mac_that_knows_them():
     from campmemories_server import matching
     old = {"can": {"speech": True, "vision": True, "describe": True, "subjects": True, "edits": True}}
