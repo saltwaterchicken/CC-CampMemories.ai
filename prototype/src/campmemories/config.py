@@ -117,6 +117,12 @@ class Config:
     music_dip: float = 0.35           # music level during a pop-up
     music_fade_s: float = 1.5
 
+    # End card (endcard.py)
+    end_card_fade_s: float = 3.0      # the sound fades out this long under an end card
+    end_card_still_s: float = 4.0     # how long a still (PNG) card shows
+    end_card_still_fade_s: float = 0.5  # and how fast it fades in
+    end_card_hold_share: float = 0.5  # the final shot is held under the card for at most this share of the video
+
     # Speech
     whisper_model: str = "mlx-community/whisper-large-v3-turbo"
 

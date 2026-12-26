@@ -101,6 +101,12 @@
   .tagchip.more { cursor: pointer; color: var(--muted); }
   .eform .pair input { width: 90px; flex: none; }
   .eform .pair select { flex: 1; }
+  details.card > summary { cursor: pointer; }
+  details.card > summary h2 { display: inline; }
+  .cardrow { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; border-top: 1px solid var(--line);
+    padding: 9px 0; font-size: 14px; }
+  .cardrow b { word-break: break-word; }
+  .cardrow .sub { flex: 1 1 260px; }
   .edit { border-top: 1px solid var(--line); padding: 12px 0; }
   .edit:first-child { border-top: 0; }
   .edit h3 { font-size: 15px; margin: 0; }
@@ -168,7 +174,19 @@
     </div>
 
     <div id="view-videos" hidden>
-    <section class="card" id="edits-card">
+    <details class="card" id="cards-card">
+      <summary><h2>End cards</h2> <span class="sub" id="cards-sum"></span></summary>
+      <p class="note" style="margin:10px 0">A logo or animation laid over the end of a video. Upload a clip with an alpha
+        channel (transparency): ProRes 4444 or Animation <b>.mov</b>, or a still <b>.png</b>. Or put files in the NAS's
+        <b>endcards</b> folder in Finder; that's also where to rename or delete them.</p>
+      <div id="cards-list"></div>
+      <div class="actions" style="margin-top:12px">
+        <button type="button" id="card-add">Upload an end card</button>
+        <input type="file" id="card-file" accept=".mov,.png,video/quicktime,image/png" aria-label="End card file" hidden>
+        <span class="sub" id="cards-msg" role="status"></span></div>
+    </details>
+
+    <section class="card" id="edits-card" style="margin-top:20px">
       <h2>Tonight's videos</h2>
       <form class="eform" id="edit-form">
         <label>Title<input id="e-title" required maxlength="120" placeholder="Week 2 highlights"></label>
@@ -218,6 +236,10 @@
         <label>Scene's sounds from clips
           <select id="e-camp"><option value="mute" selected>Muted</option><option value="low">Low</option>
             <option value="duck">Low, spoken cues pop up</option></select></label>
+        <label>End card (optional)
+          <select id="e-card"><option value="">No end card</option></select>
+          <span class="note" style="margin:0">Plays over the end, with the music fading under it; the video keeps its
+            length. <button type="button" class="linkbtn" id="e-card-open">Add or manage end cards</button></span></label>
         <label>Most drone footage
           <span class="pair"><input id="e-drone" type="number" min="0" step="1" value="20" aria-label="Drone amount">
             <select id="e-drone-unit" aria-label="Drone unit"><option value="pct">% of the video</option>
@@ -693,11 +715,13 @@
     srcEntries = g.sources.map(function (x) { return { root: x.root, path: x.path || "" }; });
     srcSummary(); srcTree.draw();
     musicSig = "";
-    loadMusic(g.music || "").then(function () {
+    var wantCard = g.end_card ? g.end_card.id : "";
+    loadCards(wantCard).then(function () { return loadMusic(g.music || ""); }).then(function () {
       if (!g.music) { $("e-music-pick").value = ""; }
       var gone = g.music && $("e-music-pick").value !== g.music;
       $("e-msg").textContent = "Copied from \u201c" + g.title + "\u201d. Change anything (sources, Run on, Prompt…), then Queue for tonight."
-        + (gone ? " Its music (" + (g.music_name || g.music) + ") isn't in the library any more: pick another." : "");
+        + (gone ? " Its music (" + (g.music_name || g.music) + ") isn't in the library any more: pick another." : "")
+        + (wantCard && $("e-card").value !== wantCard ? " Its end card (" + g.end_card.name + ") isn't in the library any more." : "");
     });
     $("edit-form").scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -714,6 +738,7 @@
       var meta = document.createElement("div"); meta.className = "sub";
       var src = g.sources.length ? g.sources.map(function (s) { return s.root + (s.path ? "/" + s.path : ""); }).join(", ") : "whole pool";
       meta.textContent = fmtLen(g.length) + " · from " + src + (g.music_name ? " · music: " + g.music_name : "") +
+        (g.end_card ? " · end card: " + g.end_card.name : "") +
         (g.drone_max ? " · drone at most " + g.drone_max.value + (g.drone_max.unit === "pct" ? " %" : " min") : "") +
         (g.keywords && g.keywords.length ? " · only clips tagged " + g.keywords.map(function (k) { return "#" + tagToken(k); }).join(", ") : "") +
         (g.run_on ? " · on " + macName(g.run_on) + " only" : "") + (g.edit_for === "vertical" ? " · vertical" : "") + (g.export_both ? " + " + (g.edit_for === "vertical" ? "horizontal" : "vertical") + " copy" : "") +
@@ -838,6 +863,90 @@
       .then(function () { input.value = ""; });
   });
 
+  // --- end cards: the NAS's endcards folder, the default for new videos, and uploads ----------------
+  var cardDefault = null, cardVerticalFor = null;
+  function cardFacts(c) {
+    if (c.error) { return "can't be read"; }
+    return (c.duration == null ? "still" : (Math.round(c.duration * 10) / 10) + " s") + " · " + c.width + "×" + c.height +
+      (c.sound ? " · has sound" : "");
+  }
+  function loadCards(select) {   // select: the card to pick ("" = none); left out = keep the form's choice
+    return api("/api/endcards").then(function (r) {
+      cardDefault = r.default;
+      var el = $("e-card"), keep = select === undefined ? el.value : select;
+      while (el.options.length > 1) { el.remove(1); }
+      r.cards.forEach(function (c) {
+        if (c.error) { return; }
+        var o = document.createElement("option"); o.value = c.id; o.textContent = c.name; el.appendChild(o);
+      });
+      el.value = r.cards.some(function (c) { return c.id === keep && !c.error; }) ? keep : "";
+      var def = r.cards.filter(function (c) { return c.id === cardDefault; })[0];
+      $("cards-sum").textContent = r.cards.length + (r.cards.length === 1 ? " card" : " cards") +
+        (def ? " · new videos start with " + def.name : r.cards.length ? " · new videos start with none" : "");
+      renderCards(r.cards);
+    }).catch(function (e) { $("cards-msg").textContent = "Can't list the end cards: " + e.message; });
+  }
+  function renderCards(list) {
+    var box = $("cards-list");
+    box.textContent = "";
+    if (!list.length) { box.innerHTML = '<div class="empty">No end cards yet.</div>'; return; }
+    list.forEach(function (c) {
+      var row = document.createElement("div"); row.className = "cardrow";
+      var b = document.createElement("b"); b.textContent = c.name; row.appendChild(b);
+      var f = document.createElement("span"); f.className = "sub"; f.textContent = cardFacts(c) +
+        (c.vertical ? " · vertical version: " + cardFacts(c.vertical) : ""); row.appendChild(f);
+      var noAlpha = [c].concat(c.vertical ? [c.vertical] : []).some(function (x) { return !x.error && !x.alpha; });
+      if (noAlpha) {
+        var w = document.createElement("span"); w.className = "warn"; w.style.fontSize = "13px";
+        w.textContent = "No transparency: it covers the picture"; row.appendChild(w);
+      }
+      if (!c.error) {
+        if (!c.vertical) {
+          row.appendChild(cardButton("Add a vertical version", "Without one, the card is scaled to fit vertical videos",
+            function () { cardVerticalFor = c.id; $("card-file").click(); }));
+        }
+        var isDef = c.id === cardDefault;
+        row.appendChild(cardButton(isDef ? "Stop using as the default" : "Make this the default", "What new videos start with",
+          function () {
+            api("/api/settings", "POST", { end_card_default: isDef ? null : c.id }).then(function () {
+              $("cards-msg").textContent = isDef ? "New videos start with no end card." : "New videos start with \u201c" + c.name + "\u201d.";
+              return loadCards(isDef ? "" : c.id);
+            }).catch(function (e) { $("cards-msg").textContent = "Didn't save: " + e.message; });
+          }));
+      }
+      box.appendChild(row);
+    });
+  }
+  function cardButton(text, title, fn) {
+    var b = document.createElement("button"); b.type = "button"; b.className = "linkbtn";
+    b.textContent = text; b.title = title; b.addEventListener("click", fn);
+    return b;
+  }
+  $("e-card").addEventListener("focus", function () { loadCards(); });
+  $("e-card-open").addEventListener("click", function () {
+    $("cards-card").open = true;
+    $("cards-card").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("cards-card").addEventListener("toggle", function () { if (this.open) { loadCards(); } });
+  $("card-add").addEventListener("click", function () { cardVerticalFor = null; $("card-file").click(); });
+  $("card-file").addEventListener("change", function () {
+    var file = this.files[0], input = this, base = cardVerticalFor;
+    if (!file) { return; }
+    $("card-add").disabled = true;
+    $("cards-msg").textContent = "Uploading " + file.name + "…";
+    fetch("/api/endcards?name=" + encodeURIComponent(file.name) + (base ? "&vertical_for=" + encodeURIComponent(base) : ""),
+          { method: "PUT", headers: { Authorization: "Bearer " + token }, body: file })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) { throw new Error(j.error || "upload failed"); } return j; }); })
+      .then(function (m) {
+        return loadCards(base || m.id).then(function () {
+          $("cards-msg").textContent = (m.existing ? "Already in the library as \u201c" + m.name + "\u201d: picked it for the video below."
+              : base ? "Added the vertical version." : "Added \u201c" + m.name + "\u201d and picked it for the video below.")
+            + (m.alpha ? "" : " It has no transparency, so it will cover the picture.");
+        });
+      }).catch(function (e) { $("cards-msg").textContent = "Upload didn't work: " + e.message; })
+      .then(function () { input.value = ""; cardVerticalFor = null; $("card-add").disabled = false; });
+  });
+
   $("edit-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var title = $("e-title").value.trim();
@@ -865,12 +974,13 @@
     Promise.resolve(null).then(function () {
       return api("/api/edits", "POST", { title: title, length: length, variants: +$("e-variants").value,
         description: $("e-desc").value, prompt: $("e-prompt").value, sources: sources,
-        music: track, music_name: trackName, camp_sound: $("e-camp").value, drone_max: drone,
+        music: track, music_name: trackName, camp_sound: $("e-camp").value, drone_max: drone, end_card: $("e-card").value || null,
         edit_for: $("e-shape").value, export_both: $("e-both").checked, interpreter: $("e-interp").value,
         run_on: $("e-runon").value || null, cloud: $("e-cloud").checked });
     }).then(function (r) {
       $("e-msg").textContent = "Queued " + r.jobs.length + " variant" + (r.jobs.length === 1 ? "" : "s") + " of “" + title + "”.";
       $("edit-form").reset(); srcEntries = []; srcSummary(); showDrone(droneDefault); showShape(); srcTree.draw(); refresh();
+      loadCards(cardDefault || "");
       loadCloud();
     }).catch(function (e) { $("e-msg").textContent = "Didn't queue: " + e.message; })
       .then(function () { $("e-submit").disabled = false; });
@@ -1045,6 +1155,7 @@
     setView(view);
     loadSettings().catch(function () { /* the default stays 20 % */ });
     loadMusic();
+    api("/api/endcards").then(function (r) { return loadCards(r.default || ""); }).catch(function () {});
     loadCloud();
     srcSummary();
     refresh();

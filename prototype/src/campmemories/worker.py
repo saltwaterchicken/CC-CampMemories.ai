@@ -234,13 +234,14 @@ def machine_info() -> dict:
 def capabilities(transcribe: bool, edits_out: Path | None) -> dict:
     """What this Mac can do, sent with each claim so the server only hands it jobs it can do in full:
     speech (Whisper), vision (SigLIP picture search), describe (Qwen3-VL shot descriptions), subjects (Apple Vision, for vertical crops), edits (an
-    edits folder). Checked once at start: installing an extra means restarting the worker anyway."""
+    edits folder), endcard (this version can add one). Checked once at start: installing an extra means restarting the worker anyway."""
     from . import describe as D
     from . import embed as E
     from . import subjects as S
 
     return {"can": {"speech": bool(transcribe and A.speech_available()), "vision": E.available(),
-                    "describe": D.available(), "subjects": S.available(), "edits": edits_out is not None},
+                    "describe": D.available(), "subjects": S.available(), "edits": edits_out is not None,
+                    "endcard": True},
             "machine": machine_info()}
 
 
@@ -632,6 +633,32 @@ def safe_name(s: str) -> str:
     return re.sub(r"\s+", " ", s)[:80] or "Untitled"
 
 
+def fetch(server: Server, kind: str, item: str, rev: str | None, d: Path) -> Path:
+    """This Mac's copy of a file in one of the NAS's libraries ("music" or "endcards"). An item is named by its
+    path in the library, which may hold folders and spaces; the copy here is keyed by the name and its version, so
+    a file replaced under the same name is fetched again."""
+    d.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(f"{item}|{rev or ''}".encode()).hexdigest()[:16]
+    f = d / f"{key}{Path(item).suffix.lower()}"
+    if not f.exists():
+        server.download(f"/api/{kind}/{urllib.parse.quote(item)}", f)
+    return f
+
+
+def fetch_card(server: Server, card: dict, cache_root: Path, out_root: Path, cfg: Config) -> dict:
+    """A video's end card for each shape, from the NAS. A copy goes into the edits folder's "End Cards", where the
+    Premiere and Final Cut files point, so they open with the card on any Mac."""
+    from . import endcard as EC
+
+    def one(ref: dict, name: str) -> dict:
+        f = fetch(server, "endcards", ref["id"], ref.get("rev"), cache_root / "endcards")
+        return EC.load(EC.keep_copy(f, out_root / "End Cards", safe_name(name)), name, cfg)
+
+    main = one(card, card["name"])
+    v = card.get("vertical")
+    return {"horizontal": main, "vertical": one(v, f"{card['name']} - Vertical") if v else main}
+
+
 def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], catalog: Catalog, cache_root: Path,
              cfg: Config, out_root: Path, lease_s: float, report=None) -> str:
     from .cli import ReelError, SameCut, cut_reel  # the CLI owns the reel pipeline; imported here to keep startup light
@@ -670,14 +697,11 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
         music = None
         if p.get("music"):
             report.working(job["id"], label, "fetching the music", "exporting")
-            d = cache_root / "music"
-            d.mkdir(parents=True, exist_ok=True)
-            # A track is named by its path in the NAS's music library, which may hold folders and spaces; the
-            # copy here is keyed by the name and its version, so a track replaced under the same name is fetched again.
-            key = hashlib.sha256(f"{p['music']}|{p.get('music_rev') or ''}".encode()).hexdigest()[:16]
-            music = d / f"{key}{Path(p['music']).suffix.lower()}"
-            if not music.exists():
-                server.download(f"/api/music/{urllib.parse.quote(p['music'])}", music)
+            music = fetch(server, "music", p["music"], p.get("music_rev"), cache_root / "music")
+        end_card = None
+        if p.get("end_card"):
+            report.working(job["id"], label, "fetching the end card", "exporting")
+            end_card = fetch_card(server, p["end_card"], cache_root, out_root, cfg)
         when = datetime.fromtimestamp(job.get("created") or time.time()).strftime("%Y-%m-%d")
         group = p.get("group") or f"job{job['id']}"
         folder = Path(video_folder(out_root, f"{when} {safe_name(title)}", group)) / safe_name(label)
@@ -697,7 +721,7 @@ def run_edit(job: dict, server: Server, worker: str, shares: dict[str, Path], ca
                   title=title, description=p.get("description") or "",
                   keyword_counts={k["name"]: int(k["clips"]) for k in job.get("keyword_counts") or []},
                   recent=job.get("recent") or [], proxies_left_out=int(job.get("proxies_left_out") or 0),
-                  cloud=cloud_session(job, server, worker), cloud_off=job.get("cloud_off"),
+                  cloud=cloud_session(job, server, worker), cloud_off=job.get("cloud_off"), end_card=end_card,
                   progress=lambda f: report.progress(job["id"], f), log=lambda m: print(f"  {m}", flush=True))
         reused = False
         try:
@@ -894,7 +918,7 @@ def work(server: Server, shares: dict[str, Path], catalog: Catalog, cache_root: 
     worker = worker or socket.gethostname().split(".")[0]
     caps = capabilities(transcribe, edits_out)
     names = {"speech": "Whisper", "vision": "SigLIP", "describe": "Qwen3-VL (describing)", "subjects": "Apple Vision",
-             "edits": "an edits folder"}
+             "edits": "an edits folder", "endcard": "end cards"}
     has = [n for k, n in names.items() if caps["can"][k]]
     print(f"  this Mac has: {', '.join(has) or 'none of Whisper, SigLIP, Apple Vision'}; the server hands it only "
           "jobs it can do in full", flush=True)

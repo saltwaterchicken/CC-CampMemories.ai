@@ -11,7 +11,8 @@ empty lets any worker index). Leaving "describe" out also stops the server askin
 
 Edits read the stored analysis, so they need less: an edits folder, Apple Vision when the video is vertical (or
 exports both shapes), SigLIP when it has a Prompt (text-to-picture matching), and the describer's model when
-that Prompt is read by the language model (the "model" interpreter runs the same Qwen3-VL).
+that Prompt is read by the language model (the "model" interpreter runs the same Qwen3-VL). A video with an end card
+needs a Mac app that knows about them.
 
 A worker that sends no caps (an older version) is treated as able to do everything, as before.
 
@@ -29,6 +30,7 @@ CAPS = {
     "describe": "describing shots (Qwen3-VL)",
     "subjects": "finding people for vertical crops (Apple Vision)",
     "edits": "an edits folder",
+    "endcard": "end cards (update the Mac app)",
 }
 DEFAULT_INDEX_NEEDS = ("speech", "vision", "describe")
 
@@ -54,6 +56,8 @@ def needs(kind: str, params, index_needs: tuple[str, ...] = DEFAULT_INDEX_NEEDS)
         out = {"edits"}
         if p.get("edit_for") == "vertical" or p.get("export_both"):
             out.add("subjects")
+        if p.get("end_card"):      # a Mac app from before end cards would leave the card out without a word
+            out.add("endcard")
         if str(p.get("prompt") or "").strip():
             out.add("vision")
             if p.get("interpreter") == "model":

@@ -23,25 +23,25 @@ RENAMED = ".renamed.json"
 NAME_MAX = 150
 
 
-def _is_track(p: Path) -> bool:
-    return p.is_file() and not p.name.startswith(".") and p.suffix[1:].lower() in EXT
+def is_track(p: Path, ext=EXT) -> bool:
+    return p.is_file() and not p.name.startswith(".") and p.suffix[1:].lower() in ext
 
 
-def tracks(d: Path) -> list[dict]:
+def tracks(d: Path, ext=EXT) -> list[dict]:
     """Every track in the library, A to Z: {"id", "name" (without extension, "Folder / Song"), "bytes"}."""
     if not d.is_dir():
         return []
     out = []
     for p in d.rglob("*"):
         rel = p.relative_to(d)
-        if any(part.startswith(".") for part in rel.parts) or not _is_track(p):
+        if any(part.startswith(".") for part in rel.parts) or not is_track(p, ext):
             continue
         name = " / ".join([*rel.parts[:-1], p.stem])
         out.append({"id": rel.as_posix(), "name": name, "bytes": p.stat().st_size})
     return sorted(out, key=lambda t: t["name"].casefold())
 
 
-def resolve(d: Path, track_id) -> Path | None:
+def resolve(d: Path, track_id, ext=EXT) -> Path | None:
     """The file for a track id, or None. Only plain paths inside the folder, never hidden files or "..";
     an old random id goes to the name it was given."""
     if not isinstance(track_id, str) or not track_id or track_id.startswith("/") or "\\" in track_id:
@@ -50,7 +50,7 @@ def resolve(d: Path, track_id) -> Path | None:
     if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
         return None
     p = d.joinpath(*parts)
-    if _is_track(p) and p.resolve().is_relative_to(d.resolve()):
+    if is_track(p, ext) and p.resolve().is_relative_to(d.resolve()):
         return p
     if OLD_ID.fullmatch(track_id):
         new = _renamed(d).get(track_id)
@@ -81,12 +81,12 @@ def _hash(p: Path) -> str:
     return h.hexdigest()
 
 
-def _same(d: Path, p: Path, digest: str, named_only: bool = False) -> Path | None:
+def _same(d: Path, p: Path, digest: str, named_only: bool = False, ext=EXT) -> Path | None:
     """A track already in the library with p's bytes (size first, so few files are read). named_only skips
     tracks still under an old random name."""
     size = p.stat().st_size
     for o in sorted(d.rglob("*")):
-        if o == p or not _is_track(o) or o.stat().st_size != size or (named_only and OLD_ID.fullmatch(o.name)):
+        if o == p or not is_track(o, ext) or o.stat().st_size != size or (named_only and OLD_ID.fullmatch(o.name)):
             continue
         if any(part.startswith(".") for part in o.relative_to(d).parts):
             continue
@@ -105,11 +105,12 @@ def _free(d: Path, name: str) -> Path:
     return p
 
 
-def save(d: Path, name: str, src, length: int) -> dict:
-    """Store an uploaded track (length bytes from src). Returns {"id", "name", "bytes", "existing"}."""
+def save(d: Path, name: str, src, length: int, allowed=EXT, what: str = "music", reuse: bool = True) -> dict:
+    """Store an uploaded track (length bytes from src). Returns {"id", "name", "bytes", "existing"}.
+    The end card library (endcards.py) uses it too, with its own `allowed` extensions."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    if ext not in EXT:
-        raise ValueError(f"music must be one of: {', '.join(EXT)}")
+    if ext not in allowed:
+        raise ValueError(f"{what} must be one of: {', '.join(allowed)}")
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f".upload-{hashlib.sha256(name.encode()).hexdigest()[:8]}-{length}.part"
     h = hashlib.sha256()
@@ -124,7 +125,7 @@ def save(d: Path, name: str, src, length: int) -> dict:
             fh.write(chunk)
             h.update(chunk)
             left -= len(chunk)
-    there = _same(d, tmp, h.hexdigest())
+    there = _same(d, tmp, h.hexdigest(), ext=allowed) if reuse else None
     if there:
         tmp.unlink()
         p, existing = there, True
@@ -152,7 +153,7 @@ def tidy(d: Path, names: dict[str, str]) -> dict[str, str]:
     moved: dict[str, str] = {}
     # a name that is itself an old random id (a track re-uploaded from a Mac's cache) says nothing
     names = {k: v for k, v in names.items() if v and not OLD_ID.fullmatch(PurePosixPath(v).name.lower())}
-    old = [p for p in sorted(d.iterdir()) if OLD_ID.fullmatch(p.name) and _is_track(p)]
+    old = [p for p in sorted(d.iterdir()) if OLD_ID.fullmatch(p.name) and is_track(p)]
     old.sort(key=lambda p: p.name not in names)       # named ones first, so their copies find the real name
     for p in old:
         ext = p.suffix[1:].lower()

@@ -6,11 +6,13 @@ from __future__ import annotations
 import math
 import subprocess
 import time
+from fractions import Fraction
 from pathlib import Path
 from urllib.parse import quote
 from xml.sax.saxutils import quoteattr
 
 from . import analyze as A
+from . import endcard as EC
 from .config import Config
 from .media import Probe
 
@@ -80,11 +82,22 @@ def render(edl: dict, out: Path, cfg: Config, progress=None) -> None:
     music = edl.get("music")
     if music:
         cmd += ["-i", music["path"]]
-        parts += _music_mix(edl, n_in, cfg)
+        n_in += 1
+        parts += _music_mix(edl, n_in - 1, cfg)
     else:
         parts.append(f"[ac]loudnorm=I={cfg.loudness_lufs}:TP=-1.5:LRA=11[ao]")
+    card, vout = edl.get("end_card"), "[vc]"
+    if card:
+        parts[-1] = parts[-1].removesuffix("[ao]") + (
+            "[am]" if music else  # the music mix has its own fade, set in the plan
+            f",afade=t=out:st={max(0, edl['length'] - cfg.end_card_fade_s):.3f}:d={cfg.end_card_fade_s}[am]")
+        inputs, more = EC.filters(card, n_in, o, edl["length"], cfg,
+                                  EC.colour_tags(edl["sources"][edl["clips"][0]["fp"]]["path"]))
+        cmd += inputs
+        parts += more
+        vout = "[vo]"
     bitrate = cfg.video_bitrate_4k if max(w, h) > 2000 else cfg.video_bitrate_hd
-    cmd += ["-filter_complex", ";".join(parts), "-map", "[vc]", "-map", "[ao]",
+    cmd += ["-filter_complex", ";".join(parts), "-map", vout, "-map", "[ao]",
             "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
             "-c:v", cfg.video_codec, "-b:v", bitrate, "-tag:v", "hvc1" if "hevc" in cfg.video_codec else "avc1",
             "-movflags", "+faststart", str(out)]
@@ -119,7 +132,7 @@ def _follow(p, total: float, progress) -> None:
 
 def _music_mix(edl: dict, music_input: int, cfg: Config) -> list[str]:
     m, fps = edl["music"], edl["output"]["fps_num"] / edl["output"]["fps_den"]
-    length = m["length"]
+    length, fade = m["length"], m.get("fade_s", cfg.music_fade_s)
     dips, t = [], 0.0
     for c in edl["clips"]:
         d = c["out_frames"] / fps
@@ -132,7 +145,7 @@ def _music_mix(edl: dict, music_input: int, cfg: Config) -> list[str]:
         f"loudnorm=I={cfg.loudness_lufs}:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo,"
         f"volume='{vol}':eval=frame[mu]",
         f"[ac][mu]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:level=0,"
-        f"afade=t=out:st={max(0, length - cfg.music_fade_s):.3f}:d={cfg.music_fade_s}[ao]",
+        f"afade=t=out:st={max(0, length - fade):.3f}:d={fade}[ao]",
     ]
 
 
@@ -184,17 +197,35 @@ def to_fcpxml(edl: dict, project_name: str) -> str:
             f'    </asset>'
         )
         music_frames = sum(c["out_frames"] for c in edl["clips"])
+    seq_fps = seq_num / seq_den
+    durs = [c.get("out_frames") or round((snap(c["src_out"], i_) - snap(c["src_in"], i_)) * i_.fps_den / i_.fps_num
+                                         * seq_fps)
+            for c in edl["clips"] for i_ in [as_probe(edl["sources"][c["fp"]]["probe"])]]
+    card = edl.get("end_card")
+    if card:
+        cid, cfmt, cpath = f"r{next_id + 1}", f"r{next_id + 2}", Path(card["path"]).resolve()
+        first, card_frames, skip = EC.on_timeline(card, sum(durs), seq_fps)
+        cn, cd = card["fps_num"], card["fps_den"]
+        rate = 'name="FFVideoFormatRateUndefined"' if card["still"] else f'frameDuration="{rt(1, cn, cd)}"'
+        resources.append(f'    <format id="{cfmt}" {rate} width="{card["width"]}" height="{card["height"]}"/>')
+        length_ = "0s" if card["still"] else rt(round(card["duration"] * cn / cd), cn, cd)
+        sound = ' hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"' if card["has_audio"] else ""
+        assets.append(
+            f'    <asset id="{cid}" name={quoteattr(card["name"])} start="0s" duration="{length_}" hasVideo="1" '
+            f'format="{cfmt}"{sound}>\n'
+            f'      <media-rep kind="original-media" src={quoteattr("file://" + quote(str(cpath)))}/>\n    </asset>')
     for i, c in enumerate(edl["clips"]):
         info = as_probe(edl["sources"][c["fp"]]["probe"])
         a, b = snap(c["src_in"], info), snap(c["src_out"], info)
-        dur_seq = c.get("out_frames") or round((b - a) * info.fps_den / info.fps_num * seq_num / seq_den)
+        dur_seq = durs[i]
+        holds_card = card and offset <= first < offset + dur_seq
         tc0 = info.timecode_frames()
         tcf = "DF" if info.drop_frame else "NDF"
         spine.append(
             f'        <asset-clip ref="{ids[c["fp"]]}" name={quoteattr(Path(info.path).stem)} '
             f'offset="{rt(offset, seq_num, seq_den)}" start="{rt(tc0 + a, info.fps_num, info.fps_den)}" '
             f'duration="{rt(dur_seq, seq_num, seq_den)}" tcFormat="{tcf}"'
-            + (">" if music else "/>")
+            + (">" if music or holds_card else "/>")
         )
         if music:
             gain = c.get("camp_gain", 1.0)
@@ -206,6 +237,14 @@ def to_fcpxml(edl: dict, project_name: str) -> str:
                     f'offset="{rt(tc0 + a, info.fps_num, info.fps_den)}" '
                     f'start="{rt(round(music["start"] * seq_num / seq_den), seq_num, seq_den)}" '
                     f'duration="{rt(music_frames, seq_num, seq_den)}"/>')
+        if holds_card:  # the end card is a connected clip above the shot it starts on, in that clip's own time
+            at = (Fraction((tc0 + a) * info.fps_den, info.fps_num) + Fraction((first - offset) * seq_den, seq_num))
+            begin = rt(round(skip * card["fps_num"] / card["fps_den"]), card["fps_num"], card["fps_den"])
+            tag = "video" if card["still"] else "asset-clip"
+            spine.append(f'          <{tag} ref="{cid}" lane="1" name={quoteattr(card["name"])} '
+                         f'offset="{at.numerator}/{at.denominator}s" start="{begin}" '
+                         f'duration="{rt(card_frames, seq_num, seq_den)}"/>')
+        if music or holds_card:
             spine.append('        </asset-clip>')
         offset += dur_seq
     nl = "\n"
@@ -276,7 +315,7 @@ def _level(gain: float, keys: list[tuple[int, float]] | None = None) -> str:
 def to_xmeml(edl: dict, project_name: str) -> str:
     """Final Cut Pro 7 XML: one sequence at the output's size and rate, every cut pointing at the original
     file, with its reframing (Crop and Basic Motion), the camp sound's level, and the music with its dips and
-    fade. Premiere Pro opens it with File > Import. Loudness normalisation is not carried over."""
+    fade, and the end card on its own track above. Premiere Pro opens it with File > Import. Loudness normalisation is not carried over."""
     o = edl["output"]
     sn, sd = o["fps_num"], o["fps_den"]
     out_w, out_h = o["width"], o["height"]
@@ -370,6 +409,43 @@ def to_xmeml(edl: dict, project_name: str) -> str:
             f"<samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>"
             f"</media></file><sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>"
             f"{_level(1.0, keys)}</clipitem></track>")
+    card, card_track = edl.get("end_card"), ""
+    if card:
+        first, frames, skip = EC.on_timeline(card, t, sn / sd)
+        cr = _rate(card["fps_num"], card["fps_den"])
+        cfps = card["fps_num"] / card["fps_den"]
+        ctotal = max(1, round(card["duration"] * cfps))
+        c_in = round(skip * cfps)
+        c_out = min(ctotal, c_in + round(frames * sd / sn * cfps))
+        cname = quoteattr(card["name"])[1:-1]
+        scale = 100 * min(out_w / card["width"], out_h / card["height"])
+        alpha = {"straight": "straight", "premultiplied": "black"}.get(card["alpha"], "none")
+        caudio = ("<audio><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate>"
+                  "</samplecharacteristics><channelcount>2</channelcount></audio>") if card["has_audio"] else ""
+        cfile = (f'<file id="file-endcard"><name>{quoteattr(Path(card["path"]).name)[1:-1]}</name>'
+                 f"<pathurl>file://localhost{quote(str(Path(card['path']).resolve()))}</pathurl>{cr}"
+                 f"<duration>{ctotal}</duration><media><video><samplecharacteristics>{cr}<width>{card['width']}</width>"
+                 f"<height>{card['height']}</height><anamorphic>FALSE</anamorphic><pixelaspectratio>square"
+                 f"</pixelaspectratio><fielddominance>none</fielddominance></samplecharacteristics></video>"
+                 f"{caudio}</media></file>")
+        ccommon = (f"<name>{cname}</name><duration>{ctotal}</duration>{cr}<start>{first}</start><end>{t}</end>"
+                   f"<in>{c_in}</in><out>{c_out}</out>")
+        atrack = len(tracks) + 1
+        clinks = ("<link><linkclipref>clipitem-endcard</linkclipref><mediatype>video</mediatype><trackindex>2"
+                  "</trackindex><clipindex>1</clipindex></link><link><linkclipref>clipitem-endcard-a</linkclipref>"
+                  f"<mediatype>audio</mediatype><trackindex>{atrack}</trackindex><clipindex>1</clipindex></link>"
+                  if card["has_audio"] else "")
+        card_track = (
+            f'<track><clipitem id="clipitem-endcard">{ccommon}<alphatype>{alpha}</alphatype>'
+            + ("<stillframe>TRUE</stillframe>" if card["still"] else "") + cfile
+            + "<filter><effect><name>Basic Motion</name><effectid>basic</effectid><effectcategory>motion"
+              "</effectcategory><effecttype>motion</effecttype><mediatype>video</mediatype>"
+            + _param("scale", "Scale", f"{scale:.4f}", "<valuemin>0</valuemin><valuemax>1000</valuemax>")
+            + f"</effect></filter>{clinks}</clipitem></track>")
+        if card["has_audio"]:
+            tracks.append(f'<track><clipitem id="clipitem-endcard-a">{ccommon}<file id="file-endcard"/>'
+                          "<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>"
+                          f"{clinks}</clipitem></track>")
     video_fmt = (f"<format><samplecharacteristics>{seq_rate}<width>{out_w}</width><height>{out_h}</height>"
                  "<anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio>"
                  "<fielddominance>none</fielddominance></samplecharacteristics></format>")
@@ -380,7 +456,7 @@ def to_xmeml(edl: dict, project_name: str) -> str:
         '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4">\n'
         f'<sequence id="sequence-1"><name>{pname}</name><duration>{t}</duration>{seq_rate}'
         f"<timecode>{seq_rate}<string>00:00:00:00</string><frame>0</frame><displayformat>NDF</displayformat>"
-        f"</timecode><media><video>{video_fmt}<track>{''.join(vitems)}</track></video>"
+        f"</timecode><media><video>{video_fmt}<track>{''.join(vitems)}</track>{card_track}</video>"
         f"<audio>{audio_fmt}{''.join(tracks)}</audio></media></sequence>\n</xmeml>\n")
 
 

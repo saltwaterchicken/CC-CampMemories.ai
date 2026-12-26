@@ -194,7 +194,7 @@ def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
         # Each claim says what this Mac can do, so the server hands it only jobs it can do in full
         can = claims[0]["caps"]["can"]
         assert can["edits"] is True and can["speech"] is False          # transcribe=False: no Whisper, so no indexing
-        assert set(can) == {"speech", "vision", "describe", "subjects", "edits"} and claims[0]["caps"]["machine"]["cores"] > 0
+        assert set(can) == {"speech", "vision", "describe", "subjects", "edits", "endcard"} and claims[0]["caps"]["machine"]["cores"] > 0
         folder = next(out.iterdir())
         assert folder.name.endswith(" Week 2 Lake Dock")                 # dated, and safe on any share
         a = folder / "Week 2 Lake Dock A"
@@ -241,6 +241,35 @@ def test_worker_makes_queued_edits_into_the_edits_folder(share, tmp_path):
         shared = {(u[0], round(u[1], 1)) for u in c["uses"]} & {(u[0], round(u[1], 1)) for u in data["uses"]}
         assert c["reused"] or not shared
         assert not (tmp_path / "cache2" / fp / "proxy.mp4").exists()        # rebuilt, not analyzed again
+
+        # An end card is fetched from the server, kept beside the videos, and laid over the end
+        from test_endcard import make_card
+        card = make_card(tmp_path / "logo.mov", 2.0).read_bytes()
+        get = fake.srv.RequestHandlerClass.do_GET
+
+        def with_card(h):
+            if h.path != "/api/endcards/Camp/My%20Logo.mov":
+                return get(h)
+            fake.calls.append((h.path, None))
+            h.send_response(200)
+            h.send_header("Content-Length", str(len(card)))
+            h.end_headers()
+            h.wfile.write(card)
+        fake.srv.RequestHandlerClass.do_GET = with_card
+        carded = {**edit["params"], "group": "g4", "title": "Carded",
+                  "end_card": {"id": "Camp/My Logo.mov", "rev": "r1", "name": "Camp / My Logo", "vertical": None}}
+        fake.jobs = [{**edit, "id": 8, "params": carded}, {**edit, "id": 9, "params": {**carded, "variant": "B", "seed": 5}}]
+        rep = work(Server(fake.url, "t"), {"Footage": share}, Catalog(tmp_path / "s.sqlite"), tmp_path / "cache",
+                   Config(), worker="test-mac", transcribe=False, edits_out=out, report_every=0)
+        assert rep.done[0] == "Carded A" and not rep.failed, rep.failed
+        assert len([1 for p, _ in fake.calls if p.startswith("/api/endcards/")]) == 1     # fetched once for both
+        (kept,) = (out / "End Cards").iterdir()
+        assert kept.read_bytes() == card
+        made = next(out.glob("* Carded/Carded A"))
+        plan = json.loads((made / "edl.json").read_text())
+        assert plan["end_card"]["path"] == str(kept) and plan["end_card"]["alpha"] == "straight"
+        assert "End card: Camp / My Logo (transparent)" in (made / "report.md").read_text()
+        assert "End%20Cards" in (made / "Carded A.fcpxml").read_text()
     finally:
         fake.srv.shutdown()
     assert sorted(p.name for p in share.rglob("*")) == ["clip.mp4", "day1"]  # nothing written beside the footage

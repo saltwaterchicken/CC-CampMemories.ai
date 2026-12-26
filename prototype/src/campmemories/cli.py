@@ -37,6 +37,7 @@ from .moments import pool_scores
 from .music import analyze_track, choose_section, cut_slots, frame_lengths
 from .planner import make_edl, plan_pool
 from . import brief as B
+from . import endcard as EC
 from . import subjects as S
 from .render import render, to_fcpxml, to_xmeml
 
@@ -72,7 +73,7 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
              same_as=None, drone_max: dict | None = None, edit_for: str = "horizontal", export_both: bool = False,
              prompt: str | None = None, interpreter: str = "simple", title: str = "", description: str = "",
              keyword_counts: dict[str, int] | None = None, recent: list | None = None, proxies_left_out: int = 0,
-             cloud=None, cloud_off: str | None = None, progress=None, log=print) -> dict:
+             cloud=None, cloud_off: str | None = None, end_card: dict | None = None, progress=None, log=print) -> dict:
     """Plan, render and report a reel from `clips` into out_dir. Raises ReelError when nothing can be cut.
     A non-zero seed nudges every moment's score a little (cfg.variant_jitter), for another version of the same
     brief. With `record` (the edit's params), the moments used are saved in the catalog. `same_as(picks)` may
@@ -86,7 +87,9 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     `proxies_left_out` (the server's count of proxies dropped in favour of their originals) is for the report.
     `cloud` (a cloud.Session) has Claude read the Prompt and plan the cut from text; any step it can't do is done
     here as usual, and the report says what was sent, what it cost and what fell back. `cloud_off`: why the
-    server didn't give this video Claude though it asked (no key, the month's cap), for the report."""
+    server didn't give this video Claude though it asked (no key, the month's cap), for the report.
+    `end_card` ({"horizontal": a card from endcard.load, "vertical": its own version, or the same card}) is laid
+    over the end; the video keeps its length and the final shot is held under it as far as its footage goes."""
     if edit_for not in SHAPES:
         raise ValueError(f"edit_for must be one of {', '.join(SHAPES)}")
     if not clips:
@@ -156,6 +159,20 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
     stats["proxies_left_out"] = proxies_left_out
     if not edl_clips:
         raise ReelError("No usable moments found (everything was too dark, blurry or already used).")
+    unfilled = len(slots) - len(edl_clips) if slots else 0
+    n_slots = len(slots or [])
+    if end_card:
+        last = edl_clips[-1]
+        room = None
+        if drone_cap is not None and clips[last["fp"]].get("drone"):
+            room = max(0.0, drone_cap - sum(c["src_out"] - c["src_in"] for c in edl_clips[:-1]
+                                            if clips[c["fp"]].get("drone")))
+        edl_clips, held = EC.hold_last(edl_clips, scored, end_card[edit_for]["duration"], cfg,
+                                       slots=slots[:len(edl_clips)] if slots else None, used=used, room_s=room)
+        stats["drone_s"] = round(sum(c["src_out"] - c["src_in"] for c in edl_clips if clips[c["fp"]].get("drone")), 1)
+        stats["recent_picked"] = sum(1 for c in edl_clips if c.get("recent"))
+        if slots:
+            slots = held
     earlier = same_as(edl_clips) if same_as else None
     if earlier:
         raise SameCut(earlier)
@@ -168,8 +185,10 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         edl["brief"] = {**brief, "matched": matched}
     if track:
         add_music(edl, track, slots[:len(edl_clips)], cache_root, camp_sound, cfg)
-        if len(edl_clips) < len(slots):
-            log(f"Only {len(edl_clips)} of {len(slots)} music cuts could be filled; the reel is shorter.")
+        if end_card:
+            edl["music"]["fade_s"] = cfg.end_card_fade_s
+        if unfilled > 0:
+            log(f"Only {n_slots - unfilled} of {n_slots} music cuts could be filled; the reel is shorter.")
     shapes = [edit_for] + ([s for s in SHAPES if s != edit_for] if export_both else [])
     out_dir.mkdir(parents=True, exist_ok=True)
     files, main = [], None
@@ -177,6 +196,8 @@ def cut_reel(catalog: Catalog, clips: dict[str, dict], cfg: Config, cache_root: 
         e = shaped(edl, shape, cache_root, cfg)
         base = name + (" - Vertical" if shape == "vertical" else "")
         e["shape"], e["edited_for"] = shape, edit_for
+        if end_card:
+            e["end_card"] = end_card[shape]
         edl_name = "edl.json" if k == 0 else f"edl - {shape.title()}.json"
         (out_dir / edl_name).write_text(json.dumps(e, indent=2))
         files.append(edl_name)
@@ -330,8 +351,16 @@ def make_reel(catalog: Catalog, fps: list[str] | None, days: list[str] | None, c
     out_dir = Path(args.out).expanduser() / f"{label}_reel_{stamp}"
     crop_on = (cfg.crop_burnins or args.crop_burnins) and not args.no_crop_burnins
     try:
+        card = EC.load(Path(args.end_card).expanduser().resolve(), Path(args.end_card).stem, cfg) if args.end_card else None
+        upright = args.end_card_vertical
+        cards = card and {"horizontal": card, "vertical": EC.load(Path(upright).expanduser().resolve(),
+                                                                  Path(upright).stem, cfg) if upright else card}
+    except ValueError as e:
+        print(f"campmemories: {e}", file=sys.stderr)
+        return 1
+    try:
         made = cut_reel(catalog, clips, cfg, Path(args.cache), out_dir, length=args.length, label=f"{label} reel {stamp}",
-                        music=args.music, camp_sound=args.camp_sound, crop=crop_on, used=used,
+                        music=args.music, camp_sound=args.camp_sound, crop=crop_on, used=used, end_card=cards,
                         edit_for=args.edit_for, export_both=args.export_both, prompt=args.prompt,
                         interpreter=args.interpreter, title=args.title or "", description=args.description or "",
                         keyword_counts=dict(Counter(k for c in clips.values() for k in c.get("keywords") or [])),
@@ -450,6 +479,16 @@ def report(edl: dict, stats: dict, clips: dict, rows: list[dict], crop_on: bool,
         m = edl["music"]
         lines.append(f"- Music: {Path(m['path']).name}, {m['tempo']:.0f} BPM, from {m['start']:.1f}s; "
                      f"{sum(c['popup'] for c in edl['clips'])} camp-sound pop-up(s)")
+    card = edl.get("end_card")
+    if card:
+        kind = {"none": "no transparency, so it covers the picture", "straight": "transparent",
+                "premultiplied": "transparent (premultiplied)"}[card["alpha"]]
+        last, shown = edl["clips"][-1], min(card["duration"], edl["length"])
+        alone = last["src_out"] - last["src_in"]
+        lines.append(f"- End card: {card['name']} ({kind}), over the last {shown:.1f}s; "
+                     + ("all of it over the final shot" if alone >= shown - 0.1 else
+                        f"the final shot is under its last {alone:.1f}s, as long as it could be held")
+                     + (" (held longer for it)" if last.get("held") else ""))
     b = edl.get("brief")
     if b:
         m = b.get("matched") or {}
@@ -661,6 +700,8 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--length", type=float, default=60.0, help="target length in seconds")
         sp.add_argument("--out", default="out", help="output folder")
         sp.add_argument("--music", help="cut to this music file")
+        sp.add_argument("--end-card", help="lay this clip or PNG (usually with an alpha channel) over the end")
+        sp.add_argument("--end-card-vertical", help="its version for vertical videos (else it's scaled to fit)")
         sp.add_argument("--camp-sound", choices=["duck", "low", "mute"], default="duck",
                         help="camp sound under music: duck (low, spoken cues pop up), low, or mute")
         sp.add_argument("--edit-for", choices=SHAPES, default="horizontal",
@@ -746,6 +787,10 @@ def main(argv: list[str] | None = None) -> int:
     if music and not Path(music).expanduser().is_file():
         print(f"campmemories: can't find the music file: {music}", file=sys.stderr)
         return 2
+    for card in (getattr(args, "end_card", None), getattr(args, "end_card_vertical", None)):
+        if card and not Path(card).expanduser().is_file():
+            print(f"campmemories: can't find the end card: {card}", file=sys.stderr)
+            return 2
     for v in getattr(args, "paths", []) or []:
         if not Path(v).expanduser().exists():
             print(f"campmemories: can't find: {v}", file=sys.stderr)

@@ -600,6 +600,10 @@ def test_edit_queue_variants_music_and_outputs(env):
         assert again["id"] == "Camp Song.mp3" and again["existing"] is True
         assert call("GET", "/api/music")[1]["tracks"] == [{"id": "Camp Song.mp3", "name": "Camp Song", "bytes": 14}]
         assert call("GET", "/api/music/..%2Fc.sqlite")[0] == 404
+        assert call("GET", "/api/endcards/..%2Ftoken.txt")[0] == 404
+        card = make_card(footage.parent / "card.mov").read_bytes()
+        assert call("PUT", "/api/endcards?name=My%20Logo.mov", raw=card)[1]["id"] == "My Logo.mov"
+        assert call("GET", "/api/endcards/My%20Logo.mov")[1] == card
         week = call("POST", "/api/edits", {"title": "Week", "length": 45, "variants": 3, "music": m["id"],
                                            "music_name": "Camp Song.mp3", "edit_for": "vertical", "export_both": True,
                                            "sources": [{"root": "Footage", "path": "day1"}]})[1]
@@ -1360,3 +1364,62 @@ def test_cloud_key_cap_spend_and_claim(env):
 
     app.handle("POST", "/api/cloud", {}, {"key": ""})                     # removed: the next video gets no Claude
     assert app.handle("GET", "/api/cloud", {}, None)["has_key"] is False
+
+
+def make_card(path, pix="yuva444p10le", size="320x180", seconds=1, codec="prores_ks"):
+    src = f"color=red:s={size}:d={seconds}:r=24,format=yuva444p,colorchannelmixer=aa=0.5"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, "-c:v", codec, "-pix_fmt", pix,
+                    *(["-frames:v", "1"] if path.suffix == ".png" else []), str(path)], check=True)
+    return path
+
+
+def test_end_cards_library_default_and_vertical_version(env, tmp_path):
+    import io
+    from campmemories_server.api import ApiError
+    footage, s, store, scan = env
+    app = App(store, s, lambda: None, lambda: {}, None, scan.lib)
+    d = s.data / "endcards"
+    assert app.card_list({}, None) == {"cards": [], "default": None}
+    logo, plain = make_card(tmp_path / "a.mov").read_bytes(), make_card(tmp_path / "b.mov", "yuv422p10le").read_bytes()
+    up = app.put_card("Logo.mov", io.BytesIO(logo), len(logo))
+    assert (up["id"], up["alpha"], up["width"], up["sound"], up["existing"]) == ("Logo.mov", True, 320, False, False)
+    assert app.put_card("again.mov", io.BytesIO(logo), len(logo))["id"] == "Logo.mov"      # the same file: no copy
+    for name, data in (("x.mp4", logo), ("junk.mov", b"not a clip")):
+        with pytest.raises(ApiError):
+            app.put_card(name, io.BytesIO(data), len(data))
+    assert [p.name for p in d.iterdir()] == ["Logo.mov"]                                   # nothing left behind
+
+    (d / "Camp").mkdir()                                                                   # put there in Finder
+    make_card(d / "Camp" / "Still.png", "rgba", codec="png")
+    (d / "Solid.mov").write_bytes(plain)
+    cards = {c["name"]: c for c in app.card_list({}, None)["cards"]}
+    assert list(cards) == ["Camp / Still", "Logo", "Solid"]
+    assert cards["Camp / Still"]["duration"] is None and cards["Camp / Still"]["alpha"] is True
+    assert cards["Solid"]["alpha"] is False and cards["Logo"]["vertical"] is None
+    tall = make_card(tmp_path / "t.mov", size="180x320").read_bytes()
+    assert app.put_card("whatever.mov", io.BytesIO(tall), len(tall), "Logo.mov")["id"] == "Logo - Vertical.mov"
+    cards = {c["name"]: c for c in app.card_list({}, None)["cards"]}
+    assert len(cards) == 3 and cards["Logo"]["vertical"]["height"] == 320                  # one card, two shapes
+    with pytest.raises(ApiError, match="already has a vertical"):
+        app.put_card("w.mov", io.BytesIO(tall), len(tall), "Logo.mov")
+
+    # none until a default is set; a video can still say none; a default whose file is gone means none
+    params = lambda **b: json.loads(store.get_job(app.add_edit({}, {"title": "x", **b})["jobs"][0])["params"])["end_card"]
+    assert params() is None
+    with pytest.raises(ApiError, match="unknown end card"):
+        app.settings_set({}, {"end_card_default": "../token.txt"})
+    assert app.settings_set({}, {"end_card_default": "Logo.mov"})["end_card_default"] == "Logo.mov"
+    got = params()
+    assert got["id"] == "Logo.mov" and got["name"] == "Logo" and got["vertical"]["id"] == "Logo - Vertical.mov"
+    assert params(end_card=None) is None and params(end_card="Camp/Still.png")["name"] == "Still"
+    assert {(e["end_card"] or {}).get("name") for e in app.edits({}, None)["edits"]} == {None, "Logo", "Still"}
+    (d / "Logo.mov").unlink()
+    assert app.card_list({}, None)["default"] is None and params() is None
+
+
+def test_end_card_videos_wait_for_a_mac_that_knows_them():
+    from campmemories_server import matching
+    old = {"can": {"speech": True, "vision": True, "describe": True, "subjects": True, "edits": True}}
+    new = {"can": {**old["can"], "endcard": True}}
+    card = {"end_card": {"id": "Logo.mov"}}
+    assert matching.can_do(old, "edit", {}) and not matching.can_do(old, "edit", card) and matching.can_do(new, "edit", card)

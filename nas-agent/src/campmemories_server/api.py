@@ -54,6 +54,7 @@ POST /api/edits                           {"title", "description", "prompt", "le
                                            "model" also reads the title and description, and needs a Mac
                                            with the describer's model),
                                            "run_on": a Mac's worker name, or null for any Mac,
+                                           "end_card": id or null (left out = the default),
                                            "cloud": bool (Claude reads the Prompt and plans the cut, from text,
                                            with the key and cap below; made on the Mac as usual if it can't)}
                                            Clips rated as rejects (-1 stars) are never used.
@@ -63,7 +64,7 @@ GET  /api/keywords                        {"keywords": [{"name", "clips"}]}: key
                                            flag; a proxy whose original is there too is left out, proxies.py),
                                            "earlier": the moments finished variants used, and "recent": the
                                            moments the last few other videos used (CAMPMEMORIES_COOLDOWN_VIDEOS).
-GET  /api/settings                        {"drone_default", "ntfy", "licence_key"}
+GET  /api/settings                        {"drone_default", "end_card_default", "ntfy", "licence_key"}
 POST /api/settings                        {"drone_default": {"unit", "value"} or null, "ntfy": {server, topic, events},
                                            "licence_key": "CI1-..." or ""}
 POST /api/notify/test                     send a test alert to the ntfy topic now
@@ -79,6 +80,11 @@ GET  /download/<job>/<n>/<until>/<sig>/<name>.mp4   a finished edit's MP4 from t
 GET  /api/music                          the music library (music.py) -> {"tracks": [{"id", "name", "bytes"}]}
 PUT  /api/music?name=song.mp3             add a track, raw bytes (up to 300 MB) -> {"id", "name", "existing"}
 GET  /api/music/<id>                      the track, for the Mac (id = its path in the library, URL-encoded)
+GET  /api/endcards                       the end card library (endcards.py) -> {"cards": [{"id", "name", "alpha",
+                                           "duration", "width", "height", "sound", "vertical"}], "default": id or null}
+PUT  /api/endcards?name=logo.mov          add a card, raw bytes (up to 2 GB); &vertical_for=<id> adds it as that card's
+                                           version for vertical videos
+GET  /api/endcards/<id>                   the card, for the Mac
 GET  /api/problems                        files that couldn't be read
 POST /api/scan                            scan now instead of waiting for the timer
 POST /api/wake                            send Wake-on-LAN to every Mac now (CAMPMEMORIES_MAC_ADDRESS, comma-separated)
@@ -102,7 +108,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import API_VERSION, __version__, code_id, matching, music as library_music, notify, proxies
+from . import API_VERSION, __version__, code_id, endcards, matching, music as library_music, notify, proxies
 from .library import LibraryError
 from .live import ONLINE_S, job_title, live_view, plain_reason
 from .store import JOB_STATES, SPEED_KINDS, now
@@ -131,7 +137,9 @@ DOWNLOAD_HOURS = 6
 DOWNLOAD_ROUTE = re.compile(r"/download/(\d+)/(\d+)/(\d+)/([0-9a-f]{32})/[^/]+")
 MUSIC_ROUTE = re.compile(r"/api/music/(.+)")
 POSTER_ROUTE = re.compile(r"/api/videos/(\d+)/poster\.jpg")
+CARD_ROUTE = re.compile(r"/api/endcards/(.+)")
 MAX_MUSIC = 300 * 1024 * 1024
+MAX_CARD = 2 * 1024 ** 3
 VARIANTS = "ABCDE"
 CAMP_SOUND = ("duck", "low", "mute")
 SHAPES = ("horizontal", "vertical")
@@ -214,6 +222,7 @@ class App:
             ("GET", re.compile(r"/api/live"), self.live),
             ("GET", re.compile(r"/api/settings"), self.settings_get),
             ("GET", re.compile(r"/api/music"), self.music_list),
+            ("GET", re.compile(r"/api/endcards"), self.card_list),
             ("GET", re.compile(r"/api/keywords"), self.keywords),
             ("POST", re.compile(r"/api/settings"), self.settings_set),
             ("POST", re.compile(r"/api/notify/test"), self.notify_test),
@@ -474,11 +483,15 @@ class App:
 
     def settings_get(self, query, body):
         return {"drone_default": self.store.get_meta("drone_default", DRONE_DEFAULT),
+                "end_card_default": self._card_default(),
                 "ntfy": notify.settings_of(self.store),
                 # Kept here for every Mac; each Mac's app checks it (an Ed25519 signature) itself
                 "licence_key": self.store.get_meta("licence_key", None)}
 
     def settings_set(self, query, body):
+        if "end_card_default" in body:
+            card = self._card(body["end_card_default"])
+            self.store.set_meta("end_card_default", card["id"] if card else None)
         if "drone_default" in body:
             self.store.set_meta("drone_default", self._drone_max(body["drone_default"]))
         if "ntfy" in body:
@@ -595,6 +608,7 @@ class App:
             raise ApiError(400, "unknown music track; pick one from the list or upload it")
         if track is not None:  # an old random id becomes the track's name now
             music = track.relative_to(self._music_dir()).as_posix()
+        card = self._card(body["end_card"] if "end_card" in body else self._card_default())
         camp = body.get("camp_sound") or "mute"
         if camp not in CAMP_SOUND:
             raise ApiError(400, f"camp_sound must be one of {', '.join(CAMP_SOUND)}")
@@ -622,6 +636,7 @@ class App:
                   "variants": variants, "music": music, "music_rev": library_music.rev(track) if track else None, "music_name": str(body.get("music_name") or "")[:200] or (track.name if track else None),
                   "camp_sound": camp, "drone_max": drone, "edit_for": edit_for, "keywords": keywords,
                   "interpreter": interpreter, "run_on": run_on, "cloud": bool(body.get("cloud")),
+                  "end_card": card,
                   "export_both": bool(body.get("export_both"))}
         ids = []
         for i in range(variants):
@@ -643,6 +658,7 @@ class App:
                 "edit_for": p.get("edit_for") or "horizontal", "export_both": bool(p.get("export_both")),
                 "keywords": p.get("keywords") or [], "interpreter": p.get("interpreter") or "simple",
                 "run_on": p.get("run_on"), "cloud": bool(p.get("cloud")),
+                "end_card": p.get("end_card"),
                 "created": j["created"],
                 "variants": []})
             g["created"] = min(g["created"], j["created"])
@@ -723,6 +739,45 @@ class App:
         except ValueError as e:
             raise ApiError(400, str(e)) from None
         except EOFError as e:
+            raise ApiError(400, str(e)) from None
+
+    # --- end cards: a clip or still laid over the end of a video ----------------------------------------------
+
+    def _cards_dir(self) -> Path:
+        return self.settings.data / "endcards"
+
+    def _card_default(self) -> str | None:
+        """The card new videos start with, or None (also when its file is gone)."""
+        card_id = self.store.get_meta("end_card_default", None)
+        return card_id if endcards.resolve(self._cards_dir(), card_id) else None
+
+    def _card(self, card_id) -> dict | None:
+        """What an edit job carries about its card: {"id", "rev", "name", "vertical": {"id", "rev"} or None}."""
+        if not card_id:
+            return None
+        d = self._cards_dir()
+        f = endcards.resolve(d, card_id)
+        if f is None:
+            raise ApiError(400, "unknown end card; pick one from the list or upload it")
+        if "error" in endcards.facts(f):
+            raise ApiError(400, "that end card can't be read; pick another or upload it again")
+        v = endcards.vertical_of(d, f)
+        ref = lambda p: {"id": p.relative_to(d).as_posix(), "rev": library_music.rev(p)}
+        return {**ref(f), "name": f.stem, "vertical": ref(v) if v else None}
+
+    def card_list(self, query, body):
+        return {"cards": endcards.cards(self._cards_dir()), "default": self._card_default()}
+
+    def put_card(self, name: str, src, length: int, vertical_for: str | None = None) -> dict:
+        d = self._cards_dir()
+        base = None
+        if vertical_for:
+            base = endcards.resolve(d, vertical_for)
+            if base is None:
+                raise ApiError(400, "that card isn't in the library any more")
+        try:
+            return endcards.save(d, name, src, length, base)
+        except (ValueError, EOFError) as e:
             raise ApiError(400, str(e)) from None
 
     def problems(self, query, body):
@@ -899,15 +954,27 @@ def make_server(app: App, token: str, host: str = "0.0.0.0", port: int = 8750,
                 except ApiError as e:
                     self.close_connection = True
                     return self._send(e.status, {"error": str(e)})
+            if url.path == "/api/endcards" and method == "PUT":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if not 0 < length <= MAX_CARD:
+                        raise ApiError(400 if not length else 413, "an end card needs a Content-Length up to 2 GB")
+                    q = parse_qs(url.query)
+                    return self._send(200, app.put_card((q.get("name") or [""])[-1], self.rfile, length,
+                                                        (q.get("vertical_for") or [None])[-1]))
+                except ApiError as e:
+                    self.close_connection = True
+                    return self._send(e.status, {"error": str(e)})
             poster = POSTER_ROUTE.fullmatch(url.path)
             if poster and method == "GET":
                 jpeg = app.store.poster(int(poster.group(1)))
                 return self._send_file(jpeg, "image/jpeg") if jpeg else self._send(404, {"error": "no poster"})
-            music = MUSIC_ROUTE.fullmatch(url.path)
-            if music and method == "GET":
-                f = library_music.resolve(app._music_dir(), unquote(music.group(1)))
+            track, card = MUSIC_ROUTE.fullmatch(url.path), CARD_ROUTE.fullmatch(url.path)
+            if (track or card) and method == "GET":
+                f = (library_music.resolve(app._music_dir(), unquote(track.group(1))) if track
+                     else endcards.resolve(app._cards_dir(), unquote(card.group(1))))
                 if f is None:
-                    return self._send(404, {"error": "no such track"})
+                    return self._send(404, {"error": "no such track" if track else "no such end card"})
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(f.stat().st_size))
